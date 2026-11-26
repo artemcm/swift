@@ -1760,10 +1760,6 @@ class ClosureLifetimeFixup : public SILFunctionTransform {
 
   /// The entry point to the transformation.
   void run() override {
-    // Don't rerun diagnostics on deserialized functions.
-    if (getFunction()->isAlreadyCanonical())
-      return;
-
     // SILGen only emits OSSA, but raw SIL parsed from .sil files can contain
     // non-OSSA functions which still go through the mandatory pipeline.
     if (!getFunction()->hasOwnership()) {

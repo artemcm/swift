@@ -1261,10 +1261,6 @@ class FlowIsolation : public SILFunctionTransform {
   void run() override {
     SILFunction *fn = getFunction();
 
-    // Don't rerun diagnostics on deserialized functions.
-    if (fn->isAlreadyCanonical())
-      return;
-
     // Do not run on thunks. We trust those and there isn't a benefit to the
     // user. Any issue there is a compiler bug.
     if (fn->isThunk())

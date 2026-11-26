@@ -46,10 +46,6 @@ class MoveOnlyObjectCheckerTesterPass : public SILFunctionTransform {
   void run() override {
     auto *fn = getFunction();
 
-    // Don't rerun diagnostics on deserialized functions.
-    if (getFunction()->isAlreadyCanonical())
-      return;
-
     assert(isInRawMandatoryPipeline() &&
            "Should only run in the raw mandatory pipeline");
 

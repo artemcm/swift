@@ -850,10 +850,6 @@ private:
   void run() override {
     SILFunction *F = getFunction();
 
-    // Don't rerun diagnostics on deserialized functions.
-    if (F->isAlreadyCanonical())
-      return;
-
     LLVM_DEBUG(llvm::dbgs() << "*** Diagnosing escaping captures in function: "
                             << F->getName() << '\n');
     checkEscapingCaptures(F);

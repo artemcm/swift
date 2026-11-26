@@ -25,10 +25,6 @@ class LexicalLifetimeEliminatorPass : public SILFunctionTransform {
     if (fn->forceEnableLexicalLifetimes())
       return;
 
-    // If we are already canonical, we do not have any diagnostics to emit.
-    if (fn->isAlreadyCanonical())
-      return;
-
     // If we have experimental late lexical lifetimes enabled, we do not want to
     // run this pass since we want lexical lifetimes to exist later in the
     // pipeline.

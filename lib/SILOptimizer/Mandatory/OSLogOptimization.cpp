@@ -1470,11 +1470,6 @@ class OSLogOptimization : public SILFunctionTransform {
     auto &fun = *getFunction();
     unsigned assertConfig = getOptions().AssertConfig;
 
-    // Don't rerun optimization on deserialized functions or stdlib functions.
-    if (fun.isAlreadyCanonical()) {
-      return;
-    }
-
     // Skip methods of OSLogMessage type. This avoid unnecessary work and also
     // avoids falsely diagnosing the auto-generated (transparent) witness method
     // of OSLogMessage, which ends up invoking the OSLogMessage initializer:

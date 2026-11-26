@@ -1251,10 +1251,6 @@ void swift::performSILDiagnoseUnreachable(SILModule *M) {
 namespace {
 class NoReturnFolding : public SILFunctionTransform {
   void run() override {
-    // Don't rerun diagnostics on deserialized functions.
-    if (getFunction()->isAlreadyCanonical())
-      return;
-
     performNoReturnFunctionProcessing(*getFunction(), this);
   }
   };
