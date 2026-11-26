@@ -29,6 +29,14 @@ extension Context {
   /// to a pipeline that runs once the mandatory pipeline has completed.
   public var isInRawMandatoryPipeline: Bool { _bridged.isInRawMandatoryPipeline() }
 
+  /// True if the mandatory diagnostics, the move checkers among them, are
+  /// still to run on `function`. Until then, a utility must keep what those
+  /// diagnostics need, such as explicit copies. See
+  /// `SILContext::areMandatoryDiagnosticsAhead`.
+  public func areMandatoryDiagnosticsAhead(for function: Function) -> Bool {
+    _bridged.areMandatoryDiagnosticsAhead(function.bridged)
+  }
+
   public var currentModuleContext: ModuleDecl {
     _bridged.getCurrentModuleContext().getAs(ModuleDecl.self)
   }

@@ -76,6 +76,12 @@ namespace swift {
       return PM->isInRawMandatoryPipeline();
     }
 
+    /// True if the mandatory diagnostics are still to run on \p F. See
+    /// SILPassManager::areMandatoryDiagnosticsAhead().
+    bool areMandatoryDiagnosticsAhead(const SILFunction *F) const {
+      return PM->areMandatoryDiagnosticsAhead(F);
+    }
+
     irgen::IRGenModule *getIRGenModule() {
       auto *Mod = PM->getIRGenModule();
       assert(Mod && "Expecting a valid module");

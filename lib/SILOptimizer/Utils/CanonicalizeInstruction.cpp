@@ -450,26 +450,17 @@ static SILBasicBlock::iterator
 eliminateSimpleBorrows(BeginBorrowInst *bbi, CanonicalizeInstruction &pass) {
   auto next = std::next(bbi->getIterator());
 
-  // Lexical borrow scopes can only be eliminated under certain circumstances:
-  // (1) They can never be eliminated while the function is Raw, because they
-  //     may be needed for its diagnostics.
-  // (2) They can never be eliminated if there is no enclosing lexical scope
-  //     which guarantees the lifetime of the value.
-  bool isRaw = bbi->getFunction()->getFunctionStage() == SILStage::Raw;
-  if (bbi->isLexical() && (isRaw || !isNestedLexicalBeginBorrow(bbi)))
+  // While the function's mandatory diagnostics are still ahead, keep the
+  // borrow scopes they need: lexical and VarDecl scopes may be needed for the
+  // diagnostics, and fixed scopes control the move checker's behavior.
+  if (pass.mandatoryDiagnosticsAhead &&
+      (bbi->isLexical() || bbi->isFixed() || bbi->isFromVarDecl()))
     return next;
-    
-  // Fixed borrow scopes can't be eliminated while the function is Raw, since
-  // they control move checker behavior.
-  if (bbi->isFixed() && isRaw) {
-    return next;
-  }
 
-  // Borrow scopes representing a VarDecl can't be eliminated while the
-  // function is Raw, because they may be needed for diagnostics.
-  if (bbi->isFromVarDecl() && isRaw) {
+  // A lexical borrow scope can't be eliminated either if there is no enclosing
+  // lexical scope which guarantees the lifetime of the value.
+  if (bbi->isLexical() && !isNestedLexicalBeginBorrow(bbi))
     return next;
-  }
 
   // We know that our borrow is completely within the lifetime of its base value
   // if the borrow is never reborrowed. We check for reborrows and do not

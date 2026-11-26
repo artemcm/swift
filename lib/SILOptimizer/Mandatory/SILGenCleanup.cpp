@@ -37,8 +37,10 @@ struct SILGenCanonicalize final : CanonicalizeInstruction {
   bool changed = false;
   llvm::SmallPtrSet<SILInstruction *, 16> deadOperands;
 
-  SILGenCanonicalize(DeadEndBlocks &deadEndBlocks)
-      : CanonicalizeInstruction(DEBUG_TYPE, deadEndBlocks) {}
+  SILGenCanonicalize(DeadEndBlocks &deadEndBlocks,
+                     bool mandatoryDiagnosticsAhead)
+      : CanonicalizeInstruction(DEBUG_TYPE, deadEndBlocks,
+                                mandatoryDiagnosticsAhead) {}
 
   void notifyNewInstruction(SILInstruction *) override { changed = true; }
 
@@ -162,7 +164,8 @@ void SILGenCleanup::run() {
   getPassManager()->runMandatoryVerification(function);
 
   DeadEndBlocks deadEndBlocks(function);
-  SILGenCanonicalize sgCanonicalize(deadEndBlocks);
+  SILGenCanonicalize sgCanonicalize(deadEndBlocks,
+                                    areMandatoryDiagnosticsAhead(function));
 
   // Iterate over all blocks even if they aren't reachable. No phi-less
   // dataflow cycles should have been created yet, and these transformations

@@ -261,6 +261,12 @@ public:
   /// running.
   bool isInRawMandatoryPipeline() const;
 
+  /// True if the mandatory diagnostics are still to run on \p F. See
+  /// SILContext::areMandatoryDiagnosticsAhead().
+  bool areMandatoryDiagnosticsAhead(const SILFunction *F) const {
+    return swiftPassInvocation.areMandatoryDiagnosticsAhead(F);
+  }
+
   /// Returns the registered analysis of type T.
   template<typename T>
   T *getAnalysis() {

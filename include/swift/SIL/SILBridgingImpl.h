@@ -3802,6 +3802,10 @@ bool BridgedContext::isInRawMandatoryPipeline() const {
   return context->isInRawMandatoryPipeline();
 }
 
+bool BridgedContext::areMandatoryDiagnosticsAhead(BridgedFunction function) const {
+  return context->areMandatoryDiagnosticsAhead(function.getFunction());
+}
+
 bool BridgedContext::moduleIsSerialized() const {
   return context->getModule()->isSerialized();
 }

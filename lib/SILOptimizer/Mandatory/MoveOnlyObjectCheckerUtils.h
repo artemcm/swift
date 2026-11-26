@@ -48,8 +48,12 @@ struct OSSACanonicalizer {
   OSSACanonicalizer(SILFunction *fn, DominanceInfo *domTree,
                     DeadEndBlocksAnalysis *deadEndBlocksAnalysis,
                     InstructionDeleter &deleter)
+      // The move checkers run only where the mandatory diagnostics are
+      // ahead: in the raw mandatory pipeline, on functions not already
+      // canonical.
       : canonicalizer(DontPruneDebugInsts,
-                      MaximizeLifetime_t(!fn->shouldOptimize()), fn,
+                      MaximizeLifetime_t(!fn->shouldOptimize()),
+                      /*mandatoryDiagnosticsAhead=*/true, fn,
                       nullptr /*accessBlockAnalysis*/, deadEndBlocksAnalysis,
                       domTree, nullptr /*calleeAnalysis*/, deleter) {}
 
