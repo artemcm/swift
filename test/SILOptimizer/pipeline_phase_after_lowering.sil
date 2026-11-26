@@ -1,0 +1,25 @@
+// RUN: %target-sil-opt -enable-sil-verify-all %s -sil-move-only-type-eliminator | %FileCheck %s
+// RUN: not --crash %target-sil-opt -enable-sil-verify-all %s -loadable-address -sil-move-only-type-eliminator 2>&1 | %FileCheck %s --check-prefix=LOWERED
+
+// REQUIRES: asserts
+
+// A pipeline built from a pass list names no phase, so it runs in the phase
+// its module is in, and follows the module when a pass in the list moves it.
+// Here the module is raw, so a pass that belongs to the raw mandatory pipeline
+// runs. After LoadableByAddress lowers the module, it is past the mandatory
+// pipeline, and the same pass, later in the same list, reports that it is
+// running outside the raw mandatory pipeline.
+
+// CHECK-LABEL: sil @copy :
+// LOWERED: Should only run in the raw mandatory pipeline
+
+sil_stage raw
+
+import Builtin
+
+sil @copy : $@convention(thin) (@in_guaranteed Builtin.NativeObject) -> @out Builtin.NativeObject {
+bb0(%0 : $*Builtin.NativeObject, %1 : $*Builtin.NativeObject):
+  copy_addr %1 to [init] %0 : $*Builtin.NativeObject
+  %r = tuple ()
+  return %r : $()
+}

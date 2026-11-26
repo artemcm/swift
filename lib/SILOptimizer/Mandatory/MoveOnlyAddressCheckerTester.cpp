@@ -50,8 +50,8 @@ class MoveOnlyAddressCheckerTesterPass : public SILFunctionTransform {
     if (getFunction()->wasDeserializedCanonical())
       return;
 
-    assert(fn->getModule().getStageFloor() == SILStage::Raw &&
-           "Should only run on Raw SIL");
+    assert(isInRawMandatoryPipeline() &&
+           "Should only run in the raw mandatory pipeline");
     LLVM_DEBUG(llvm::dbgs() << "===> MoveOnly Addr Checker. Visiting: "
                             << fn->getName() << '\n');
     auto *dominanceAnalysis = getAnalysis<DominanceAnalysis>();

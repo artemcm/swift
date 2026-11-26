@@ -94,8 +94,8 @@ final public class Function : CustomStringConvertible, HasShortDescription, Hash
     parentModule == context.currentModuleContext
   }
 
-  /// This function's SIL stage. Prefer this over `Context.stageFloor` for a
-  /// per-function query.
+  /// This function's SIL stage. To ask which pipeline is running, read
+  /// `Context.isInRawMandatoryPipeline` instead.
   public var silStage: SILStage {
     guard let stage = SILStage(rawValue: bridged.getFunctionStage()) else {
       fatalError("unhandled SILStage")

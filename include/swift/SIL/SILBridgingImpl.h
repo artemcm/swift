@@ -3779,13 +3779,9 @@ static_assert((int)BridgedContext::NotificationKind::Effects ==
 static_assert((int)BridgedContext::NotificationKind::FunctionTables ==
               (int)swift::SILContext::NotificationKind::FunctionTables);
 
-static_assert((int)BridgedContext::SILStage::Raw == (int)swift::SILStage::Raw);
-static_assert((int)BridgedContext::SILStage::Canonical == (int)swift::SILStage::Canonical);
-static_assert((int)BridgedContext::SILStage::Lowered == (int)swift::SILStage::Lowered);
-
 // BridgedFunction::getFunctionStage returns a SwiftInt, which
 // Function.silStage rebuilds with SILStage(rawValue:). The Swift enum's raw
-// values are positional, so pin the numbering here as well.
+// values are positional, so pin the numbering here.
 static_assert((int)swift::SILStage::Raw == 0);
 static_assert((int)swift::SILStage::Canonical == 1);
 static_assert((int)swift::SILStage::Lowered == 2);
@@ -3802,8 +3798,8 @@ bool BridgedContext::hasChangeNotification(NotificationKind changeKind) const {
   return (context->getChangeNotifications() & (swift::SILContext::NotificationKind)changeKind) != 0;
 }
 
-BridgedContext::SILStage BridgedContext::getStageFloor() const {
-  return (SILStage)context->getModule()->getStageFloor();
+bool BridgedContext::isInRawMandatoryPipeline() const {
+  return context->isInRawMandatoryPipeline();
 }
 
 bool BridgedContext::moduleIsSerialized() const {

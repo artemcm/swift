@@ -25,16 +25,9 @@ public protocol MutatingContext : Context {
 
 /// Common funcationality of all Contexts.
 extension Context {
-  /// A lower bound on the stage of every function. This is a module-wide
-  /// commitment, not a per-function stage.
-  public var stageFloor: SILStage {
-    switch _bridged.getStageFloor() {
-      case .Raw:       return .raw
-      case .Canonical: return .canonical
-      case .Lowered:   return .lowered
-      default:         fatalError("unhandled SILStage case")
-    }
-  }
+  /// True while the SILGen or mandatory diagnostic pipeline runs, as opposed
+  /// to a pipeline that runs once the mandatory pipeline has completed.
+  public var isInRawMandatoryPipeline: Bool { _bridged.isInRawMandatoryPipeline() }
 
   public var currentModuleContext: ModuleDecl {
     _bridged.getCurrentModuleContext().getAs(ModuleDecl.self)

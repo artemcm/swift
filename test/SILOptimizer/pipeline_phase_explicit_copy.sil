@@ -1,0 +1,55 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+
+// Passes that behave differently in the mandatory pipeline ask the pass
+// manager which pipeline is running. A pipeline built from a pass list runs in
+// the phase of its input module: the raw mandatory phase until the mandatory
+// pipeline has completed on the module, whatever a single function's stage is.
+//
+// RUN: %target-sil-opt -enable-sil-verify-all %t/raw.sil -simplification -simplify-instruction=explicit_copy_value | %FileCheck %s --check-prefix=RAW
+// RUN: %target-sil-opt -enable-sil-verify-all %t/canonical.sil -simplification -simplify-instruction=explicit_copy_value | %FileCheck %s --check-prefix=CANONICAL
+
+// In the raw mandatory phase, explicit_copy_value stays for the move checkers,
+// even in a function that is itself ahead of the floor.
+//
+// RAW-LABEL: sil [ossa] @raw_function :
+// RAW:         explicit_copy_value %0
+// RAW-LABEL: } // end sil function 'raw_function'
+// RAW-LABEL: sil [stage=canonical] [ossa] @canonical_function_in_raw_module :
+// RAW:         explicit_copy_value %0
+// RAW-LABEL: } // end sil function 'canonical_function_in_raw_module'
+
+// After the mandatory pipeline, it is an ordinary copy.
+//
+// CANONICAL-LABEL: sil [ossa] @canonical_function :
+// CANONICAL:         copy_value %0
+// CANONICAL-NOT:     explicit_copy_value
+// CANONICAL-LABEL: } // end sil function 'canonical_function'
+
+//--- raw.sil
+sil_stage raw
+
+import Swift
+
+sil [ossa] @raw_function : $@convention(thin) (@guaranteed String) -> @owned String {
+bb0(%0 : @guaranteed $String):
+  %1 = explicit_copy_value %0
+  return %1
+}
+
+sil [stage=canonical] [ossa] @canonical_function_in_raw_module : $@convention(thin) (@guaranteed String) -> @owned String {
+bb0(%0 : @guaranteed $String):
+  %1 = explicit_copy_value %0
+  return %1
+}
+
+//--- canonical.sil
+sil_stage canonical
+
+import Swift
+
+sil [ossa] @canonical_function : $@convention(thin) (@guaranteed String) -> @owned String {
+bb0(%0 : @guaranteed $String):
+  %1 = explicit_copy_value %0
+  return %1
+}
