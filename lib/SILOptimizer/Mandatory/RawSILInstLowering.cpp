@@ -482,12 +482,6 @@ namespace {
 
 class RawSILInstLowering : public SILFunctionTransform {
   void run() override {
-    // Do not try to relower raw instructions in canonical SIL. There won't be
-    // any there.
-    if (getFunction()->isAlreadyCanonical()) {
-      return;
-    }
-
     // Lower raw-sil only instructions used by this pass, like "assign".
     if (lowerRawSILOperations(*getFunction()))
       invalidateAnalysis(SILAnalysis::InvalidationKind::FunctionBody);

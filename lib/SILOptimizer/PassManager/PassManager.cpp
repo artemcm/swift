@@ -678,6 +678,38 @@ bool SILPassManager::isMandatoryFunctionPass(SILFunctionTransform *sft) {
          sft->getPassKind() == PassKind::OwnershipModelEliminator;
 }
 
+/// The mandatory function passes that skip a function which is already
+/// canonical (SILFunction::isAlreadyCanonical()): its diagnostics have been
+/// emitted, and its raw-only constructs lowered. Module passes and closure
+/// group passes decide this per function themselves.
+static bool skipsAlreadyCanonicalFunctions(PassKind kind) {
+  switch (kind) {
+  case PassKind::ClosureLifetimeFixup:
+  case PassKind::ConsumeOperatorCopyableAddressesChecker:
+  case PassKind::ConsumeOperatorCopyableValuesChecker:
+  case PassKind::DefiniteInitialization:
+  case PassKind::DiagnoseInfiniteRecursion:
+  case PassKind::DiagnoseInvalidEscapingCaptures:
+  case PassKind::DiagnoseLifetimeIssues:
+  case PassKind::EmitDFDiagnostics:
+  case PassKind::FlowIsolation:
+  case PassKind::ImplicitDestroyChecker:
+  case PassKind::LexicalLifetimeEliminator:
+  case PassKind::MoveOnlyAddressChecker:
+  case PassKind::MoveOnlyBorrowToDestructureTransform:
+  case PassKind::MoveOnlyChecker:
+  case PassKind::MoveOnlyObjectChecker:
+  case PassKind::MoveOnlyTempAllocationFromLetTester:
+  case PassKind::MoveOnlyTypeEliminator:
+  case PassKind::NoReturnFolding:
+  case PassKind::OSLogOptimization:
+  case PassKind::RawSILInstLowering:
+    return true;
+  default:
+    return false;
+  }
+}
+
 static bool isDisabled(SILTransform *T, SILFunction *F = nullptr) {
   if (SILDisablePass.empty())
     return false;
@@ -823,6 +855,13 @@ void SILPassManager::runPassOnFunction(unsigned TransIdx, SILFunction *F) {
     return;
   }
 
+  // A mandatory pass that must not run again on a function that has already
+  // been through the mandatory pipeline. Only its run() is skipped: the
+  // bookkeeping around it (pass numbering, printing, verification, and
+  // statistics) is the same as for a pass that runs and changes nothing.
+  bool skipsRun = skipsAlreadyCanonicalFunctions(SFT->getPassKind()) &&
+                  F->isAlreadyCanonical();
+
   SFT->injectPassManager(this);
   SFT->injectFunction(F);
 
@@ -878,7 +917,8 @@ void SILPassManager::runPassOnFunction(unsigned TransIdx, SILFunction *F) {
     swiftPassInvocation.startFunctionPassRun(SFT);
 
     // Run it!
-    SFT->run();
+    if (!skipsRun)
+      SFT->run();
 
     swiftPassInvocation.finishedFunctionPassRun();
 

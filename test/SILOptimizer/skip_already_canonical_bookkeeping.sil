@@ -1,0 +1,28 @@
+// RUN: %target-sil-opt %s -definite-init -diagnose-infinite-recursion -sil-print-pass-name -o /dev/null 2>&1 | %FileCheck %s
+
+// The pass manager skips a mandatory pass's run() on a function that is
+// already canonical, but not the bookkeeping around it: the skipped run is
+// numbered, printed, and verified like a run that changes nothing, so
+// -sil-opt-pass-count, -sil-print-pass-name, and -sil-break-before-pass-count
+// count the same passes as before the skip moved into the pass manager.
+
+// CHECK:      Run #0, {{.*}}: DefiniteInitialization (definite-init), Function: raw_fn
+// CHECK-NEXT: Run #1, {{.*}}: DiagnoseInfiniteRecursion (diagnose-infinite-recursion), Function: raw_fn
+// CHECK-NEXT: Run #2, {{.*}}: DefiniteInitialization (definite-init), Function: canonical_fn
+// CHECK-NEXT: Run #3, {{.*}}: DiagnoseInfiniteRecursion (diagnose-infinite-recursion), Function: canonical_fn
+
+sil_stage raw
+
+import Builtin
+
+sil [ossa] @raw_fn : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_fn : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}

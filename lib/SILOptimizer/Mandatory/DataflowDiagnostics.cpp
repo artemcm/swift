@@ -253,10 +253,6 @@ class EmitDFDiagnostics : public SILFunctionTransform {
 
   /// The entry point to the transformation.
   void run() override {
-    // Don't rerun diagnostics on deserialized functions.
-    if (getFunction()->isAlreadyCanonical())
-      return;
-
     SILModule &M = getFunction()->getModule();
     for (auto &BB : *getFunction()) {
       for (auto &I : BB) {

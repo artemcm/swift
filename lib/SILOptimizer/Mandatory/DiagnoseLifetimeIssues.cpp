@@ -379,10 +379,6 @@ public:
 private:
   void run() override {
     SILFunction *function = getFunction();
-    // Don't rerun diagnostics on deserialized functions.
-    if (function->isAlreadyCanonical())
-      return;
-
     if (!function->hasOwnership())
       return;
 

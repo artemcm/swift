@@ -1188,10 +1188,6 @@ bool BridgedFunction::isReferencedInModule() const {
   return getFunction()->getRefCount() != 0;
 }
 
-bool BridgedFunction::isAlreadyCanonical() const {
-  return getFunction()->isAlreadyCanonical();
-}
-
 void BridgedFunction::setNeedStackProtection(bool needSP) const {
   getFunction()->setNeedStackProtection(needSP);
 }

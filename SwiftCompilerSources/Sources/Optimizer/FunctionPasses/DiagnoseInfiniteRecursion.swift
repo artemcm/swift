@@ -40,11 +40,6 @@ import SIL
 let diagnoseInfiniteRecursion = FunctionPass(name: "diagnose-infinite-recursion") {
   (function: Function, context: FunctionPassContext) in
 
-  // Don't rerun diagnostics on functions that are already canonical.
-  if function.isAlreadyCanonical {
-    return
-  }
-
   // Try with different sets of invariants. To catch all cases we would need to try all
   // parameter/memory permutations. But in practice, it's good enough to collect a reasonable set by
   // finding all recursive calls and see what arguments they are forwarding.
