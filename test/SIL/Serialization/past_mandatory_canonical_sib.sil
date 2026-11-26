@@ -1,0 +1,63 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt %t/lib.sil -emit-sib -o %t/lib.sib -module-name M
+// RUN: %target-sil-opt %t/user.sil -emit-sib -o %t/user.sib -module-name M
+
+// A SIB written from a module past the mandatory pipeline records every body
+// as past it, including one that doesn't say so itself. Loaded together with
+// raw SIL, such a body is ahead of the stage floor, and the mandatory passes
+// skip it: mandatory inlining leaves its transparent call alone, while the raw
+// function's call is inlined.
+//
+// RUN: %target-swift-frontend -emit-sil %t/user.sib %t/lib.sib -module-name M -o - | %FileCheck %s --check-prefix=MERGED
+
+// MERGED-LABEL: sil {{.*}}@user_caller :
+// MERGED-NOT:     function_ref @side
+// MERGED-LABEL: } // end sil function 'user_caller'
+//
+// MERGED-LABEL: sil {{.*}}@lib_caller :
+// MERGED:         function_ref @side
+// MERGED-LABEL: } // end sil function 'lib_caller'
+
+// Loaded on its own, the same SIB has a Canonical floor, and its functions are
+// at it, not ahead of it. Passes run directly on such an input see them.
+//
+// RUN: %target-sil-opt %t/lib.sib -module-name M -mandatory-inlining | %FileCheck %s --check-prefix=ALONE
+
+// ALONE-LABEL: sil {{.*}}@lib_caller :
+// ALONE-NOT:     function_ref @side
+// ALONE-LABEL: } // end sil function 'lib_caller'
+
+//--- lib.sil
+sil_stage canonical
+
+import Builtin
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [ossa] @lib_caller : $@convention(thin) () -> () {
+bb0:
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- user.sil
+sil_stage raw
+
+import Builtin
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> ()
+
+sil [ossa] @user_caller : $@convention(thin) () -> () {
+bb0:
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}

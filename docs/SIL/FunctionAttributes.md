@@ -11,6 +11,31 @@ sil-function-attribute ::= '[canonical]'
 
 The function is in canonical SIL even if the module is still in raw SIL.
 
+### Function stage
+
+```
+sil-function-attribute ::= '[stage=' sil-stage-name ']'
+sil-stage-name ::= 'raw' | 'canonical' | 'lowered'
+```
+
+The function is at a later SIL stage than the module's `sil_stage`, and its
+body follows that stage's rules. A function at the module's stage prints no
+stage attribute. The stage says nothing about whether the mandatory passes have
+run on the body: a function cloned from one at a later stage, such as a
+specialization or a derivative, inherits its stage but has a new body.
+
+### Past the mandatory pipeline
+
+```
+sil-function-attribute ::= '[past_mandatory]'
+```
+
+The function's body has already been through the mandatory passes of the
+pipeline that produced it. While the function is at a later stage than the
+module, as given by `[stage=...]`, the mandatory passes skip it. A function
+with `[canonical]` is skipped regardless, and doesn't print this attribute
+when it prints `[canonical]`. Only a definition carries the attribute.
+
 ### Ownership SSA
 
 ```

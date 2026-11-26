@@ -658,7 +658,19 @@ void SILSerializer::writeSILFunction(const SILFunction &F, bool DeclOnly) {
       (unsigned)F.isExactSelfClass(), (unsigned)F.isDistributed(),
       (unsigned)F.isRuntimeAccessible(),
       (unsigned)F.forceEnableLexicalLifetimes(), OnlyReferencedByDebugInfo,
-      (unsigned)F.getFunctionStage(),
+      // A SIB doesn't record [canonical], so a body deserialized from
+      // canonical SIL carries it as its stage and the arrival bit below. Its
+      // stage may be behind Canonical, such as at a raw floor that it was
+      // loaded at; isAlreadyCanonical() honors the arrival bit only for a
+      // function ahead of the floor.
+      (unsigned)(F.wasDeserializedCanonical()
+                     ? std::max(F.getFunctionStage(), SILStage::Canonical)
+                     : F.getFunctionStage()),
+      // In a module past the mandatory pipeline, every body is: it went
+      // through the pipeline, or was made after it.
+      (unsigned)(F.arrivedPastMandatoryPipeline() ||
+                 F.wasDeserializedCanonical() ||
+                 F.getModule().isPastMandatoryPipeline()),
       (unsigned)F.hasOwnershipForTrivialValues(),
       FnID, replacedFunctionID, usedAdHocWitnessFunctionID, genericSigID,
       clangNodeOwnerID, parentModuleID, SemanticsIDs);

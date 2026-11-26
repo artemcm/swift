@@ -1,0 +1,123 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+
+// The [past_mandatory] bit belongs to a function's body. It survives what
+// keeps the body, and isn't set on what has none.
+
+// A pass run repeated for profiling restores the body from a snapshot between
+// runs, and the bit with it, so mandatory inlining still skips the function.
+// RUN: %target-sil-opt -enable-sil-verify-all %t/snapshot.sil -sil-opt-profile-repeat=2 -sil-combine -mandatory-inlining | %FileCheck %s --check-prefix=SNAPSHOT
+
+// With a Canonical floor, [canonical] isn't printed, so [past_mandatory] is,
+// whether the body carries the bit or was deserialized from canonical SIL, as
+// a SIB records it. Printing and parsing again keeps it.
+// RUN: %target-sil-opt -enable-sil-verify-all %t/canonical_floor.sil | %FileCheck %s --check-prefix=CANONICAL-FLOOR
+// RUN: %target-sil-opt -enable-sil-verify-all %t/canonical_floor.sil | %target-sil-opt -enable-sil-verify-all | %FileCheck %s --check-prefix=CANONICAL-FLOOR
+
+// A SIB doesn't record [canonical], so the bit carries it: a body deserialized
+// from canonical SIL is still skipped after going through a SIB, even one at
+// the raw floor without its own stage. The SIB records its stage as at least
+// Canonical, so that it is ahead of the floor when it is loaded again.
+// RUN: %target-sil-opt %t/canonical_body.sil -emit-sib -o %t/canonical_body.sib -module-name M
+// RUN: %target-sil-opt %t/canonical_body.sib -module-name M -mandatory-inlining | %FileCheck %s --check-prefix=CANONICAL-BODY
+
+// Only a definition carries the bit, not a declaration.
+// RUN: %target-sil-opt -enable-sil-verify-all %t/declaration.sil | %FileCheck %s --check-prefix=DECLARATION
+
+// SNAPSHOT-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @arrived :
+// SNAPSHOT:         function_ref @side
+// SNAPSHOT-LABEL: } // end sil function 'arrived'
+
+// CANONICAL-FLOOR: sil [stage=lowered] [past_mandatory] @lowered :
+// CANONICAL-FLOOR: sil [stage=lowered] [past_mandatory] @lowered_deserialized :
+
+// CANONICAL-BODY-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @deserialized :
+// CANONICAL-BODY:         function_ref @side
+// CANONICAL-BODY-LABEL: } // end sil function 'deserialized'
+
+// CANONICAL-BODY-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @deserialized_at_floor :
+// CANONICAL-BODY:         function_ref @side
+// CANONICAL-BODY-LABEL: } // end sil function 'deserialized_at_floor'
+
+// DECLARATION: sil [stage=canonical] @declared : $@convention(thin) () -> (){{$}}
+
+//--- snapshot.sil
+sil_stage raw
+
+import Builtin
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+// SILCombine deletes the dead literal, so the pass invalidates the function
+// and its body is restored from the snapshot.
+sil [stage=canonical] [past_mandatory] [ossa] @arrived : $@convention(thin) () -> () {
+bb0:
+  %dead = integer_literal $Builtin.Int64, 1
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- canonical_floor.sil
+sil_stage canonical
+
+import Builtin
+
+sil [canonical] [stage=lowered] [past_mandatory] @lowered : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [canonical] [stage=lowered] @lowered_deserialized : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- canonical_body.sil
+sil_stage raw
+
+import Builtin
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [canonical] [stage=canonical] [ossa] @deserialized : $@convention(thin) () -> () {
+bb0:
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [canonical] [ossa] @deserialized_at_floor : $@convention(thin) () -> () {
+bb0:
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- declaration.sil
+sil_stage raw
+
+import Builtin
+
+sil [stage=canonical] [past_mandatory] @declared : $@convention(thin) () -> ()
+
+sil [ossa] @user : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @declared : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}

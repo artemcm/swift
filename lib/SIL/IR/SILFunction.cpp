@@ -309,6 +309,7 @@ void SILFunction::init(
   this->Zombie = false;
   this->HasOwnership = true,
   this->WasDeserializedCanonical = false;
+  this->ArrivedPastMandatoryPipeline = false;
   this->IsWithoutActuallyEscapingThunk = false;
   this->IsClosure = false;
   this->OptMode = unsigned(OptimizationMode::NotSet);
@@ -338,6 +339,17 @@ void SILFunction::setFunctionStage(SILStage stage) {
   assert(stage >= getModule().getStageFloor() &&
          "per-function stage below the module stage floor?!");
   FunctionStage = unsigned(stage);
+}
+
+bool SILFunction::isAlreadyCanonical() const {
+  // The provenance bit keeps every existing skip: a deserialized body is
+  // skipped even when its recorded stage is behind the floor. The arrival bit
+  // adds bodies whose home pipeline already ran the mandatory passes, while
+  // they are ahead of the floor. A clone that inherited such a stage has
+  // neither, so the mandatory passes see it.
+  return wasDeserializedCanonical() ||
+         (arrivedPastMandatoryPipeline() &&
+          getFunctionStage() > getModule().getStageFloor());
 }
 
 void SILFunction::inheritDerivedFrom(const SILFunction *from) {
@@ -454,6 +466,7 @@ void SILFunction::createSnapshot(int id) {
   newSnapshot->copyEffects(this);
   newSnapshot->HasLoweredAddresses = HasLoweredAddresses;
   newSnapshot->HasUnresolvedLifetimes = HasUnresolvedLifetimes;
+  newSnapshot->ArrivedPastMandatoryPipeline = ArrivedPastMandatoryPipeline;
 
   SILFunctionCloner cloner(newSnapshot);
   cloner.cloneFunction(this);
@@ -489,6 +502,9 @@ void SILFunction::restoreFromSnapshot(int ID) {
   // TODO: There should be a clear sepratation from initialize-once properties
   //       (`let`) and properties which can be modified by passes (`var`).
   copyEffects(sn);
+  // clear() dropped the arrival bit with the body; the snapshot's body is the
+  // one that arrived.
+  ArrivedPastMandatoryPipeline = sn->ArrivedPastMandatoryPipeline;
 
   // The cloner sometimes removes temporary instructions.
   getModule().flushDeletedInsts();
@@ -959,6 +975,9 @@ SILBasicBlock *SILFunction::createEmptyDebugReconstructionBlock() {
 
 void SILFunction::moveAllBlocksFromOtherFunction(SILFunction *F) {
   BlockList.splice(begin(), F->BlockList);
+  // The arrival bit describes the body, so it moves with it.
+  ArrivedPastMandatoryPipeline = F->ArrivedPastMandatoryPipeline;
+  F->ArrivedPastMandatoryPipeline = false;
   
   SILModule &mod = getModule();
   for (SILBasicBlock &block : *this) {
@@ -1450,6 +1469,8 @@ void SILFunction::clear() {
 
 void SILFunction::eraseAllBlocks() {
   BlockList.clear();
+  // The arrival bit describes the body; a body built later is new.
+  ArrivedPastMandatoryPipeline = false;
 }
 
 void SILFunction::setGenericEnvironment(GenericEnvironment *env) {

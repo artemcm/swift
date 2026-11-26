@@ -484,6 +484,15 @@ private:
   /// serialization.
   unsigned WasDeserializedCanonical : 1;
 
+  /// Set if the function's body arrived in this module, parsed from a .sil
+  /// file or deserialized from a SIB, after its home pipeline had already run
+  /// the mandatory passes on it. Printed as [past_mandatory] and serialized,
+  /// so it survives a round trip. A clone does not inherit it: it inherits its
+  /// original's stage, but its body is new. It belongs to the body: dropping
+  /// the body clears it, moving the body to another function moves it, and a
+  /// snapshot keeps it.
+  unsigned ArrivedPastMandatoryPipeline : 1;
+
   /// True if this is a reabstraction thunk of escaping function type whose
   /// single argument is a potentially non-escaping closure. This is an escape
   /// hatch to allow non-escaping functions to be stored or passed as an
@@ -815,6 +824,12 @@ public:
   /// Returns true if this function was deserialized from canonical
   /// SIL. (.swiftmodule files contain canonical SIL; .sib files may be 'raw'
   /// SIL). If so, diagnostics should not be reapplied.
+  ///
+  /// A mandatory pass deciding whether to skip a function should ask
+  /// isAlreadyCanonical(), which also covers a function that arrived ahead of
+  /// the stage floor. This bit is for questions about where the body came
+  /// from: whether a closure and its parent share it, and how IRGen emits
+  /// debug info for a body optimized elsewhere.
   bool wasDeserializedCanonical() const { return WasDeserializedCanonical; }
 
   void setWasDeserializedCanonical(bool val = true) {
@@ -853,6 +868,36 @@ public:
 
   /// Advance this function's stage. A stage only ever moves forward.
   void setFunctionStage(SILStage stage);
+
+  /// True if the function's body arrived in this module already past the
+  /// mandatory passes of its home pipeline. See isAlreadyCanonical().
+  bool arrivedPastMandatoryPipeline() const {
+    return ArrivedPastMandatoryPipeline;
+  }
+
+  /// Record that the function's body arrived past the mandatory passes. Set
+  /// by the SIL parser and the SIB deserializer as they read a body.
+  void setArrivedPastMandatoryPipeline(bool val = true) {
+    ArrivedPastMandatoryPipeline = val;
+  }
+
+  /// Returns true if this function has already cleared the mandatory
+  /// pipeline, so a mandatory pass should skip it: its body was deserialized
+  /// from canonical SIL, or it arrived past the mandatory passes at a stage
+  /// ahead of the module's stage floor and the floor hasn't caught up.
+  ///
+  /// The stage alone doesn't say this. A function's [stage=X] only says which
+  /// rules its body follows.
+  ///
+  /// A function that is merely at the floor does not count, even when the
+  /// floor is Canonical. The pipeline gates skip an already-canonical input
+  /// as a whole, and a pass run directly on such an input must still see its
+  /// functions.
+  ///
+  /// A clone doesn't count either, even when it inherits a stage ahead of the
+  /// floor from its original: a specialization or a derivative made in this
+  /// pipeline has a new body, which the mandatory passes must still see.
+  bool isAlreadyCanonical() const;
 
   /// Take the facts a whole-function clone inherits from the function it was
   /// derived from: the address-lowering form, whether its lifetimes are

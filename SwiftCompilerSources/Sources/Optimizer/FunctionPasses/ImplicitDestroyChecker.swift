@@ -23,8 +23,8 @@ import SIL
 let implicitDestroyChecker = FunctionPass(name: "implicit-destroy-checker") {
   (function: Function, context: FunctionPassContext) in
 
-  // Don't rerun diagnostics on deserialized functions.
-  if function.wasDeserializedCanonical {
+  // Don't rerun diagnostics on functions that are already canonical.
+  if function.isAlreadyCanonical {
     return
   }
 

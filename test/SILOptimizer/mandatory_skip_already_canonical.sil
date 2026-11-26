@@ -1,0 +1,112 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-swift-frontend -emit-sil %t/recursion.sil -o /dev/null -verify
+// RUN: %target-swift-frontend -emit-sil %t/exclusivity.sil -o /dev/null -verify
+// RUN: %target-swift-frontend -emit-sil %t/performance.sil -o /dev/null -verify
+
+// The mandatory diagnostic passes skip a function that has already been
+// through the mandatory pipeline: one deserialized from canonical SIL, or one
+// that arrived past the mandatory passes ([past_mandatory]) at a stage ahead of
+// the module's stage floor. Here each module is raw, so the pipeline runs, but
+// one function is already through it. An error stops the pipeline, so each
+// diagnostic pass gets its own input.
+
+//--- recursion.sil
+sil_stage raw
+
+import Builtin
+
+// A Raw function is diagnosed.
+sil [ossa] @raw_recursion : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @raw_recursion : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  // expected-warning@-1 {{function call causes an infinite recursion}}
+  %r = tuple ()
+  return %r : $()
+}
+
+// A function past the mandatory pipeline has already been diagnosed, so it
+// isn't again.
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_recursion : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @canonical_recursion : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+// The stage alone doesn't say that the mandatory passes ran. A function at a
+// Canonical stage without [past_mandatory], such as a clone that inherited its
+// stage, has a new body, which is diagnosed.
+sil [stage=canonical] [ossa] @inherited_stage_recursion : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @inherited_stage_recursion : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  // expected-warning@-1 {{function call causes an infinite recursion}}
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- exclusivity.sil
+sil_stage raw
+
+import Builtin
+
+// DiagnoseStaticExclusivity diagnoses a Raw function's conflicting accesses.
+sil [ossa] @raw_conflict : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %s = alloc_stack [var_decl] $Builtin.Int64, var, name "x"
+  store %0 to [trivial] %s : $*Builtin.Int64
+  %a = begin_access [modify] [unknown] %s : $*Builtin.Int64
+  // expected-error@-1 {{overlapping accesses, but modification requires exclusive access; consider copying to a local variable}}
+  %b = begin_access [modify] [unknown] %s : $*Builtin.Int64
+  // expected-note@-1 {{conflicting access is here}}
+  end_access %b : $*Builtin.Int64
+  end_access %a : $*Builtin.Int64
+  dealloc_stack %s : $*Builtin.Int64
+  %r = tuple ()
+  return %r : $()
+}
+
+// A function past the mandatory pipeline has already been diagnosed.
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_conflict : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %s = alloc_stack [var_decl] $Builtin.Int64, var, name "x"
+  store %0 to [trivial] %s : $*Builtin.Int64
+  %a = begin_access [modify] [static] %s : $*Builtin.Int64
+  %b = begin_access [modify] [static] %s : $*Builtin.Int64
+  end_access %b : $*Builtin.Int64
+  end_access %a : $*Builtin.Int64
+  dealloc_stack %s : $*Builtin.Int64
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- performance.sil
+sil_stage raw
+
+import Builtin
+import Swift
+
+class C {}
+
+// PerformanceDiagnostics diagnoses a Raw function that breaks its
+// performance annotation.
+sil [no_locks] [ossa] @raw_locks : $@convention(thin) () -> () {
+bb0:
+  %c = alloc_ref $C
+  // expected-error@-1 {{Using type 'C' can cause metadata allocation or locks}}
+  destroy_value %c : $C
+  %r = tuple ()
+  return %r : $()
+}
+
+// A function past the mandatory pipeline has already been diagnosed.
+sil [stage=canonical] [past_mandatory] [no_locks] [ossa] @canonical_locks : $@convention(thin) () -> () {
+bb0:
+  %c = alloc_ref $C
+  destroy_value %c : $C
+  %r = tuple ()
+  return %r : $()
+}

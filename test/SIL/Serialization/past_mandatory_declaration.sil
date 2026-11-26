@@ -1,0 +1,49 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt %t/decl.sil -emit-sib -o %t/decl.sib -module-name M
+// RUN: %target-sil-opt %t/body.sil -emit-sib -o %t/body.sib -module-name M
+// RUN: %target-swift-frontend -emit-sil %t/decl.sib %t/body.sib -module-name M -o - | %FileCheck %s
+
+// Only a body that arrived past the mandatory pipeline is skipped by the
+// mandatory passes. Here one SIB declares @f as past it, and another supplies
+// a raw body for @f. Reading the declaration seeds @f's stage, but the body
+// came from the second SIB, so the mandatory passes still run on it: mandatory
+// inlining inlines its transparent call.
+
+// CHECK-LABEL: sil @f :
+// CHECK-NOT:     function_ref @side
+// CHECK-LABEL: } // end sil function 'f'
+
+//--- decl.sil
+sil_stage raw
+
+import Builtin
+
+sil [stage=canonical] [past_mandatory] [ossa] @f : $@convention(thin) () -> ()
+
+sil [ossa] @user : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @f : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- body.sil
+sil_stage raw
+
+import Builtin
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [ossa] @f : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @side : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}

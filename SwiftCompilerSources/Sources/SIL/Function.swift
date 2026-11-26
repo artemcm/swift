@@ -64,7 +64,9 @@ final public class Function : CustomStringConvertible, HasShortDescription, Hash
   /// True if this function is optimized for code size, e.g. with `-Osize`.
   public var isOptimizedForSize: Bool { bridged.isOptimizedForSize() }
 
-  public var wasDeserializedCanonical: Bool { bridged.wasDeserializedCanonical() }
+  /// True if this function has already cleared the mandatory pipeline, so a
+  /// mandatory pass should skip it. See `SILFunction::isAlreadyCanonical`.
+  public var isAlreadyCanonical: Bool { bridged.isAlreadyCanonical() }
   
   public var hasOwnershipForTrivialValues: Bool {
     bridged.hasOwnershipForTrivialValues()
