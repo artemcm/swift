@@ -1,0 +1,61 @@
+// RUN: %target-sil-opt -sil-verify-all=false -enable-sil-verify-all=false -emit-sorted-sil -verify-continue-on-failure -o /dev/null %s 2>&1 | %FileCheck '--implicit-check-not=Begin Error' %s
+
+// REQUIRES: asserts
+
+// The verifier's Lowered-only checks follow the function's own stage, not the
+// module's stage floor. The floor here is Canonical, so a function marked
+// [stage=lowered] is ahead of it: it is held to the Lowered rules, and a
+// function at the floor is held to the Canonical rules.
+
+sil_stage canonical
+
+import Builtin
+
+// alloc_pack_metadata and dealloc_pack_metadata are legal in a Lowered
+// function, even though the floor is still Canonical.
+sil [stage=lowered] @pack_metadata_in_lowered_function : $<each T>() -> () {
+entry:
+  %a = alloc_pack_metadata $()
+  apply undef<Pack{repeat each T}>() : $@convention(thin) <each T>() -> ()
+  dealloc_pack_metadata %a : $*()
+  %retval = tuple ()
+  return %retval : $()
+}
+
+// They are not legal in a function at the Canonical floor.
+//
+// CHECK-LABEL: Begin Error in function pack_metadata_at_canonical_floor
+// CHECK:       SIL verification failed: Only supported in lowered SIL
+// CHECK-LABEL: End Error in function pack_metadata_at_canonical_floor
+// CHECK-LABEL: Begin Error in function pack_metadata_at_canonical_floor
+// CHECK:       SIL verification failed: Only supported in lowered SIL
+// CHECK-LABEL: End Error in function pack_metadata_at_canonical_floor
+sil @pack_metadata_at_canonical_floor : $<each T>() -> () {
+entry:
+  %a = alloc_pack_metadata $()
+  apply undef<Pack{repeat each T}>() : $@convention(thin) <each T>() -> ()
+  dealloc_pack_metadata %a : $*()
+  %retval = tuple ()
+  return %retval : $()
+}
+
+// In a Lowered function, hop_to_executor takes an Optional<Builtin.Executor>,
+// because executor lowering has already run.
+//
+// CHECK-LABEL: Begin Error in function hop_to_executor_in_lowered_function
+// CHECK:       SIL verification failed: hop_to_executor operand in lowered SIL
+// CHECK-LABEL: End Error in function hop_to_executor_in_lowered_function
+sil [stage=lowered] @hop_to_executor_in_lowered_function : $@async (Builtin.Executor) -> () {
+bb0(%0 : $Builtin.Executor):
+  hop_to_executor %0 : $Builtin.Executor
+  %r = tuple ()
+  return %r : $()
+}
+
+// At the Canonical floor, a plain Builtin.Executor is still accepted.
+sil @hop_to_executor_at_canonical_floor : $@async (Builtin.Executor) -> () {
+bb0(%0 : $Builtin.Executor):
+  hop_to_executor %0 : $Builtin.Executor
+  %r = tuple ()
+  return %r : $()
+}

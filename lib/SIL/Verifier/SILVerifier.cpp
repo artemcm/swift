@@ -3462,10 +3462,11 @@ public:
       // stored in classes, globals, and escaping mutable captures. This is ok
       // to do since even though we allow for them to be represented there, the
       // move only checker passes will always emit an error for them implying
-      // that we will never get to LoweredSIL and codegen.
+      // that a function containing one never advances to Lowered SIL and
+      // codegen.
       require(BAI->getEnforcement() == SILAccessEnforcement::Static ||
                   BAI->getEnforcement() == SILAccessEnforcement::Signed ||
-                  !BAI->getModule().hasCommittedLowered(),
+                  F.getFunctionStage() != SILStage::Lowered,
               "init accesses cannot use non-static/non-signed enforcement");
       break;
     case SILAccessKind::Read:
@@ -3535,10 +3536,11 @@ public:
       // stored in classes, globals, and escaping mutable captures. This is ok
       // to do since even though we allow for them to be represented there, the
       // move only checker passes will always emit an error for them implying
-      // that we will never get to LoweredSIL and codegen.
+      // that a function containing one never advances to Lowered SIL and
+      // codegen.
       require(
           BUAI->getEnforcement() == SILAccessEnforcement::Static ||
-              !BUAI->getModule().hasCommittedLowered(),
+              F.getFunctionStage() != SILStage::Lowered,
           "deinit accesses cannot use non-static enforcement in Lowered SIL");
       break;
 
@@ -6578,7 +6580,9 @@ public:
 
   void checkHopToExecutorInst(HopToExecutorInst *HI) {
     auto executor = HI->getTargetExecutor();
-    if (HI->getModule().hasCommittedLowered()) {
+    // LowerHopToActor rewrites every hop_to_executor operand to an optional
+    // executor before the function advances to Lowered.
+    if (F.getFunctionStage() == SILStage::Lowered) {
       requireOptionalExecutorType(executor,
                                   "hop_to_executor operand in lowered SIL");
     } else {
@@ -6596,7 +6600,9 @@ public:
                            /*allow optional*/ false,
                            /*allow executor*/ false,
                            "extract_executor operand");
-    if (EEI->getModule().hasCommittedLowered()) {
+    // LowerHopToActor removes every extract_executor before the function
+    // advances to Lowered.
+    if (F.getFunctionStage() == SILStage::Lowered) {
       require(false,
               "extract_executor instruction should have been lowered away");
     }
@@ -7536,7 +7542,9 @@ public:
     require(apmi->getIntroducer()->mayRequirePackMetadata(*apmi->getFunction()),
             "Introduces instruction of kind which cannot emit on-stack pack "
             "metadata");
-    require(F.getModule().hasCommittedLowered(),
+    // PackMetadataMarkerInserter runs in the lowering pipeline, so the
+    // function containing the marker is Lowered.
+    require(F.getFunctionStage() == SILStage::Lowered,
             "Only supported in lowered SIL");
   }
 
@@ -7545,7 +7553,7 @@ public:
     require(apmi, "Must have instruction operand.");
     require(isa<AllocPackMetadataInst>(apmi),
             "Must have alloc_pack_metadata operand");
-    require(F.getModule().hasCommittedLowered(),
+    require(F.getFunctionStage() == SILStage::Lowered,
             "Only supported in lowered SIL");
   }
 

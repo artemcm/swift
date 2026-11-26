@@ -1354,8 +1354,8 @@ DifferentiabilityWitnessFunctionInst::DifferentiabilityWitnessFunctionInst(
   assert(witness && "Differentiability witness must not be null");
 #ifndef NDEBUG
   if (functionType.has_value()) {
-    assert(module.hasCommittedLowered() &&
-           "Explicit type is valid only in lowered SIL");
+    assert(module.haveFunctionTypesBeenRewritten() &&
+           "Explicit type is valid only after LoadableByAddress");
   }
 #endif
 }
