@@ -493,7 +493,8 @@ void CopyPropagation::propagateCopies(
   // don't need to explicitly check for changes.
   OSSACanonicalizeOwned canonicalizer(
       pruneDebug, MaximizeLifetime_t(!getFunction()->shouldOptimize()),
-      getFunction(), accessBlockAnalysis, deadEndBlocksAnalysis, domTree,
+      areMandatoryDiagnosticsAhead(getFunction()), getFunction(),
+      accessBlockAnalysis, deadEndBlocksAnalysis, domTree,
       calleeAnalysis, deleter);
   // NOTE: We assume that the function is in reverse post order so visiting the
   //       blocks and pushing begin_borrows as we see them and then popping them

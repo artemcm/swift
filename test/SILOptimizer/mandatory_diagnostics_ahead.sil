@@ -1,0 +1,144 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+
+// Utilities that keep what the mandatory diagnostics need ask one question:
+// are those diagnostics still ahead for this function? They are while the raw
+// mandatory pipeline runs, unless it skips the function as already canonical.
+// A pipeline built from a pass list runs in the phase of its input module.
+
+// RUN: %target-sil-opt -enable-sil-verify-all %t/raw.sil -simplification -simplify-instruction=explicit_copy_value | %FileCheck %s --check-prefix=RAW-COPY
+// RUN: %target-sil-opt -enable-sil-verify-all %t/raw.sil -silgen-cleanup | %FileCheck %s --check-prefix=RAW-BORROW
+// RUN: %target-sil-opt -enable-sil-verify-all %t/raw.sil -copy-propagation | %FileCheck %s --check-prefix=RAW-BARRIER
+// RUN: %target-sil-opt -enable-sil-verify-all %t/canonical.sil -simplification -simplify-instruction=explicit_copy_value | %FileCheck %s --check-prefix=CANONICAL-COPY
+
+// A Raw function's diagnostics are still ahead: explicit copies stay for the
+// move checkers, and so do the borrow scopes they need.
+//
+// RAW-COPY-LABEL: sil [ossa] @raw_copy :
+// RAW-COPY:         explicit_copy_value %0
+// RAW-COPY-LABEL: } // end sil function 'raw_copy'
+//
+// RAW-BORROW-LABEL: sil [ossa] @raw_borrows :
+// RAW-BORROW:         begin_borrow [var_decl] %0
+// RAW-BORROW:         begin_borrow [fixed] %0
+// RAW-BORROW-LABEL: } // end sil function 'raw_borrows'
+
+// A function in the same raw module that arrived past the mandatory pipeline
+// has been through them: the pipeline skips it, so nothing needs keeping.
+//
+// RAW-COPY-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @canonical_copy :
+// RAW-COPY:         copy_value %0
+// RAW-COPY-NOT:     explicit_copy_value
+// RAW-COPY-LABEL: } // end sil function 'canonical_copy'
+//
+// RAW-BORROW-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @canonical_borrows :
+// RAW-BORROW-NOT:     begin_borrow
+// RAW-BORROW-LABEL: } // end sil function 'canonical_borrows'
+
+// Copy propagation ignores deinit barriers for a non-lexical value only while
+// the move checkers are ahead, so it hoists the destroy above the barrier in
+// the Raw function and not in the one past the mandatory pipeline.
+//
+// RAW-BARRIER-LABEL: sil [ossa] @raw_barrier :
+// RAW-BARRIER:         destroy_value
+// RAW-BARRIER:         apply {{%[0-9]+}}() : $@convention(thin) () -> ()
+// RAW-BARRIER-LABEL: } // end sil function 'raw_barrier'
+//
+// RAW-BARRIER-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @canonical_barrier :
+// RAW-BARRIER:         apply {{%[0-9]+}}() : $@convention(thin) () -> ()
+// RAW-BARRIER:         destroy_value
+// RAW-BARRIER-LABEL: } // end sil function 'canonical_barrier'
+
+// After the mandatory pipeline, an explicit copy is an ordinary copy.
+//
+// CANONICAL-COPY-LABEL: sil [ossa] @canonical_module_copy :
+// CANONICAL-COPY:         copy_value %0
+// CANONICAL-COPY-NOT:     explicit_copy_value
+// CANONICAL-COPY-LABEL: } // end sil function 'canonical_module_copy'
+
+//--- raw.sil
+sil_stage raw
+
+import Swift
+import Builtin
+
+class C {}
+
+sil @use : $@convention(thin) (@guaranteed C) -> ()
+sil @get : $@convention(thin) () -> @owned C
+sil @barrier : $@convention(thin) () -> ()
+
+sil [ossa] @raw_copy : $@convention(thin) (@guaranteed String) -> @owned String {
+bb0(%0 : @guaranteed $String):
+  %1 = explicit_copy_value %0
+  return %1
+}
+
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_copy : $@convention(thin) (@guaranteed String) -> @owned String {
+bb0(%0 : @guaranteed $String):
+  %1 = explicit_copy_value %0
+  return %1
+}
+
+sil [ossa] @raw_borrows : $@convention(thin) (@guaranteed C) -> () {
+bb0(%0 : @guaranteed $C):
+  %f = function_ref @use : $@convention(thin) (@guaranteed C) -> ()
+  %1 = begin_borrow [var_decl] %0
+  %2 = apply %f(%1) : $@convention(thin) (@guaranteed C) -> ()
+  end_borrow %1
+  %3 = begin_borrow [fixed] %0
+  %4 = apply %f(%3) : $@convention(thin) (@guaranteed C) -> ()
+  end_borrow %3
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_borrows : $@convention(thin) (@guaranteed C) -> () {
+bb0(%0 : @guaranteed $C):
+  %f = function_ref @use : $@convention(thin) (@guaranteed C) -> ()
+  %1 = begin_borrow [var_decl] %0
+  %2 = apply %f(%1) : $@convention(thin) (@guaranteed C) -> ()
+  end_borrow %1
+  %3 = begin_borrow [fixed] %0
+  %4 = apply %f(%3) : $@convention(thin) (@guaranteed C) -> ()
+  end_borrow %3
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [ossa] @raw_barrier : $@convention(thin) () -> () {
+bb0:
+  %get = function_ref @get : $@convention(thin) () -> @owned C
+  %use = function_ref @use : $@convention(thin) (@guaranteed C) -> ()
+  %barrier = function_ref @barrier : $@convention(thin) () -> ()
+  %c = apply %get() : $@convention(thin) () -> @owned C
+  %u = apply %use(%c) : $@convention(thin) (@guaranteed C) -> ()
+  %b = apply %barrier() : $@convention(thin) () -> ()
+  destroy_value %c
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_barrier : $@convention(thin) () -> () {
+bb0:
+  %get = function_ref @get : $@convention(thin) () -> @owned C
+  %use = function_ref @use : $@convention(thin) (@guaranteed C) -> ()
+  %barrier = function_ref @barrier : $@convention(thin) () -> ()
+  %c = apply %get() : $@convention(thin) () -> @owned C
+  %u = apply %use(%c) : $@convention(thin) (@guaranteed C) -> ()
+  %b = apply %barrier() : $@convention(thin) () -> ()
+  destroy_value %c
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- canonical.sil
+sil_stage canonical
+
+import Swift
+
+sil [ossa] @canonical_module_copy : $@convention(thin) (@guaranteed String) -> @owned String {
+bb0(%0 : @guaranteed $String):
+  %1 = explicit_copy_value %0
+  return %1
+}

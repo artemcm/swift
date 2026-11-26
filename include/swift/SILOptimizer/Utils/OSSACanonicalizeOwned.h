@@ -237,6 +237,11 @@ private:
   /// copies.
   const MaximizeLifetime_t maximizeLifetime;
 
+  /// True if the mandatory diagnostics, the move checkers among them, are
+  /// still to run on the function. See
+  /// SILPassManager::areMandatoryDiagnosticsAhead().
+  const bool mandatoryDiagnosticsAhead;
+
   SILFunction *function;
 
   // If present, will be used to ensure that the lifetime is not shortened to
@@ -352,10 +357,12 @@ public:
 
   OSSACanonicalizeOwned(
       PruneDebugInsts_t pruneDebugMode, MaximizeLifetime_t maximizeLifetime,
+      bool mandatoryDiagnosticsAhead,
       SILFunction *function, NonLocalAccessBlockAnalysis *accessBlockAnalysis,
       DeadEndBlocksAnalysis *deadEndBlocksAnalysis, DominanceInfo *domTree,
       BasicCalleeAnalysis *calleeAnalysis, InstructionDeleter &deleter)
       : pruneDebugMode(pruneDebugMode), maximizeLifetime(maximizeLifetime),
+        mandatoryDiagnosticsAhead(mandatoryDiagnosticsAhead),
         function(function), accessBlockAnalysis(accessBlockAnalysis),
         deadEndBlocksAnalysis(deadEndBlocksAnalysis), domTree(domTree),
         calleeAnalysis(calleeAnalysis), deleter(deleter) {}
@@ -482,17 +489,18 @@ private:
   bool respectsDeinitBarriers() const {
     auto &module = currentDef->getFunction()->getModule();
 
-    // The move-only checker (which runs in raw SIL) relies on ignoring deinit
-    // barriers for non-lexical lifetimes. Optimizations, on the other hand,
-    // should always respect deinit barriers.
-    //
-    // This reads the module floor, not the function's stage, because
-    // supportsLexicalLifetimes() below is keyed to the module stage floor.
-    if (module.getStageFloor() == SILStage::Raw && !currentDef->isLexical())
+    // The move-only checker relies on ignoring deinit barriers for non-lexical
+    // lifetimes. Optimizations, on the other hand, should always respect deinit
+    // barriers. So ignore them while the function's mandatory diagnostics are
+    // still ahead.
+    if (mandatoryDiagnosticsAhead && !currentDef->isLexical())
       return false;
 
     if (currentDef->getFunction()->forceEnableLexicalLifetimes())
       return true;
+    // This still reads the module floor, through supportsLexicalLifetimes():
+    // whether lexical markers are kept is a module-wide question, and the
+    // inliner and destroy hoisting answer it the same way.
     return module.getASTContext().SILOpts.supportsLexicalLifetimes(module);
   }
 

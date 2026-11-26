@@ -44,10 +44,16 @@ struct CanonicalizeInstruction {
   InstModCallbacks callbacks;
   bool preserveDebugInfo;
 
+  /// True if the mandatory diagnostics are still to run on the function, so
+  /// the borrow scopes they need must stay. See
+  /// SILPassManager::areMandatoryDiagnosticsAhead().
+  bool mandatoryDiagnosticsAhead;
+
   CanonicalizeInstruction(const char *passDebugType,
-                          DeadEndBlocks &deadEndBlocks)
+                          DeadEndBlocks &deadEndBlocks,
+                          bool mandatoryDiagnosticsAhead)
       : deadEndBlocks(deadEndBlocks),
-        callbacks() {
+        callbacks(), mandatoryDiagnosticsAhead(mandatoryDiagnosticsAhead) {
 
     preserveDebugInfo = getFunction()->getEffectiveOptimizationMode()
       <= OptimizationMode::NoOptimization;

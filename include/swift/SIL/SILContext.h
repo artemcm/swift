@@ -118,6 +118,15 @@ public:
   /// True while the SILGen or mandatory diagnostic pipeline runs, as opposed
   /// to a pipeline that runs once the mandatory pipeline has completed.
   virtual bool isInRawMandatoryPipeline() const = 0;
+
+  /// True if the mandatory diagnostics, the move checkers among them, are
+  /// still to run on \p F: the raw mandatory pipeline is running and won't
+  /// skip \p F as already canonical. Until then, a utility must keep what
+  /// those diagnostics need, such as explicit copies and var_decl borrow
+  /// scopes.
+  bool areMandatoryDiagnosticsAhead(const SILFunction *F) const {
+    return isInRawMandatoryPipeline() && !F->isAlreadyCanonical();
+  }
 };
 
 } // namespace swift

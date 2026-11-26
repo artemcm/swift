@@ -1711,6 +1711,7 @@ struct BridgedContext {
 
   BridgedOwnedString getModuleDescription() const;
   BRIDGED_INLINE bool isInRawMandatoryPipeline() const;
+  BRIDGED_INLINE bool areMandatoryDiagnosticsAhead(BridgedFunction function) const;
   BRIDGED_INLINE bool moduleIsSerialized() const;
   BRIDGED_INLINE bool usesOpaqueValues() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedDeclObj getCurrentModuleContext() const;

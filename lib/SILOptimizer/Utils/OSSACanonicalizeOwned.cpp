@@ -1527,7 +1527,9 @@ static FunctionTest OSSACanonicalizeOwnedTest(
       auto respectAccessScopes = arguments.takeBool();
       InstructionDeleter deleter;
       OSSACanonicalizeOwned canonicalizer(
-          pruneDebug, maximizeLifetimes, &function,
+          pruneDebug, maximizeLifetimes,
+          test.getPassManager()->areMandatoryDiagnosticsAhead(&function),
+          &function,
           respectAccessScopes ? accessBlockAnalysis : nullptr,
           deadEndBlocksAnalysis, domTree, calleeAnalysis, deleter);
       auto value = arguments.takeValue();

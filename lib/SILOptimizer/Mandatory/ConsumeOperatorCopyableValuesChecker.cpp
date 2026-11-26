@@ -232,8 +232,10 @@ struct ConsumeOperatorCopyableValuesChecker {
       BasicCalleeAnalysis *calleeAnalysis,
       DeadEndBlocksAnalysis *deadEndBlocksAnalysis)
       : fn(fn), dominance(dominance),
+        // This checker runs only where the mandatory diagnostics are ahead.
         canonicalizer(DontPruneDebugInsts,
-                      MaximizeLifetime_t(!fn->shouldOptimize()), fn,
+                      MaximizeLifetime_t(!fn->shouldOptimize()),
+                      /*mandatoryDiagnosticsAhead=*/true, fn,
                       /*accessBlockAnalysis=*/nullptr, deadEndBlocksAnalysis,
                       dominance, calleeAnalysis, deleter) {}
 

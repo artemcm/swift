@@ -130,9 +130,11 @@ class SILCombineCanonicalize final : CanonicalizeInstruction {
 
 public:
   SILCombineCanonicalize(SmallSILInstructionWorklist<256> &Worklist,
-                         DeadEndBlocks &deadEndBlocks)
-      : CanonicalizeInstruction(DEBUG_TYPE, deadEndBlocks), Worklist(Worklist) {
-  }
+                         DeadEndBlocks &deadEndBlocks,
+                         bool mandatoryDiagnosticsAhead)
+      : CanonicalizeInstruction(DEBUG_TYPE, deadEndBlocks,
+                                mandatoryDiagnosticsAhead),
+        Worklist(Worklist) {}
 
   void notifyNewInstruction(SILInstruction *inst) override {
     Worklist.add(inst);
@@ -369,6 +371,8 @@ void SILCombiner::canonicalizeOSSALifetimes(SILInstruction *currentInst) {
   OSSACanonicalizeOwned canonicalizer(
       DontPruneDebugInsts,
       MaximizeLifetime_t(!parentTransform->getFunction()->shouldOptimize()),
+      parentTransform->areMandatoryDiagnosticsAhead(
+          parentTransform->getFunction()),
       parentTransform->getFunction(), NLABA, DEBA, domTree, CA, deleter);
   OSSACanonicalizeGuaranteed borrowCanonicalizer(parentTransform->getFunction(),
                                                  deleter);
@@ -412,7 +416,9 @@ bool SILCombiner::doOneIteration(SILFunction &F, unsigned Iteration) {
   // Add reachable instructions to our worklist.
   addReachableCodeToWorklist(&*F.begin());
 
-  SILCombineCanonicalize scCanonicalize(Worklist, *DEBA->get(&F));
+  SILCombineCanonicalize scCanonicalize(
+      Worklist, *DEBA->get(&F),
+      parentTransform->areMandatoryDiagnosticsAhead(&F));
 
   initialWorklistSize = Worklist.size();
 
@@ -564,8 +570,9 @@ static FunctionTest SILCombineProcessInstruction(
       auto enableCopyPropagation = arguments.takeBool();
       SILCombiner combiner(test.getPass(), removeCondFails,
                            enableCopyPropagation);
-      SILCombineCanonicalize canonicalizer(combiner.Worklist,
-                                           *test.getDeadEndBlocks());
+      SILCombineCanonicalize canonicalizer(
+          combiner.Worklist, *test.getDeadEndBlocks(),
+          test.getPassManager()->areMandatoryDiagnosticsAhead(&function));
       bool madeChange = false;
       SILCombinerProcessInstruction()(combiner, inst, canonicalizer,
                                       madeChange);
