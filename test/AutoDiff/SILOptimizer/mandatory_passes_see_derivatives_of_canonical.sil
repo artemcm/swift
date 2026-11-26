@@ -1,0 +1,50 @@
+// RUN: %target-sil-opt -differentiation -mandatory-inlining -enable-sil-verify-all %s | %FileCheck %s
+// RUN: %target-sil-opt -differentiation -enable-sil-verify-all %s | %FileCheck %s --check-prefix=PRINTED
+// RUN: %target-sil-opt -differentiation -enable-sil-verify-all %s | %target-sil-opt -mandatory-inlining -enable-sil-verify-all | %FileCheck %s
+
+// REQUIRES: asserts
+
+// A function that arrived past the mandatory pipeline in a raw module is
+// skipped by the mandatory passes, but a function derived from it in this
+// pipeline is not: Differentiation's VJP inherits the original's Canonical
+// stage, yet its body is new. Here mandatory inlining must still inline the
+// transparent call that the VJP cloned from the original, and leave the
+// original alone. That holds also after the output is printed and parsed
+// again: the VJP prints its stage, but not [past_mandatory].
+
+sil_stage raw
+
+import Builtin
+import Swift
+import _Differentiation
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+// The original is past the mandatory pipeline, so mandatory inlining skips it.
+//
+// CHECK-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @identity :
+// CHECK:         function_ref @side
+// CHECK-LABEL: } // end sil function 'identity'
+sil [stage=canonical] [past_mandatory] [ossa] @identity : $@convention(thin) (Float) -> Float {
+bb0(%0 : $Float):
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  return %0 : $Float
+}
+
+sil_differentiability_witness [reverse] [parameters 0] [results 0] @identity : $@convention(thin) (Float) -> Float {
+}
+
+// The VJP is new, so it is inlined into.
+//
+// CHECK-LABEL: sil [stage=canonical] [ossa] @identityTJrSpSr :
+// CHECK-NOT:     function_ref @side
+// CHECK-LABEL: } // end sil function 'identityTJrSpSr'
+
+// PRINTED-LABEL: sil [stage=canonical] [ossa] @identityTJrSpSr :
+// PRINTED:         function_ref @side
+// PRINTED-LABEL: } // end sil function 'identityTJrSpSr'

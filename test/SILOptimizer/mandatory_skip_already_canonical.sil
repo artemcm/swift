@@ -1,0 +1,43 @@
+// RUN: %target-swift-frontend -emit-sil %s -o /dev/null -verify
+
+// The mandatory diagnostic passes skip a function that has already been
+// through the mandatory pipeline: one deserialized from canonical SIL, or one
+// that arrived past the mandatory passes ([past_mandatory]) at a stage ahead of
+// the module's stage floor. Here the module is raw, so the pipeline runs, but
+// one function is already through it.
+
+sil_stage raw
+
+import Builtin
+
+// A Raw function is diagnosed.
+sil [ossa] @raw_recursion : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @raw_recursion : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  // expected-warning@-1 {{function call causes an infinite recursion}}
+  %r = tuple ()
+  return %r : $()
+}
+
+// A function past the mandatory pipeline has already been diagnosed, so it
+// isn't again.
+sil [stage=canonical] [past_mandatory] [ossa] @canonical_recursion : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @canonical_recursion : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+// The stage alone doesn't say that the mandatory passes ran. A function at a
+// Canonical stage without [past_mandatory], such as a clone that inherited its
+// stage, has a new body, which is diagnosed.
+sil [stage=canonical] [ossa] @inherited_stage_recursion : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @inherited_stage_recursion : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  // expected-warning@-1 {{function call causes an infinite recursion}}
+  %r = tuple ()
+  return %r : $()
+}

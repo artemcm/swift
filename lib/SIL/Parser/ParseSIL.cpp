@@ -773,6 +773,7 @@ struct DeclSILOptional {
     ActorIsolation *actorIsolation = nullptr;
     std::optional<SILStage> *functionStage = nullptr;
     bool *isClosure = nullptr;
+    bool *arrivedPastMandatory = nullptr;
 };
 } // end anonymous namespace
 
@@ -843,6 +844,9 @@ static bool parseDeclSILOptional(
       *options.isWithoutActuallyEscapingThunk = true;
     else if (options.isClosure && SP.P.Tok.getText() == "closure")
       *options.isClosure = true;
+    else if (options.arrivedPastMandatory &&
+             SP.P.Tok.getText() == "past_mandatory")
+      *options.arrivedPastMandatory = true;
     else if (options.specialPurpose && SP.P.Tok.getText() == "global_init")
       *options.specialPurpose = SILFunction::Purpose::GlobalInit;
     else if (options.specialPurpose && SP.P.Tok.getText() == "lazy_getter")
@@ -7923,6 +7927,7 @@ bool SILParserState::parseDeclSIL(Parser &P) {
   AvailabilityRange availability = AvailabilityRange::alwaysAvailable();
   bool isWithoutActuallyEscapingThunk = false;
   bool isClosure = false;
+  bool arrivedPastMandatory = false;
   Inline_t inlineStrategy = InlineDefault;
   OptimizationMode optimizationMode = OptimizationMode::NotSet;
   PerformanceConstraints perfConstr = PerformanceConstraints::None;
@@ -7954,7 +7959,7 @@ bool SILParserState::parseDeclSIL(Parser &P) {
           &availability, &isWithoutActuallyEscapingThunk,
           &hasOwnershipForTrivial, &Semantics,
           &SpecAttrs, &ClangDecl, &MRK, &actorIsolation, &functionStage,
-          &isClosure},
+          &isClosure, &arrivedPastMandatory},
           FunctionState, M) ||
       P.parseToken(tok::at_sign, diag::expected_sil_function_name) ||
       P.parseIdentifier(FnName, FnNameLoc, /*diagnoseDollarPrefix=*/false,
@@ -8053,6 +8058,8 @@ bool SILParserState::parseDeclSIL(Parser &P) {
       }
       if (!P.consumeIf(tok::r_brace)) {
         isDefinition = true;
+        // Only a body arrives past the mandatory passes, not a declaration.
+        FunctionState.F->setArrivedPastMandatoryPipeline(arrivedPastMandatory);
 
         FunctionState.ContextGenericSig = GenericSig;
         FunctionState.ContextGenericParams = GenericParams;

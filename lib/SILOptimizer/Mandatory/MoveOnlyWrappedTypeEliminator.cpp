@@ -428,7 +428,7 @@ struct SILMoveOnlyWrappedTypeEliminatorPass : SILFunctionTransform {
   void run() override {
     // Don't rerun on deserialized functions. We lower trivial things earlier
     // during Raw SIL.
-    if (getFunction()->wasDeserializedCanonical())
+    if (getFunction()->isAlreadyCanonical())
       return;
 
     assert(isInRawMandatoryPipeline() &&

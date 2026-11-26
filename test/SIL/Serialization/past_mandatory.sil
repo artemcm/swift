@@ -1,0 +1,45 @@
+// RUN: %empty-directory(%t)
+// RUN: %target-sil-opt %s -emit-sib -o %t/past_mandatory.sib -module-name past_mandatory
+// RUN: %target-sil-opt %t/past_mandatory.sib -module-name past_mandatory | %FileCheck %s --check-prefix=PRINTED
+// RUN: %target-sil-opt %t/past_mandatory.sib -module-name past_mandatory -mandatory-inlining | %FileCheck %s --check-prefix=INLINED
+// RUN: %target-sil-opt %s -module-name past_mandatory | %target-sil-opt -module-name past_mandatory -mandatory-inlining | %FileCheck %s --check-prefix=INLINED
+
+// Whether a function's body is already past the mandatory pipeline survives a
+// round trip through a SIB and through textual SIL, separately from the
+// function's stage. So a function at a stage ahead of the floor that only
+// inherited it, such as a clone, still gets the mandatory passes when it is
+// loaded again.
+
+sil_stage raw
+
+import Builtin
+
+sil [transparent] [ossa] @side : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+// PRINTED-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @arrived :
+// INLINED-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @arrived :
+// INLINED:         function_ref @side
+// INLINED-LABEL: } // end sil function 'arrived'
+sil [stage=canonical] [past_mandatory] [ossa] @arrived : $@convention(thin) () -> () {
+bb0:
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+// PRINTED-LABEL: sil [stage=canonical] [ossa] @inherited_stage :
+// INLINED-LABEL: sil [stage=canonical] [ossa] @inherited_stage :
+// INLINED-NOT:     function_ref @side
+// INLINED-LABEL: } // end sil function 'inherited_stage'
+sil [stage=canonical] [ossa] @inherited_stage : $@convention(thin) () -> () {
+bb0:
+  %f = function_ref @side : $@convention(thin) () -> ()
+  %u = apply %f() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}

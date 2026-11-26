@@ -1162,8 +1162,8 @@ class MandatoryInlining : public SILModuleTransform {
         break;
       }
 
-      // Skip deserialized functions.
-      if (F.wasDeserializedCanonical())
+      // Skip functions that are already canonical.
+      if (F.isAlreadyCanonical())
         continue;
 
       runOnFunctionRecursively(FuncBuilder, getPassManager()->getSwiftPassInvocation(),

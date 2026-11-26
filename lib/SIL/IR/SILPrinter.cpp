@@ -4066,14 +4066,22 @@ void SILFunction::print(SILPrintContext &PrintCtx) const {
   // SIB) after importing canonical SIL from another module. If the imported
   // functions are reserialized (e.g. shared linkage), then we must preserve
   // this attribute.
-  if (WasDeserializedCanonical && getModule().getStageFloor() == SILStage::Raw)
+  bool printsCanonical =
+      WasDeserializedCanonical && getModule().getStageFloor() == SILStage::Raw;
+  if (printsCanonical)
     OS << "[canonical] ";
 
   // A function that is ahead of the module's stage floor carries its own stage.
   // A function at the floor prints nothing: the module `sil_stage` line already
   // captures this.
-  if (getFunctionStage() > getModule().getStageFloor())
+  if (getFunctionStage() > getModule().getStageFloor()) {
     OS << "[stage=" << getSILStageName(getFunctionStage()) << "] ";
+
+    // So does whether its body arrived past the mandatory passes. A printed
+    // [canonical] already implies it.
+    if (arrivedPastMandatoryPipeline() && !printsCanonical)
+      OS << "[past_mandatory] ";
+  }
 
   // If this function is not an external declaration /and/ is in ownership ssa
   // form, print [ossa].

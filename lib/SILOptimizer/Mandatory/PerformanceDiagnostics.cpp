@@ -837,8 +837,8 @@ private:
       if (function.getPerfConstraints() != PerformanceConstraints::None) {
         annotatedFunctionsFound = true;
       
-        // Don't rerun diagnostics on deserialized functions.
-        if (function.wasDeserializedCanonical())
+        // Don't rerun diagnostics on functions that are already canonical.
+        if (function.isAlreadyCanonical())
           continue;
 
         diagnoser.visitFunction(&function, function.getPerfConstraints());
@@ -849,8 +849,8 @@ private:
       return;
 
     for (SILFunction &function : *module) {
-      // Don't rerun diagnostics on deserialized functions.
-      if (function.wasDeserializedCanonical())
+      // Don't rerun diagnostics on functions that are already canonical.
+      if (function.isAlreadyCanonical())
         continue;
 
       if (function.getPerfConstraints() == PerformanceConstraints::None) {

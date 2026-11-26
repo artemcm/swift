@@ -1080,8 +1080,8 @@ private:
     for (SILFunction *f : getGroup()) {
       SILFunction &function = *f;
 
-      // Don't rerun diagnostics on deserialized functions.
-      if (function.wasDeserializedCanonical())
+      // Don't rerun diagnostics on functions that are already canonical.
+      if (function.isAlreadyCanonical())
         continue;
 
       // This is a staging flag. Eventually the ability to turn off static

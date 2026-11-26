@@ -659,6 +659,13 @@ void SILSerializer::writeSILFunction(const SILFunction &F, bool DeclOnly) {
       (unsigned)F.isRuntimeAccessible(),
       (unsigned)F.forceEnableLexicalLifetimes(), OnlyReferencedByDebugInfo,
       (unsigned)F.getFunctionStage(),
+      // In a module past the mandatory pipeline, every body is: it went
+      // through the pipeline, or was made after it. A SIB doesn't record
+      // [canonical], so a body deserialized from canonical SIL carries it
+      // here instead.
+      (unsigned)(F.arrivedPastMandatoryPipeline() ||
+                 F.wasDeserializedCanonical() ||
+                 F.getModule().isPastMandatoryPipeline()),
       (unsigned)F.hasOwnershipForTrivialValues(),
       FnID, replacedFunctionID, usedAdHocWitnessFunctionID, genericSigID,
       clangNodeOwnerID, parentModuleID, SemanticsIDs);

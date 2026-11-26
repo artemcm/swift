@@ -958,7 +958,7 @@ llvm::Expected<SILFunction *> SILDeserializer::readSILFunctionChecked(
       codeGenerationModel,
       LIST_VER_TUPLE_PIECES(available), isDynamic, isExactSelfClass,
       isDistributed, isRuntimeAccessible, forceEnableLexicalLifetimes,
-      onlyReferencedByDebugInfo, serializedStage,
+      onlyReferencedByDebugInfo, serializedStage, arrivedPastMandatory,
       hasOwnershipForTrivialValues;
   ArrayRef<uint64_t> SemanticsIDs;
   SILFunctionLayout::readRecord(
@@ -969,7 +969,8 @@ llvm::Expected<SILFunction *> SILDeserializer::readSILFunctionChecked(
       codeGenerationModel,
       LIST_VER_TUPLE_PIECES(available), isDynamic, isExactSelfClass,
       isDistributed, isRuntimeAccessible, forceEnableLexicalLifetimes,
-      onlyReferencedByDebugInfo, serializedStage, hasOwnershipForTrivialValues,
+      onlyReferencedByDebugInfo, serializedStage, arrivedPastMandatory,
+      hasOwnershipForTrivialValues,
       funcTyID, replacedFunctionID,
       usedAdHocWitnessFunctionID, genericSigID, clangNodeOwnerID,
       parentModuleID, SemanticsIDs);
@@ -1390,6 +1391,10 @@ llvm::Expected<SILFunction *> SILDeserializer::readSILFunctionChecked(
   }
 
   ++NumDeserializedFunc;
+
+  // Only a body read here arrived past the mandatory passes. A declaration,
+  // possibly one SILGen fills in later, did not.
+  fn->setArrivedPastMandatoryPipeline(bool(arrivedPastMandatory));
 
   assert(!(fn->getGenericEnvironment() && !fn->empty())
          && "function already has context generic params?!");
@@ -4630,7 +4635,8 @@ bool SILDeserializer::hasSILFunction(StringRef Name,
       codeGenerationModel,
       LIST_VER_TUPLE_PIECES(available), isDynamic, isExactSelfClass,
       isDistributed, isRuntimeAccessible, forceEnableLexicalLifetimes,
-      onlyReferencedByDebugInfo, serializedStage, hasOwnershipForTrivialValues;
+      onlyReferencedByDebugInfo, serializedStage, arrivedPastMandatory,
+      hasOwnershipForTrivialValues;
   ArrayRef<uint64_t> SemanticsIDs;
   SILFunctionLayout::readRecord(
       scratch, rawLinkage, isTransparent, serializedKind, isThunk,
@@ -4640,7 +4646,8 @@ bool SILDeserializer::hasSILFunction(StringRef Name,
       codeGenerationModel,
       LIST_VER_TUPLE_PIECES(available), isDynamic, isExactSelfClass,
       isDistributed, isRuntimeAccessible, forceEnableLexicalLifetimes,
-      onlyReferencedByDebugInfo, serializedStage, hasOwnershipForTrivialValues,
+      onlyReferencedByDebugInfo, serializedStage, arrivedPastMandatory,
+      hasOwnershipForTrivialValues,
       funcTyID, replacedFunctionID,
       usedAdHocWitnessFunctionID, genericSigID, clangOwnerID, parentModuleID,
       SemanticsIDs);
