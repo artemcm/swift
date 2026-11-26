@@ -1,0 +1,116 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+
+// Whether the mandatory pipeline has completed, and whether the SIL linker has
+// run, are module facts set when the pipeline finishes or when the input
+// arrives past it. Neither follows a function's own stage.
+
+// A raw input hasn't been linked, so a reference to a bodiless shared function
+// is not yet an error, even from a function that is itself Canonical. A
+// canonical input was linked by the pipeline it already went through, so the
+// same reference is an error.
+//
+// RUN: %target-sil-opt -sil-verify-all=false -enable-sil-verify-all=false -verify-continue-on-failure %t/raw_linker.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RAW-LINKER
+// RUN: %target-sil-opt -sil-verify-all=false -enable-sil-verify-all=false -verify-continue-on-failure %t/canonical_linker.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CANONICAL-LINKER
+
+// Lowering a module puts it past the mandatory pipeline even if it skipped
+// it, so the same reference is an error once LoadableByAddress has lowered a
+// raw input.
+//
+// RUN: %target-sil-opt -enable-sil-verify-all -verify-continue-on-failure %t/raw_lowered.sil -loadable-address -o /dev/null 2>&1 | %FileCheck %s --check-prefix=LOWERED-LINKER
+
+// The mandatory pipeline runs on a raw input, even one holding a function that
+// is itself Canonical, and doesn't run again on a canonical input.
+//
+// RUN: %target-sil-opt -diagnostics -sil-print-pass-name %t/raw_pipeline.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RAW-PIPELINE
+// RUN: %target-sil-opt -diagnostics -sil-print-pass-name %t/canonical_pipeline.sil -o /dev/null 2>&1 | %FileCheck %s --allow-empty --check-prefix=CANONICAL-PIPELINE
+
+// REQUIRES: asserts
+
+// RAW-LINKER:     Begin Error in function unlinked_shared
+// RAW-LINKER-NOT: external declarations of SILFunctions with shared visibility is not allowed
+
+// CANONICAL-LINKER:      Begin Error in function caller
+// CANONICAL-LINKER-NEXT: SIL verification failed: external declarations of SILFunctions with shared visibility is not allowed
+
+// LOWERED-LINKER:      Begin Error in function caller
+// LOWERED-LINKER-NEXT: SIL verification failed: external declarations of SILFunctions with shared visibility is not allowed
+
+// RAW-PIPELINE: stage SILGen Passes
+// RAW-PIPELINE: stage Mandatory Diagnostic Passes
+
+// CANONICAL-PIPELINE-NOT: stage SILGen Passes
+// CANONICAL-PIPELINE-NOT: stage Mandatory Diagnostic Passes
+
+//--- raw_linker.sil
+sil_stage raw
+
+import Builtin
+
+sil shared @unlinked_shared : $@convention(thin) () -> ()
+
+sil [stage=canonical] [ossa] @caller : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @unlinked_shared : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- canonical_linker.sil
+sil_stage canonical
+
+import Builtin
+
+sil shared @unlinked_shared : $@convention(thin) () -> ()
+
+sil [ossa] @caller : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @unlinked_shared : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- raw_pipeline.sil
+sil_stage raw
+
+import Builtin
+
+sil [stage=canonical] [ossa] @already_canonical : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+sil [ossa] @raw_function : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- canonical_pipeline.sil
+sil_stage canonical
+
+import Builtin
+
+sil [ossa] @canonical_function : $@convention(thin) () -> () {
+bb0:
+  %r = tuple ()
+  return %r : $()
+}
+
+//--- raw_lowered.sil
+sil_stage raw
+
+import Builtin
+
+sil shared @unlinked_shared : $@convention(thin) () -> ()
+
+sil @caller : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @unlinked_shared : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %r = tuple ()
+  return %r : $()
+}
