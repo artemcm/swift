@@ -3091,11 +3091,11 @@ public:
               "dynamic_function_ref must reference a "
               "[dynamically_replaceable] function");
 
-    // In canonical SIL, direct reference to a shared_external declaration
-    // is an error; we should have deserialized a body. In raw SIL, including
-    // the merge-modules phase, we may not have deserialized the body yet as we
-    // may not have run the SILLinker pass.
-    if (F.getModule().hasCommittedCanonical()) {
+    // Once the module is past the mandatory pipeline, a direct reference to a
+    // shared_external declaration is an error; we should have deserialized a
+    // body. Before, including the merge-modules phase, we may not have
+    // deserialized the body yet as we may not have run the SILLinker pass.
+    if (F.getModule().isPastMandatoryPipeline()) {
       if (RefF->isExternalDeclaration()) {
         require(SingleFunction ||
                 !hasSharedVisibility(RefF->getLinkage()) ||

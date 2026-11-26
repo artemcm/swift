@@ -44,10 +44,11 @@ void swift::runSILGenPasses(SILModule &Module, bool VerifySILGen) {
   if (opts.VerifyAll || VerifySILGen)
     Module.verifyIncompleteOSSA();
 
-  // If we parsed a .sil file that is already in canonical form, don't rerun
-  // the SILGen passes.
+  // If the module is past the mandatory pipeline, for example because we
+  // parsed a .sil file that is already in canonical form, don't rerun the
+  // SILGen passes.
   // TODO: would be nice if we had a "SILGen stage".
-  if (Module.hasCommittedCanonical())
+  if (Module.isPastMandatoryPipeline())
     return;
 
   // SILGen sets needBreakInfiniteLoops / needCompleteLifetimes on functions
@@ -82,9 +83,10 @@ bool swift::runSILDiagnosticPasses(SILModule &Module, bool RunSILGenPasses) {
   if (opts.VerifyAll)
     Module.verify();
 
-  // If we parsed a .sil file that is already in canonical form, don't rerun
-  // the diagnostic passes.
-  if (Module.hasCommittedCanonical())
+  // If the module is past the mandatory pipeline, for example because we
+  // parsed a .sil file that is already in canonical form, don't rerun the
+  // diagnostic passes.
+  if (Module.isPastMandatoryPipeline())
     return false;
 
   executePassPipelinePlan(&Module,

@@ -376,6 +376,11 @@ private:
   /// list. Erased (zombie) functions are not in the list and are not covered.
   SILStage StageFloor;
 
+  /// True once this module is past the mandatory pipeline. See
+  /// isPastMandatoryPipeline(). commitStage() sets it when the floor reaches
+  /// Canonical or later, so that it can't fall out of step with the floor.
+  bool PastMandatoryPipeline = false;
+
   /// The set of deserialization notification handlers.
   DeserializationNotificationHandlerSet deserializationNotificationHandlers;
 
@@ -1060,12 +1065,14 @@ public:
   /// be ahead of the floor.
   SILStage getStageFloor() const { return StageFloor; }
 
-  /// True once the module has committed to at least Canonical, so the mandatory
-  /// pipeline will not run. It may have completed, or the input may have been
-  /// canonical already.
-  bool hasCommittedCanonical() const {
-    return StageFloor >= SILStage::Canonical;
-  }
+  /// True once this module is past the mandatory pipeline: the pipeline
+  /// completed, the input arrived past it (a .sil file whose sil_stage is
+  /// canonical or later, or SIBs recorded at canonical or later), or the
+  /// module was lowered without it. runSILGenPasses and runSILDiagnosticPasses
+  /// do nothing then. And because the mandatory pipeline links shared
+  /// functions (MandatorySILLinker) and lowering requires them, a reference to
+  /// a function with shared linkage must find a body.
+  bool isPastMandatoryPipeline() const { return PastMandatoryPipeline; }
 
   /// True once LoadableByAddress may have rewritten function types, so a
   /// verifier type-equality check must be skipped. It changes large loadable
@@ -1080,10 +1087,14 @@ public:
   }
 
   /// Advance the module to s and sweep every function behind it up to it.
-  /// The stage only ever moves forward.
+  /// The stage only ever moves forward. A module whose floor reaches Canonical
+  /// or later is past the mandatory pipeline: it completed it, arrived past
+  /// it, or was lowered without it.
   void commitStage(SILStage s) {
     assert(s >= StageFloor && "regressing stage floor?!");
     StageFloor = s;
+    if (s >= SILStage::Canonical)
+      PastMandatoryPipeline = true;
     for (SILFunction &f : *this)
       if (f.getFunctionStage() < s)
         f.setFunctionStage(s);
