@@ -451,26 +451,23 @@ eliminateSimpleBorrows(BeginBorrowInst *bbi, CanonicalizeInstruction &pass) {
   auto next = std::next(bbi->getIterator());
 
   // Lexical borrow scopes can only be eliminated under certain circumstances:
-  // (1) They can never be eliminated if the module is in the raw stage, because
-  //     they may be needed for diagnostic.
+  // (1) They can never be eliminated while the function is Raw, because they
+  //     may be needed for its diagnostics.
   // (2) They can never be eliminated if there is no enclosing lexical scope
   //     which guarantees the lifetime of the value.
-  if (bbi->isLexical() &&
-      (bbi->getModule().getStageFloor() == SILStage::Raw ||
-       !isNestedLexicalBeginBorrow(bbi)))
+  bool isRaw = bbi->getFunction()->getFunctionStage() == SILStage::Raw;
+  if (bbi->isLexical() && (isRaw || !isNestedLexicalBeginBorrow(bbi)))
     return next;
     
-  // Fixed borrow scopes can't be eliminated during the raw stage since they
-  // control move checker behavior.
-  if (bbi->isFixed() &&
-      bbi->getModule().getStageFloor() == SILStage::Raw) {
+  // Fixed borrow scopes can't be eliminated while the function is Raw, since
+  // they control move checker behavior.
+  if (bbi->isFixed() && isRaw) {
     return next;
   }
 
-  // Borrow scopes representing a VarDecl can't be eliminated during the raw
-  // stage because they may be needed for diagnostics.
-  if (bbi->isFromVarDecl() &&
-      bbi->getModule().getStageFloor() == SILStage::Raw) {
+  // Borrow scopes representing a VarDecl can't be eliminated while the
+  // function is Raw, because they may be needed for diagnostics.
+  if (bbi->isFromVarDecl() && isRaw) {
     return next;
   }
 

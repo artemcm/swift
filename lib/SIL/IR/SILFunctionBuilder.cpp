@@ -348,16 +348,16 @@ SILFunction *SILFunctionBuilder::getOrCreateFunction(
   SILLinkage linkage = constant.getLinkage(forDefinition);
 
   if (auto fn = mod.lookUpFunction(nameTmp)) {
-    // During SILGen (where the module's SIL stage is Raw), there might be
-    // mismatches between the type or linkage. This can happen, when two
-    // functions are mistakenly mapped to the same name (e.g. with @_cdecl).
-    // We want to issue a regular error in this case and not crash with an
-    // assert.
-    assert(mod.getStageFloor() == SILStage::Raw ||
+    // Until the module is past the mandatory pipeline (during SILGen, in
+    // particular), there might be mismatches between the type or linkage. This
+    // can happen, when two functions are mistakenly mapped to the same name
+    // (e.g. with @_cdecl). We want to issue a regular error in this case and
+    // not crash with an assert.
+    assert(!mod.isPastMandatoryPipeline() ||
            fn->getLoweredFunctionType() == constantType);
     auto linkageForDef = constant.getLinkage(ForDefinition_t::ForDefinition);
     auto fnLinkage = fn->getLinkage();
-    assert(mod.getStageFloor() == SILStage::Raw || fn->getLinkage() == linkage ||
+    assert(!mod.isPastMandatoryPipeline() || fn->getLinkage() == linkage ||
            (forDefinition == ForDefinition_t::NotForDefinition &&
             (fnLinkage == linkageForDef ||
              (linkageForDef == SILLinkage::PublicNonABI ||
