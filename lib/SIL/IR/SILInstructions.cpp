@@ -1351,13 +1351,9 @@ DifferentiabilityWitnessFunctionInst::DifferentiabilityWitnessFunctionInst(
                                           module, witnessKind, witness)),
       witnessKind(witnessKind), witness(witness),
       hasExplicitFunctionType(functionType) {
+  // The verifier checks that an explicit type appears only in a function
+  // whose stage is Lowered: the instruction doesn't know its function yet.
   assert(witness && "Differentiability witness must not be null");
-#ifndef NDEBUG
-  if (functionType.has_value()) {
-    assert(module.hasCommittedLowered() &&
-           "Explicit type is valid only in lowered SIL");
-  }
-#endif
 }
 
 FunctionRefBaseInst::FunctionRefBaseInst(SILInstructionKind Kind,

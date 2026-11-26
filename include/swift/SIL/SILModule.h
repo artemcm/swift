@@ -1067,11 +1067,6 @@ public:
     return StageFloor >= SILStage::Canonical;
   }
 
-  /// True once the module has committed the module-wide SIL stage floor to
-  /// Lowered. Read this only for a question about the Lowered stage itself,
-  /// such as whether an instruction is legal here.
-  bool hasCommittedLowered() const { return StageFloor >= SILStage::Lowered; }
-
   /// True once LoadableByAddress may have rewritten function types, so a
   /// verifier type-equality check must be skipped. It changes large loadable
   /// parameters and results to indirect, rewriting a nested function type

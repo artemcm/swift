@@ -3306,7 +3306,8 @@ public:
         forwardingOwnershipKind));
   }
 
-  /// Note: explicit function type may be specified only in lowered SIL.
+  /// Note: explicit function type may be specified only in a function whose
+  /// stage is Lowered. The verifier checks it.
   DifferentiabilityWitnessFunctionInst *createDifferentiabilityWitnessFunction(
       SILLocation Loc, DifferentiabilityWitnessFunctionKind WitnessKind,
       SILDifferentiabilityWitness *Witness,

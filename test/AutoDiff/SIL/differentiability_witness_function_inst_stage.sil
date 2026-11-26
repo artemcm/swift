@@ -1,0 +1,35 @@
+// RUN: %target-sil-opt -sil-verify-all=false -enable-sil-verify-all=false -verify-continue-on-failure -o /dev/null %s 2>&1 | %FileCheck '--implicit-check-not=Begin Error' %s
+
+// REQUIRES: asserts
+
+// An explicit function type on differentiability_witness_function is valid
+// only after LoadableByAddress, in a function whose stage is Lowered. The
+// verifier checks the function's own stage, not the module's stage floor: the
+// floor here is Canonical, so a function marked [stage=lowered] is ahead of it.
+
+sil_stage canonical
+
+import Swift
+import Builtin
+import _Differentiation
+
+sil_differentiability_witness [reverse] [parameters 0] [results 0] @foo : $@convention(thin) (Float) -> Float
+
+sil @foo : $@convention(thin) (Float) -> Float
+
+sil [stage=lowered] @explicit_type_in_lowered_function : $@convention(thin) () -> () {
+bb0:
+  %0 = differentiability_witness_function [jvp] [reverse] [parameters 0] [results 0] @foo : $@convention(thin) (Float) -> Float as $@convention(thin) (Float) -> (Float, @owned @callee_guaranteed (Float) -> Float)
+  %r = tuple ()
+  return %r : $()
+}
+
+// CHECK-LABEL: Begin Error in function explicit_type_at_canonical_floor
+// CHECK:       SIL verification failed: differentiability_witness_function has an explicit type only in a function whose stage is Lowered, after LoadableByAddress
+// CHECK-LABEL: End Error in function explicit_type_at_canonical_floor
+sil @explicit_type_at_canonical_floor : $@convention(thin) () -> () {
+bb0:
+  %0 = differentiability_witness_function [jvp] [reverse] [parameters 0] [results 0] @foo : $@convention(thin) (Float) -> Float as $@convention(thin) (Float) -> (Float, @owned @callee_guaranteed (Float) -> Float)
+  %r = tuple ()
+  return %r : $()
+}
