@@ -602,8 +602,8 @@ struct BridgedFunction {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedStringRef getAccessorName() const;
   BRIDGED_INLINE bool hasOwnership() const;
   BRIDGED_INLINE bool hasLoweredAddresses() const;
-  // The function's SIL stage: 0=Raw, 1=Canonical, 2=Lowered. This returns
-  // SwiftInt because BridgedContext::SILStage is declared later.
+  // The function's SIL stage: 0=Raw, 1=Canonical, 2=Lowered, the raw values
+  // of the Swift SILStage enum.
   BRIDGED_INLINE SwiftInt getFunctionStage() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedCanType getLoweredFunctionType() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedCanType getLoweredFunctionTypeInContext() const;
@@ -1695,12 +1695,6 @@ struct BridgedOperandSet {
 struct BridgedContext {
   swift::SILContext * _Nonnull context;
 
-  enum class SILStage {
-    Raw,
-    Canonical,
-    Lowered
-  };
-
   enum class NotificationKind {
     Instructions = 0x1,
     Calls = 0x2,
@@ -1716,7 +1710,7 @@ struct BridgedContext {
   // Module
 
   BridgedOwnedString getModuleDescription() const;
-  BRIDGED_INLINE SILStage getStageFloor() const;
+  BRIDGED_INLINE bool isInRawMandatoryPipeline() const;
   BRIDGED_INLINE bool moduleIsSerialized() const;
   BRIDGED_INLINE bool usesOpaqueValues() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedDeclObj getCurrentModuleContext() const;

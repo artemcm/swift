@@ -28,11 +28,22 @@
 #include "swift/Basic/LLVM.h"
 #include "swift/SILOptimizer/PassManager/Passes.h"
 #include "llvm/ADT/Hashing.h"
+#include <optional>
 #include <vector>
 
 namespace swift {
 
 class SILPassPipelinePlan;
+
+/// Which part of the compilation a pipeline belongs to. Passes and utilities
+/// that behave differently before and after the mandatory pipeline read this
+/// from the pass manager, instead of reading the module's stage floor.
+enum class SILPipelinePhase : uint8_t {
+  /// The SILGen and mandatory diagnostic pipelines, which run on raw SIL.
+  RawMandatory,
+  /// The pipelines that run once the mandatory pipeline has completed.
+  PostMandatory,
+};
 
 struct SILPassPipeline final {
   unsigned ID;
@@ -66,14 +77,21 @@ class SILPassPipelinePlan final {
   std::vector<PassKind> Kinds;
   std::vector<SILPassPipeline> PipelineStages;
 
+  /// The phase every pipeline of the plan runs in, or none for a plan built
+  /// from a pass list, which runs in whatever phase its input module is in.
+  std::optional<SILPipelinePhase> Phase;
+
 public:
-  SILPassPipelinePlan(const SILOptions &Options)
-      : Options(Options), Kinds(), PipelineStages() {}
+  SILPassPipelinePlan(const SILOptions &Options,
+                      std::optional<SILPipelinePhase> Phase = std::nullopt)
+      : Options(Options), Kinds(), PipelineStages(), Phase(Phase) {}
 
   ~SILPassPipelinePlan() = default;
   SILPassPipelinePlan(const SILPassPipelinePlan &) = default;
 
   const SILOptions &getOptions() const { return Options; }
+
+  std::optional<SILPipelinePhase> getPhase() const { return Phase; }
 
 // Each pass gets its own add-function.
 #define PASS(ID, TAG, NAME)                                                    \
@@ -126,7 +144,7 @@ public:
     // we don't currently prevent them from being copied. We should consider
     // either making them move-only, or properly implementing == for them.
     return &lhs.Options == &rhs.Options && lhs.Kinds == rhs.Kinds &&
-           lhs.PipelineStages == rhs.PipelineStages;
+           lhs.PipelineStages == rhs.PipelineStages && lhs.Phase == rhs.Phase;
   }
 
   friend bool operator!=(const SILPassPipelinePlan &lhs,
@@ -140,7 +158,8 @@ public:
     auto &stages = plan.PipelineStages;
     return hash_combine(&plan.Options,
                         hash_combine_range(kinds.begin(), kinds.end()),
-                        hash_combine_range(stages.begin(), stages.end()));
+                        hash_combine_range(stages.begin(), stages.end()),
+                        plan.Phase);
   }
 };
 

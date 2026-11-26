@@ -114,6 +114,10 @@ public:
   virtual void moveFunctionBody(SILFunction *sourceFn, SILFunction *destFn) = 0;
 
   virtual SILFunction *lookupStdlibFunction(StringRef name) = 0;
+
+  /// True while the SILGen or mandatory diagnostic pipeline runs, as opposed
+  /// to a pipeline that runs once the mandatory pipeline has completed.
+  virtual bool isInRawMandatoryPipeline() const = 0;
 };
 
 } // namespace swift

@@ -71,6 +71,11 @@ namespace swift {
 
     SILPassManager *getPassManager() const { return PM; }
 
+    /// True while the SILGen or mandatory diagnostic pipeline runs.
+    bool isInRawMandatoryPipeline() const {
+      return PM->isInRawMandatoryPipeline();
+    }
+
     irgen::IRGenModule *getIRGenModule() {
       auto *Mod = PM->getIRGenModule();
       assert(Mod && "Expecting a valid module");

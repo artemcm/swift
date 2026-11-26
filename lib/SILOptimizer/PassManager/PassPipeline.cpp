@@ -332,7 +332,7 @@ static void addMandatoryDiagnosticOptPipeline(SILPassPipelinePlan &P) {
 
 SILPassPipelinePlan
 SILPassPipelinePlan::getSILGenPassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::RawMandatory);
   P.startPipeline("SILGen Passes");
 
   P.addSILGenCleanup();
@@ -352,7 +352,7 @@ SILPassPipelinePlan::getSILGenPassPipeline(const SILOptions &Options) {
 
 SILPassPipelinePlan
 SILPassPipelinePlan::getDiagnosticPassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::RawMandatory);
 
   // If we are asked do debug serialization, instead of running all diagnostic
   // passes, just run mandatory inlining with dead transparent function cleanup
@@ -991,7 +991,7 @@ static void addSILDebugInfoGeneratorPipeline(SILPassPipelinePlan &P) {
 /// "lowered" after running this pipeline.
 SILPassPipelinePlan
 SILPassPipelinePlan::getLoweringPassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::PostMandatory);
   P.startPipeline("Lowering");
   // Lower thunks.
   P.addThunkLowering();
@@ -1006,7 +1006,7 @@ SILPassPipelinePlan::getLoweringPassPipeline(const SILOptions &Options) {
 
 SILPassPipelinePlan
 SILPassPipelinePlan::getIRGenPreparePassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::PostMandatory);
   P.startPipeline("IRGen Preparation");
   // Insert SIL passes to run during IRGen.
   /*
@@ -1036,7 +1036,7 @@ SILPassPipelinePlan::getIRGenPreparePassPipeline(const SILOptions &Options) {
 
 SILPassPipelinePlan
 SILPassPipelinePlan::getPerformancePassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::PostMandatory);
 
   if (Options.DebugSerialization) {
     addPerfDebugSerializationPipeline(P);
@@ -1144,7 +1144,7 @@ SILPassPipelinePlan::getPerformancePassPipeline(const SILOptions &Options) {
 
 SILPassPipelinePlan
 SILPassPipelinePlan::getOnonePassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::PostMandatory);
 
   // These are optimizations that we do not need to enable diagnostics (or
   // depend on other passes needed for diagnostics). Thus we can run them later
@@ -1232,7 +1232,7 @@ SILPassPipelinePlan::getOnonePassPipeline(const SILOptions &Options) {
 // situations where perf optzns are disabled, but we may need to serialize.
 SILPassPipelinePlan
 SILPassPipelinePlan::getSerializeSILPassPipeline(const SILOptions &Options) {
-  SILPassPipelinePlan P(Options);
+  SILPassPipelinePlan P(Options, SILPipelinePhase::PostMandatory);
   P.startPipeline("Serialize SIL");
   if (Options.EmbeddedSwift) {
     // CMO is required for embedded swift. Make sure to run it in case it didn't

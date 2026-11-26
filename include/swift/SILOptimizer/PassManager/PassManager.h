@@ -108,6 +108,8 @@ public:
 
   SILFunction *lookupStdlibFunction(StringRef name) override;
 
+  bool isInRawMandatoryPipeline() const override;
+
   /// Called by the pass manager before a multi-function pass (a module or
   /// closure group pass) starts running.
   void startMultiFunctionPassRun(SILTransform *transform);
@@ -226,6 +228,10 @@ class SILPassManager {
   /// OptimizationMode::NoOptimization.
   bool isMandatory = false;
 
+  /// The phase of the pipeline being executed: the plan's phase, or for a plan
+  /// without one, the phase the module is in.
+  SILPipelinePhase pipelinePhase;
+
   /// The notification handler for this specific SILPassManager.
   ///
   /// This is not owned by the pass manager, it is owned by the SILModule which
@@ -246,6 +252,13 @@ public:
   SILPassManager(SILModule *M, bool isMandatory, irgen::IRGenModule *IRMod);
 
   const SILOptions &getOptions() const;
+
+  /// True while the SILGen or mandatory diagnostic pipeline runs. Ask this,
+  /// not the module's stage floor, whether the mandatory pipeline is the one
+  /// running.
+  bool isInRawMandatoryPipeline() const {
+    return pipelinePhase == SILPipelinePhase::RawMandatory;
+  }
 
   /// Returns the registered analysis of type T.
   template<typename T>
@@ -545,6 +558,10 @@ private:
 
 inline SwiftPassInvocation::SwiftPassInvocation(SILPassManager *passManager) :
   SILContext(passManager->getModule()), passManager(passManager)  {}
+
+inline bool SwiftPassInvocation::isInRawMandatoryPipeline() const {
+  return passManager->isInRawMandatoryPipeline();
+}
 
 } // end namespace swift
 

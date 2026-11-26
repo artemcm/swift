@@ -216,8 +216,8 @@ class MoveOnlyCheckerPass : public SILFunctionTransform {
     if (getFunction()->wasDeserializedCanonical())
       return;
 
-    assert(fn->getModule().getStageFloor() == SILStage::Raw &&
-           "Should only run on Raw SIL");
+    assert(isInRawMandatoryPipeline() &&
+           "Should only run in the raw mandatory pipeline");
 
     // If an earlier pass told use to not emit diagnostics for this function,
     // clean up any copies, invalidate the analysis, and return early.

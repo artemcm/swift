@@ -449,11 +449,19 @@ void swift::executePassPipelinePlan(SILModule *SM,
   (void)evaluateOrFatal(evaluator, ExecuteSILPipelineRequest{desc});
 }
 
+/// The phase a module is in, for a plan that doesn't name its own.
+static SILPipelinePhase phaseOfModule(const SILModule &M) {
+  return M.isPastMandatoryPipeline() ? SILPipelinePhase::PostMandatory
+                                     : SILPipelinePhase::RawMandatory;
+}
+
 SILPassManager::SILPassManager(SILModule *M, bool isMandatory,
                                irgen::IRGenModule *IRMod)
     : Mod(M), IRMod(IRMod), irgen(nullptr),
       swiftPassInvocation(this),
-      isMandatory(isMandatory), deserializationNotificationHandler(nullptr) {
+      isMandatory(isMandatory),
+      pipelinePhase(phaseOfModule(*M)),
+      deserializationNotificationHandler(nullptr) {
 #define SIL_ANALYSIS(NAME) \
   Analyses[(size_t)SILAnalysis::Kind::NAME] = create##NAME##Analysis(Mod);
 #include "swift/SILOptimizer/Analysis/Analysis.def"
@@ -1117,6 +1125,8 @@ void SILPassManager::runModuleVerification() {
 }
 
 void SILPassManager::executePassPipelinePlan(const SILPassPipelinePlan &Plan) {
+  // A plan built from a pass list runs in the phase its module is in.
+  pipelinePhase = Plan.getPhase().value_or(phaseOfModule(*Mod));
   for (const SILPassPipeline &Pipeline : Plan.getPipelines()) {
     setStageName(Pipeline.Name);
     resetAndRemoveTransformations();

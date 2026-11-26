@@ -711,9 +711,11 @@ private func optimize(copy: CopyValueInst, _ context: FunctionPassContext) -> Bo
 
 private func optimize(store: StoreInst, _ context: FunctionPassContext) -> Bool {
   guard store.source.ownership == .owned,
-        // In raw SIL, LifetimeResolution can turn copies out of the stack location into takes.
-        // This doesn't work anymore if the stack location is initialized by a `store_borrow`.
-        context.stageFloor != .raw
+        // In the raw mandatory pipeline, LifetimeResolution can turn copies out of the stack location
+        // into takes. This doesn't work anymore if the stack location is initialized by a
+        // `store_borrow`. LifetimeResolution runs on every function with ownership, including one
+        // that is already canonical, so this asks about the pipeline, not about the function.
+        !context.isInRawMandatoryPipeline
   else {
     return false
   }

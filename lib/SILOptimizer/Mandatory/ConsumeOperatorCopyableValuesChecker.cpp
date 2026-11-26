@@ -586,8 +586,8 @@ class ConsumeOperatorCopyableValuesCheckerPass : public SILFunctionTransform {
     if (fn->wasDeserializedCanonical())
       return;
 
-    assert(fn->getModule().getStageFloor() == SILStage::Raw &&
-           "Should only run on Raw SIL");
+    assert(isInRawMandatoryPipeline() &&
+           "Should only run in the raw mandatory pipeline");
 
     LLVM_DEBUG(llvm::dbgs() << "*** Checking moved values in fn: "
                             << getFunction()->getName() << '\n');
