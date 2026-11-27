@@ -987,6 +987,15 @@ static bool isPartialApplyNonEscapingUser(Operand *currentOp,
   ASSERT(state.transform.isInGroup(fn) &&
          "partial_apply callee outside the closure group");
 
+  // A callee that is already canonical stays as it is: a promoted clone of it
+  // would be a new function with a canonical body, which the rest of the
+  // mandatory pipeline would process as raw.
+  if (fn->isAlreadyCanonical()) {
+    LLVM_DEBUG(llvm::dbgs() << "        FAIL! Callee is already canonical.\n");
+    state.accumulatedEscapes.push_back(currentOp);
+    return false;
+  }
+
   SILArgument *boxArg = getBoxFromIndex(fn, index);
 
   // For now, return false is the address argument is an address-only type,

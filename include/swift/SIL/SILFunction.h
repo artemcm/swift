@@ -827,9 +827,9 @@ public:
   ///
   /// A mandatory pass deciding whether to skip a function should ask
   /// isAlreadyCanonical(), which also covers a function that arrived ahead of
-  /// the stage floor. This bit is for questions about where the body came
-  /// from: whether a closure and its parent share it, and how IRGen emits
-  /// debug info for a body optimized elsewhere.
+  /// the stage floor. So should a closure-group pass: a closure and its scope
+  /// may differ in that. This bit is for questions about where the body came
+  /// from, such as how IRGen emits debug info for a body optimized elsewhere.
   bool wasDeserializedCanonical() const { return WasDeserializedCanonical; }
 
   void setWasDeserializedCanonical(bool val = true) {
