@@ -1,0 +1,122 @@
+// RUN: %target-sil-opt -enable-sil-verify-all %s -access-enforcement-selection -enforce-exclusivity=checked | %FileCheck %s --check-prefix=AES
+// RUN: %target-sil-opt -enable-sil-verify-all %s -capture-promotion | %FileCheck %s --check-prefix=CP
+
+// The closure-group passes skip a function that is already canonical. A
+// closure and its scope usually agree on that, but not always: one of them may
+// have arrived past the mandatory pipeline ([past_mandatory]) while the other
+// is raw. Each pass must stay sound when they differ.
+
+sil_stage raw
+
+import Builtin
+import Swift
+
+sil @takesClosureAndBox : $@convention(thin) (@guaranteed @noescape @callee_guaranteed () -> (), @guaranteed { var Builtin.Int64 }) -> ()
+sil @escape : $@convention(thin) (@guaranteed @callee_guaranteed () -> Builtin.Int64) -> ()
+
+// AccessEnforcementSelection, scope skipped and closure processed: the pass
+// can't analyze the skipped scope's box, so the raw closure must not assume
+// it doesn't escape. Its access is dynamic. The scope is left alone.
+//
+// AES-LABEL: sil [stage=canonical] [past_mandatory] [ossa] @skippedScope :
+// AES:         partial_apply [callee_guaranteed] [on_stack]
+// AES-LABEL: } // end sil function 'skippedScope'
+sil [stage=canonical] [past_mandatory] [ossa] @skippedScope : $@convention(thin) () -> () {
+bb0:
+  %box = alloc_box ${ var Builtin.Int64 }, var, name "x"
+  %proj = project_box %box : ${ var Builtin.Int64 }, 0
+  %zero = integer_literal $Builtin.Int64, 0
+  store %zero to [trivial] %proj : $*Builtin.Int64
+  %cf = function_ref @processedClosure : $@convention(thin) (@inout_aliasable Builtin.Int64) -> ()
+  %closure = partial_apply [callee_guaranteed] [on_stack] %cf(%proj) : $@convention(thin) (@inout_aliasable Builtin.Int64) -> ()
+  %f = function_ref @takesClosureAndBox : $@convention(thin) (@guaranteed @noescape @callee_guaranteed () -> (), @guaranteed { var Builtin.Int64 }) -> ()
+  %call = apply %f(%closure, %box) : $@convention(thin) (@guaranteed @noescape @callee_guaranteed () -> (), @guaranteed { var Builtin.Int64 }) -> ()
+  destroy_value %closure : $@noescape @callee_guaranteed () -> ()
+  destroy_value %box : ${ var Builtin.Int64 }
+  %v = tuple ()
+  return %v : $()
+}
+
+// AES-LABEL: sil private [closure] [ossa] @processedClosure :
+// AES:         begin_access [modify] [dynamic] %0
+// AES-LABEL: } // end sil function 'processedClosure'
+sil private [closure] [ossa] @processedClosure : $@convention(thin) (@inout_aliasable Builtin.Int64) -> () {
+bb0(%0 : $*Builtin.Int64):
+  %one = integer_literal $Builtin.Int64, 1
+  %write = begin_access [modify] [unknown] %0 : $*Builtin.Int64
+  store %one to [trivial] %write : $*Builtin.Int64
+  end_access %write : $*Builtin.Int64
+  %v = tuple ()
+  return %v : $()
+}
+
+// AccessEnforcementSelection, scope processed and closure skipped: the scope
+// is processed as usual (its own access precedes the escape, so it is static),
+// and the closure keeps the enforcement its own pipeline chose.
+//
+// AES-LABEL: sil [ossa] @processedScope :
+// AES:         begin_access [modify] [static]
+// AES-LABEL: } // end sil function 'processedScope'
+sil [ossa] @processedScope : $@convention(thin) () -> () {
+bb0:
+  %box = alloc_box ${ var Builtin.Int64 }, var, name "y"
+  %proj = project_box %box : ${ var Builtin.Int64 }, 0
+  %zero = integer_literal $Builtin.Int64, 0
+  %write = begin_access [modify] [unknown] %proj : $*Builtin.Int64
+  store %zero to [trivial] %write : $*Builtin.Int64
+  end_access %write : $*Builtin.Int64
+  %cf = function_ref @skippedClosure : $@convention(thin) (@inout_aliasable Builtin.Int64) -> ()
+  %closure = partial_apply [callee_guaranteed] [on_stack] %cf(%proj) : $@convention(thin) (@inout_aliasable Builtin.Int64) -> ()
+  %f = function_ref @takesClosureAndBox : $@convention(thin) (@guaranteed @noescape @callee_guaranteed () -> (), @guaranteed { var Builtin.Int64 }) -> ()
+  %call = apply %f(%closure, %box) : $@convention(thin) (@guaranteed @noescape @callee_guaranteed () -> (), @guaranteed { var Builtin.Int64 }) -> ()
+  destroy_value %closure : $@noescape @callee_guaranteed () -> ()
+  destroy_value %box : ${ var Builtin.Int64 }
+  %v = tuple ()
+  return %v : $()
+}
+
+// AES-LABEL: sil private [closure] [stage=canonical] [past_mandatory] [ossa] @skippedClosure :
+// AES:         begin_access [modify] [static] %0
+// AES-LABEL: } // end sil function 'skippedClosure'
+sil private [closure] [stage=canonical] [past_mandatory] [ossa] @skippedClosure : $@convention(thin) (@inout_aliasable Builtin.Int64) -> () {
+bb0(%0 : $*Builtin.Int64):
+  %one = integer_literal $Builtin.Int64, 1
+  %write = begin_access [modify] [static] %0 : $*Builtin.Int64
+  store %one to [trivial] %write : $*Builtin.Int64
+  end_access %write : $*Builtin.Int64
+  %v = tuple ()
+  return %v : $()
+}
+
+// CapturePromotion doesn't promote a box into a closure that is already
+// canonical: the promoted clone would be a new function with a canonical body,
+// which the rest of the mandatory pipeline would process as raw. The box
+// capture stays.
+//
+// CP-LABEL: sil [ossa] @promotingScope :
+// CP:         [[F:%.*]] = function_ref @canonicalBoxClosure
+// CP:         partial_apply [callee_guaranteed] [[F]](
+// CP-LABEL: } // end sil function 'promotingScope'
+// CP-NOT:   sil {{.*}}@$s19canonicalBoxClosureTf2i_n
+sil private [closure] [stage=canonical] [past_mandatory] [ossa] @canonicalBoxClosure : $@convention(thin) (@guaranteed { var Builtin.Int64 }) -> Builtin.Int64 {
+bb0(%0 : @closureCapture @guaranteed ${ var Builtin.Int64 }):
+  %1 = project_box %0, 0
+  %2 = load [trivial] %1
+  return %2
+}
+
+sil [ossa] @promotingScope : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = alloc_box ${ var Builtin.Int64 }
+  %2 = project_box %1, 0
+  store %0 to [trivial] %2
+  %4 = function_ref @canonicalBoxClosure : $@convention(thin) (@guaranteed { var Builtin.Int64 }) -> Builtin.Int64
+  %5 = copy_value %1
+  %6 = partial_apply [callee_guaranteed] %4(%5) : $@convention(thin) (@guaranteed { var Builtin.Int64 }) -> Builtin.Int64
+  %7 = function_ref @escape : $@convention(thin) (@guaranteed @callee_guaranteed () -> Builtin.Int64) -> ()
+  %8 = apply %7(%6) : $@convention(thin) (@guaranteed @callee_guaranteed () -> Builtin.Int64) -> ()
+  destroy_value %6
+  destroy_value %1
+  %11 = tuple ()
+  return %11 : $()
+}

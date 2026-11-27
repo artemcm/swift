@@ -158,13 +158,10 @@ void ClosureGraph::recordScope(
            "function set is not closed under scope edges");
     return;
   }
-  // processFunction skips deserialized functions but assumes that all of a
-  // closure's scopes have been processed, so a deserialized function can only
-  // refer to deserialized closures.
-  assert(scopeFunc->wasDeserializedCanonical() ==
-             captureCallee->wasDeserializedCanonical() &&
-         "A closure cannot be serialized in a different module than its "
-         "parent context");
+  // processFunction skips a function that is already canonical, and a
+  // closure and its scope may differ in that. A skipped scope reports its
+  // captures into processed closures as dynamic, and a skipped closure keeps
+  // the enforcement its own pipeline chose.
 
   functionToClosures.push_back({scopeFunc, captureCallee});
   reachableClosures.insert(captureCallee);
@@ -508,7 +505,7 @@ void SelectEnforcement::analyzeUsesOfBox(SingleValueInstruction *source) {
 static void checkUsesOfAccess(BeginAccessInst *access) {
 #ifndef NDEBUG
   // These conditions are only true prior to mandatory inlining.
-  assert(!access->getFunction()->wasDeserializedCanonical());
+  assert(!access->getFunction()->isAlreadyCanonical());
   for (auto *use : access->getUses()) {
     auto user = use->getUser();
     assert(!isa<BeginAccessInst>(user));
@@ -849,6 +846,7 @@ protected:
   SourceAccess getSourceAccess(SILValue address);
   void handleApply(ApplySite apply);
   void handleAccess(BeginAccessInst *access);
+  void recordCapturesIntoProcessedClosures(SILFunction *F);
 };
 
 void AccessEnforcementSelection::run() {
@@ -867,10 +865,14 @@ processFunction(SILFunction *F) {
   LLVM_DEBUG(llvm::dbgs() << "Access Enforcement Selection in " << F->getName()
                           << "\n");
 
-  // Deserialized functions, which have been mandatory inlined, no longer meet
-  // the structural requirements on access markers required by this pass.
-  if (F->isAlreadyCanonical())
+  // Functions that are already canonical, which have been mandatory inlined,
+  // no longer meet the structural requirements on access markers required by
+  // this pass. Their captures into closures that are processed are dynamic,
+  // since the pass can't tell whether a captured box escapes in them.
+  if (F->isAlreadyCanonical()) {
+    recordCapturesIntoProcessedClosures(F);
     return;
+  }
 
   // Perform an RPO walk so that boxes are always processed before their access.
   auto *PO = getAnalysis<PostOrderAnalysis>()->get(F);
@@ -1022,6 +1024,25 @@ void AccessEnforcementSelection::handleApply(ApplySite apply) {
       // capture. Here there's just nothing to do.
       assert(handledBoxes.count(sourceAccess.allocBox));
       break;
+    }
+  }
+}
+
+void AccessEnforcementSelection::recordCapturesIntoProcessedClosures(
+    SILFunction *F) {
+  for (SILBasicBlock &bb : *F) {
+    for (SILInstruction &inst : bb) {
+      auto apply = ApplySite::isa(&inst);
+      if (!apply)
+        continue;
+      SILFunction *callee = getAddressCaptureCallee(apply);
+      if (!callee || callee->isAlreadyCanonical())
+        continue;
+      for (Operand &oper : apply.getArgumentOperands()) {
+        AddressCapture capture(oper);
+        if (capture.isValid())
+          dynamicCaptures->recordCapture(capture);
+      }
     }
   }
 }
