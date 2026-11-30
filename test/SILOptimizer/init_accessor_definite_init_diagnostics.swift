@@ -1,4 +1,10 @@
 // RUN: %target-swift-frontend -sil-verify-all -enable-copy-propagation=requested-passes-only -emit-sil -primary-file %s -o /dev/null -verify
+// RUN: %target-swift-frontend -sil-verify-all -enable-copy-propagation=requested-passes-only -emit-sil -primary-file %s -o /dev/null -verify -enable-sil-opaque-values
+
+// The opaque values RUN line expects exactly the same diagnostics. It is
+// expected to fail until SILGen emits init accessor bodies for opaque values,
+// and DI diagnoses their `initializes` properties as it does today
+// (`ivar_not_initialized_by_init_accessor`).
 
 struct Test1 {
   var x: Int // expected-note {{variable defined here}}
