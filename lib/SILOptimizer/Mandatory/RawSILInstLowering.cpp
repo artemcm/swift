@@ -292,8 +292,6 @@ lowerAssignOrInitInstruction(SILBuilderWithScope &b,
 
       // Actually emit the apply.
       auto apply = b.createApply(loc, initFn, SubstitutionMap(), arguments);
-      ASSERT(apply->getNumResults() == 1 && "multi-result not handled yet");
-
 
       // Handle direct results in the case of -enable-sil-opaque-values
       if (!convention.useLoweredAddresses()) {
@@ -302,13 +300,18 @@ lowerAssignOrInitInstruction(SILBuilderWithScope &b,
           initializeAddress(loc, apply->getResult(0), selfOrLocalValue);
         } else {
           SILValue result = apply->getResult(0);
-
-          ASSERT(!result->getType().isTuple() && "insert destructure_tuple?");
-
+          unsigned numInitialized = inst->getNumInitializedProperties();
           SmallVector<SILValue> results;
-          results.push_back(result);
 
-          ASSERT(results.size() == inst->getNumInitializedProperties());
+          if (numInitialized == 1)
+            results.push_back(result);
+          else if (numInitialized > 1) {
+            ASSERT(result->getType().is<TupleType>());
+            auto *dti = b.createDestructureTuple(loc, result);
+            llvm::append_range(results, dti->getAllResults());
+          }
+
+          ASSERT(results.size() == numInitialized);
           for (auto [index, fieldRef] : llvm::enumerate(initializedFieldRefs))
             initializeAddress(loc, results[index], fieldRef);
         }

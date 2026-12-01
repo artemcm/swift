@@ -4,11 +4,7 @@
 // Lowering of `assign_or_init` for an init accessor with `accesses` and no
 // `initializes`: each accessed property is passed as an `@inout` field
 // address, projected from `self` inside its access (or borrow) scope.
-//
-// The second RUN line is expected to fail until RawSILInstLowering's opaque
-// values branch opens the `self` access before it builds the arguments;
-// today it projects the accessed fields from a null `self` reference and
-// crashes. The CHECK lines hold in both modes.
+// The CHECK lines hold in both modes.
 
 // CHECK-LABEL: sil hidden {{.*}}@$s21init_accessors_opaque12AccessesOnlyV1vACSi_tcfC :
 // CHECK-NOT:     assign_or_init

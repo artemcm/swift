@@ -7,9 +7,9 @@
 // (`assign_or_init`, then RawSILInstLowering) are compiled with opaque values.
 //
 // The first configuration is the baseline. The opaque values configurations
-// are expected to fail until RawSILInstLowering's opaque values branch
-// handles zero or several `initializes`, `accesses`, and destroys a
-// re-initialized property before calling the init accessor.
+// cover zero, one, and several `initializes`, `accesses`, and a
+// re-initialized property, which must be destroyed before the init accessor
+// is called.
 
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t

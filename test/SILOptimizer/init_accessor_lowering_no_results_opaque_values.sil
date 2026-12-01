@@ -3,10 +3,7 @@
 
 // Lowering of `assign_or_init` for an init accessor with no `initializes`
 // and no `accesses`: the callee returns `()`, so there is nothing to store.
-//
-// The second RUN line is expected to fail until RawSILInstLowering's opaque
-// values branch handles a callee with zero direct results; today it asserts
-// "insert destructure_tuple?". The CHECK lines hold in both modes.
+// The CHECK lines hold in both modes.
 
 // CHECK-LABEL: sil hidden {{.*}}@$s21init_accessors_opaque14NoRestrictionsV1vACSi_tcfC :
 // CHECK-NOT:     assign_or_init
