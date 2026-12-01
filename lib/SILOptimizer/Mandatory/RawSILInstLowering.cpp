@@ -255,10 +255,14 @@ lowerAssignOrInitInstruction(SILBuilderWithScope &b,
       SmallVector<SILValue> initializedFieldRefs;
       SILValue selfRef = nullptr;
       bool needInsertEndAccess = false;
+      unsigned numInitialized = inst->getNumInitializedProperties();
+      bool needsSelf =
+          numInitialized > 0 || !inst->getAccessedProperties().empty();
 
-      // The accesses projections below need self in both address-lowering modes,
-      // so open the access before building arguments.
-      if (!inLocalContext) {
+      // The `accesses` and `initializes` projections here and below need self
+      // in both address-lowering modes, so open the access before building
+      // arguments, if there is something to project.
+      if (!inLocalContext && needsSelf) {
         std::tie(selfRef, needInsertEndAccess) = emitBeginModifyOfSelf();
 
         unsigned index = 0;
@@ -271,9 +275,9 @@ lowerAssignOrInitInstruction(SILBuilderWithScope &b,
       }
 
       if (convention.useLoweredAddresses()) {
-        // Pass the `initialize` fields, projected above, as indirect results
+        // Pass the `initializes` fields, projected above, as indirect results.
         if (inLocalContext) {
-          // add the local projection which is for the _x backing local storage
+          // add the local projection which is for the _x backing local storage.
           arguments.push_back(selfOrLocalValue);
         } else {
           arguments.append(initializedFieldRefs);
@@ -300,7 +304,6 @@ lowerAssignOrInitInstruction(SILBuilderWithScope &b,
           initializeAddress(loc, apply->getResult(0), selfOrLocalValue);
         } else {
           SILValue result = apply->getResult(0);
-          unsigned numInitialized = inst->getNumInitializedProperties();
           SmallVector<SILValue> results;
 
           if (numInitialized == 1)
