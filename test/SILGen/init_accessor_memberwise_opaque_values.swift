@@ -10,10 +10,10 @@
 // The CHECK lines only pin the memberwise initializer's ABI and the call to
 // each init accessor. They hold with and without opaque values.
 //
-// The opaque values RUN lines are expected to fail. Today SILGen of the init
-// accessor bodies in this file crashes first. Once that is fixed, the
-// memberwise initializer still passes field addresses as `@out` arguments
-// to callees whose results are direct under opaque values.
+// The opaque values RUN lines are expected to fail: the memberwise
+// initializer still passes field addresses as `@out` arguments to init
+// accessors whose results are direct under opaque values, and SILGen crashes
+// in `One.init(x:)`.
 
 public struct R {}
 

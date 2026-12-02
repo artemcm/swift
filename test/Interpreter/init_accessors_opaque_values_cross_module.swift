@@ -6,10 +6,9 @@
 // and `@_alwaysEmitIntoClient` initializers, so both bodies and call sites
 // cross the module boundary.
 //
-// The configurations whose library is built without opaque values pass
-// today: serialized bodies are always in lowered-address form. The
-// configurations whose library is built with opaque values are expected to
-// fail until SILGen emits init accessor bodies for opaque values.
+// Serialized bodies are always in lowered-address form, because
+// serialization runs after AddressLowering, so a client sees the same
+// bodies whichever mode built the library.
 
 // RUN: %empty-directory(%t)
 // RUN: %empty-directory(%t/plain)
@@ -36,7 +35,7 @@
 // RUN: %target-codesign %t/plain/main-ov-O.out
 // RUN: %target-run %t/plain/main-ov-O.out %t/plain/%target-library-name(Library) 2>&1 | %FileCheck %t/src/main.swift
 
-// Library with opaque values. Expected to fail today.
+// Library with opaque values.
 // RUN: %target-build-swift %t/src/Library.swift -swift-version 5 -emit-module -emit-library \
 // RUN:    -Xfrontend -enable-sil-opaque-values \
 // RUN:    -enable-library-evolution -module-name Library \

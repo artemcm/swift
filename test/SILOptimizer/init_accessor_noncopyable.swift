@@ -12,8 +12,10 @@
 // `not` (without `--crash`) requires a clean failure with a diagnostic.
 // RUN: not %target-swift-frontend -emit-sil -module-name m %t/consume.swift -o /dev/null 2>&1 | %FileCheck %t/consume.swift
 
-// The same under opaque values. Expected to fail until SILGen emits init
-// accessor bodies for opaque values.
+// The same under opaque values. Expected to fail until noncopyable init
+// accessors work under opaque values. Today valid.swift crashes in
+// AddressLowering at the call site of `Pair.both`, which initializes two
+// noncopyable properties ("replaceDirectResults deletes the destructure").
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -module-name m -enable-sil-opaque-values %t/valid.swift -o /dev/null
 // RUN: not %target-swift-frontend -emit-sil -module-name m -enable-sil-opaque-values %t/consume.swift -o /dev/null 2>&1 | %FileCheck %t/consume.swift
 

@@ -10,8 +10,8 @@
 // initializers, all in one module.
 //
 // The opaque values RUN lines are expected to fail until init accessors are
-// fully supported under opaque values. Today SILGen of the init accessor
-// bodies crashes first.
+// fully supported under opaque values. Today SILGen crashes in the implicit
+// memberwise initializer `Memberwise.init(scale:x:value:)`.
 
 protocol Named {
   var name: String { get }

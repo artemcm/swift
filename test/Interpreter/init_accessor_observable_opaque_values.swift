@@ -8,10 +8,6 @@
 // `@Observable` gives every tracked property an init accessor,
 // `@storageRestrictions(initializes: _name) init(initialValue) { ... }`, so
 // every `@Observable` class exercises init accessors.
-//
-// The opaque values RUN lines are expected to fail until SILGen emits init
-// accessor bodies for opaque values; today it crashes on the macro-generated
-// init accessor.
 
 import Observation
 
