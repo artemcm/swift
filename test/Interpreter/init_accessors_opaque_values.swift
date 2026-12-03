@@ -8,10 +8,6 @@
 // Init accessors end to end under SIL opaque values: accessor bodies, call
 // sites in user-written initializers, default values, and implicit memberwise
 // initializers, all in one module.
-//
-// The opaque values RUN lines are expected to fail until init accessors are
-// fully supported under opaque values. Today SILGen crashes in the implicit
-// memberwise initializer `Memberwise.init(scale:x:value:)`.
 
 protocol Named {
   var name: String { get }

@@ -3,8 +3,10 @@
 
 // The opaque values RUN line expects exactly the same diagnostics. It is
 // expected to fail until two things work under opaque values:
-// - implicit memberwise initializers that call init accessors (today SILGen
-//   crashes in `TestDoubleInit1.init(invalidPointX:)`);
+// - a setter-less `assign_or_init` that DI has rejected. RawSILInstLowering
+//   leaves it in place after the error, which is harmless only because
+//   compilation stops; under opaque values AddressLowering still runs, and
+//   aborts on it ("Unexpected opaque value use", in `Base.init(reinit:)`);
 // - DI's diagnostics for `initializes` properties, which are local slots
 //   under opaque values. A missing initialization must still be reported as
 //   `ivar_not_initialized_by_init_accessor`, not as a use of the slot by the
