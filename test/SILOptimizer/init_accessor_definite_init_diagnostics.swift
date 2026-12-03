@@ -2,15 +2,11 @@
 // RUN: %target-swift-frontend -sil-verify-all -enable-copy-propagation=requested-passes-only -emit-sil -primary-file %s -o /dev/null -verify -enable-sil-opaque-values
 
 // The opaque values RUN line expects exactly the same diagnostics. It is
-// expected to fail until two things work under opaque values:
-// - a setter-less `assign_or_init` that DI has rejected. RawSILInstLowering
-//   leaves it in place after the error, which is harmless only because
-//   compilation stops; under opaque values AddressLowering still runs, and
-//   aborts on it ("Unexpected opaque value use", in `Base.init(reinit:)`);
-// - DI's diagnostics for `initializes` properties, which are local slots
-//   under opaque values. A missing initialization must still be reported as
-//   `ivar_not_initialized_by_init_accessor`, not as a use of the slot by the
-//   load that returns it.
+// expected to fail until DI's diagnostics for `initializes` properties work
+// under opaque values, where those properties are local slots in the init
+// accessor body. A missing initialization must still be reported as
+// `ivar_not_initialized_by_init_accessor`, not as a use of the slot by the
+// load that returns it.
 
 struct Test1 {
   var x: Int // expected-note {{variable defined here}}
