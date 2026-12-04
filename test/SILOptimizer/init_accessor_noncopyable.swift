@@ -1,7 +1,7 @@
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t
 
-// Valid noncopyable init accessors: these compile today without opaque values.
+// Valid noncopyable init accessors.
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -module-name m %t/valid.swift -o /dev/null
 
 // Consuming an `initializes` property inside the init accessor body, without
@@ -12,10 +12,7 @@
 // `not` (without `--crash`) requires a clean failure with a diagnostic.
 // RUN: not %target-swift-frontend -emit-sil -module-name m %t/consume.swift -o /dev/null 2>&1 | %FileCheck %t/consume.swift
 
-// The same under opaque values. Expected to fail until noncopyable init
-// accessors work under opaque values. Today valid.swift crashes in
-// AddressLowering at the call site of `Pair.both`, which initializes two
-// noncopyable properties ("replaceDirectResults deletes the destructure").
+// The same under opaque values; consume.swift is expected to fail there too.
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -module-name m -enable-sil-opaque-values %t/valid.swift -o /dev/null
 // RUN: not %target-swift-frontend -emit-sil -module-name m -enable-sil-opaque-values %t/consume.swift -o /dev/null 2>&1 | %FileCheck %t/consume.swift
 
