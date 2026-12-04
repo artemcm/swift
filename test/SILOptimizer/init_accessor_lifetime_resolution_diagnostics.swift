@@ -10,13 +10,9 @@
 // the CHECK lines only require an error at the right place that names the
 // property.
 //
-// These RUN lines are expected to fail. Today, without opaque values,
-// lifetime resolution does not diagnose an `initializes` property that the
-// init accessor body leaves uninitialized: the compiler aborts in the memory
-// lifetime verifier ("indirect argument is not alive at function return").
-// With opaque values, SILGen of the init accessor bodies crashes first.
-// `not` (without `--crash`) requires a clean failure with a diagnostic.
-// RUN: not %target-swift-frontend -emit-sil -module-name m -enable-lifetime-resolution -disable-sil-opaque-values %t/missing_init.swift -o /dev/null 2>&1 | %FileCheck %t/missing_init.swift
+// Without opaque values, an `initializes` property the body leaves
+// uninitialized is expected to fail; see
+// init_accessor_lifetime_resolution_diagnostics_no_ov.swift.
 // RUN: not %target-swift-frontend -emit-sil -module-name m -enable-lifetime-resolution -disable-sil-opaque-values %t/access_before_init.swift -o /dev/null 2>&1 | %FileCheck %t/access_before_init.swift
 // RUN: not %target-swift-frontend -emit-sil -module-name m -enable-lifetime-resolution %t/missing_init.swift -o /dev/null 2>&1 | %FileCheck %t/missing_init.swift
 // RUN: not %target-swift-frontend -emit-sil -module-name m -enable-lifetime-resolution %t/access_before_init.swift -o /dev/null 2>&1 | %FileCheck %t/access_before_init.swift

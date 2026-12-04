@@ -1,28 +1,18 @@
 // RUN: %target-run-simple-swift | %FileCheck %s
-// RUN: %target-run-simple-swift(-Xfrontend -enable-lifetime-resolution -Xfrontend -disable-sil-opaque-values) | %FileCheck %s
-// RUN: %target-run-simple-swift(-Xfrontend -enable-lifetime-resolution) | %FileCheck %s
-// RUN: %target-run-simple-swift(-O -Xfrontend -enable-lifetime-resolution) | %FileCheck %s
 
 // REQUIRES: executable_test
 
-// Init accessors under lifetime resolution, which replaces definite
-// initialization and turns on opaque values by default.
+// Init accessors under definite initialization. The same program and CHECK
+// lines run under lifetime resolution in
+// init_accessors_lifetime_resolution_enabled.swift, which is expected to fail
+// for now.
 //
 // SE-0400: before all of `self` is initialized, an assignment to a property
 // with an init accessor calls the init accessor; afterwards it calls the
 // setter. Each initializer below assigns twice, so it must print `init`,
 // then `set`.
-//
-// The lifetime resolution RUN lines are expected to fail until it chooses
-// between the init accessor and the setter for `assign_or_init` (today it
-// leaves the mode unknown, which is lowered as a setter call). Without
-// opaque values, it rejects the initializers that use `initializes` or a
-// property wrapper with "'self' used before all stored properties are
-// initialized"; with opaque values, SILGen of the init accessor bodies
-// crashes first.
 
-// No `initializes`. Today lifetime resolution silently calls the setter for
-// both assignments.
+// No `initializes`.
 struct NoInitializes {
   var x: Int
   var p: Int {

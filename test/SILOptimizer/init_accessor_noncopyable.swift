@@ -1,20 +1,12 @@
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t
 
-// Valid noncopyable init accessors.
+// Valid noncopyable init accessors, without and with opaque values.
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -module-name m %t/valid.swift -o /dev/null
-
-// Consuming an `initializes` property inside the init accessor body, without
-// reinitializing it, must be diagnosed. Today it is not: the body passes DI
-// and the move checker, and the compiler then aborts in the memory lifetime
-// verifier ("indirect argument is not alive at function return"), because
-// SILGen does not mark the `[out]` storage as a noncopyable value.
-// `not` (without `--crash`) requires a clean failure with a diagnostic.
-// RUN: not %target-swift-frontend -emit-sil -module-name m %t/consume.swift -o /dev/null 2>&1 | %FileCheck %t/consume.swift
-
-// The same under opaque values; consume.swift is expected to fail there too.
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -module-name m -enable-sil-opaque-values %t/valid.swift -o /dev/null
-// RUN: not %target-swift-frontend -emit-sil -module-name m -enable-sil-opaque-values %t/consume.swift -o /dev/null 2>&1 | %FileCheck %t/consume.swift
+
+// Consuming an `initializes` property without reinitializing it isn't
+// diagnosed yet; see init_accessor_noncopyable_consume.swift.
 
 //--- valid.swift
 
