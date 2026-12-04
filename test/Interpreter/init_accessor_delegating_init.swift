@@ -55,6 +55,41 @@ final class Object {
   }
 }
 
+final class FinalGeneric<T> {
+  var _x: T
+  var x: T {
+    @storageRestrictions(initializes: _x)
+    init { print("FinalGeneric.x.init", newValue); _x = newValue }
+    get { _x }
+    set { print("FinalGeneric.x.set", newValue); _x = newValue }
+  }
+  init(v: T) { self.x = v }
+  convenience init(first: T, second: T) {
+    self.init(v: first)
+    self.x = second
+  }
+}
+
+class Base {
+  var _x: Int
+  var x: Int {
+    @storageRestrictions(initializes: _x)
+    init { print("Base.x.init", newValue); _x = newValue }
+    get { _x }
+    set { print("Base.x.set", newValue); _x = newValue }
+  }
+  init(v: Int) { self.x = v }
+}
+
+// An inherited property: `self` is upcast to the base class.
+class Derived: Base {
+  init() { super.init(v: 0) }
+  convenience init(w: Int) {
+    self.init()
+    self.x = w
+  }
+}
+
 // CHECK: Value.x.init 0
 // CHECK-NEXT: Value.x.set 1
 // CHECK-NEXT: Value: 1
@@ -69,3 +104,13 @@ print("Generic:", Generic(first: "first", second: "second").x)
 // CHECK-NEXT: Object.x.set 1
 // CHECK-NEXT: Object: 1
 print("Object:", Object().x)
+
+// CHECK-NEXT: FinalGeneric.x.init first
+// CHECK-NEXT: FinalGeneric.x.set second
+// CHECK-NEXT: FinalGeneric: second
+print("FinalGeneric:", FinalGeneric(first: "first", second: "second").x)
+
+// CHECK-NEXT: Base.x.init 0
+// CHECK-NEXT: Base.x.set 5
+// CHECK-NEXT: Derived: 5
+print("Derived:", Derived(w: 5).x)

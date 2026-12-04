@@ -9,8 +9,8 @@
 // RUN: %if objc_interop %{ %target-swift-frontend -emit-sil -sil-verify-all -verify -module-name m %t/objc.swift -o /dev/null -enable-sil-opaque-values %}
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -verify -module-name m %t/class.swift -o /dev/null
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -verify -module-name m %t/class.swift -o /dev/null -enable-sil-opaque-values
-// In Swift 5 and later, SILGen reads `self` in a class convenience init with
-// `load [copy]`; in Swift 4 mode (the default above), with `load_borrow`.
+// SILGen reads `self` in a class convenience init with `load_borrow` in Swift 4
+// mode (lit's default) and for a final class, and with `load [copy]` otherwise.
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -verify -module-name m %t/class.swift -o /dev/null -swift-version 5
 // RUN: %target-swift-frontend -emit-sil -sil-verify-all -verify -module-name m %t/class.swift -o /dev/null -swift-version 5 -enable-sil-opaque-values
 
@@ -126,10 +126,9 @@ class DelegatingObjC: NSObject {
 
 //--- class.swift
 
-// A class convenience initializer. Here SILGen loads `self` from its box
-// (`load_borrow` or `load [copy]`, by language mode) before the
-// `assign_or_init`, so the delegating-init use collector sees the load, not
-// the `assign_or_init`.
+// Class convenience initializers. SILGen loads `self` from its box before the
+// `assign_or_init` (`load_borrow` or `load [copy]`), and upcasts it for an
+// inherited property; DI must still check the assignment itself.
 class DelegatingClass {
   var _x: Int
   var x: Int {
@@ -160,5 +159,32 @@ class DelegatingClassGeneric<T> {
   convenience init(first: T, second: T) {
     self.init(v: first)
     self.x = second // expected-error {{immutable value 'x' may only be initialized once}}
+  }
+}
+
+final class DelegatingFinal<T> {
+  var _x: T
+  var x: T {
+    @storageRestrictions(initializes: _x)
+    init { _x = newValue }
+    get { _x }
+  }
+  init(v: T) { self.x = v }
+  convenience init(first: T, second: T) {
+    self.init(v: first)
+    self.x = second // expected-error {{immutable value 'x' may only be initialized once}}
+  }
+}
+
+// An inherited property: `self` is upcast to the base class.
+class Inherited: DelegatingClass {
+  init() { super.init(v: 0) }
+  convenience init(w: Int) {
+    self.init()
+    self.x = w // expected-error {{immutable value 'x' may only be initialized once}}
+  }
+  convenience init(early: Int) {
+    self.x = early // expected-error {{'self' used before 'self.init' call or assignment to 'self'}}
+    self.init()
   }
 }
