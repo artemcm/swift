@@ -331,11 +331,14 @@ SILGenFunction::emitEpilogBB(SILLocation topLevel) {
   // results; this can happen for void functions, but also happens when
   // prepareEpilog was asked to not add result arguments to the epilog
   // block.
+  // In opaque values mode, a non-empty tuple of empty tuples has no leaves but
+  // is still built here.
   SILValue returnValue;
-  if (!directResults.empty()) {
+  auto fnConv = F.getConventions();
+  if (!directResults.empty() ||
+      (!fnConv.useLoweredAddresses() && NeedsReturn)) {
     assert(directResults.size() ==
-           F.getConventions().getNumExpandedDirectSILResults(
-               getTypeExpansionContext()));
+           fnConv.getNumExpandedDirectSILResults(getTypeExpansionContext()));
     returnValue = buildReturnValue(*this, cleanupLoc, directResults);
   }
 
