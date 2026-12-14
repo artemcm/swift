@@ -281,6 +281,7 @@ extension StableHasher._State {
   mutating func compress(_ m: UInt64) {
     v3 ^= m
     _round()
+    _round()
     v0 ^= m
   }
 
@@ -288,13 +289,13 @@ extension StableHasher._State {
   mutating func finalize(tailAndByteCount: UInt64) -> (UInt64, UInt64) {
     compress(tailAndByteCount)
     v2 ^= 0xee
-    for _ in 0..<3 {
+    for _ in 0..<4 {
       _round()
     }
     let h1 = _extract()
 
     v1 ^= 0xdd
-    for _ in 0..<3 {
+    for _ in 0..<4 {
       _round()
     }
     let h2 = _extract()

@@ -9627,6 +9627,29 @@ Parser::parseDeclVar(ParseDeclOptions Flags,
       }
 
       // If we're using a local context (either a TopLevelCodeDecl or a
+      // Photos Stage 1 (rdar://183343273): A top-level `private`/`fileprivate`
+      // global with an explicit non-opaque type cannot have its type or value
+      // observed through its initializer tokens by any other file (even under
+      // `@_private(sourceFile:)` only the declared type is part of the ABI).
+      // Skipping its initializer tokens prevents edits inside private global
+      // closures from mutating Node 0 and cascading across modules.
+      bool skipPrivateGlobalInitHash = false;
+      if (!CurDeclContext->isLocalContext() &&
+          CurDeclContext->isModuleScopeContext() && !IsConst &&
+          !Attributes.hasAttribute<TransparentAttr>()) {
+        if (const auto *accessAttr = Attributes.getAttribute<AccessControlAttr>()) {
+          auto access = accessAttr->getAccess();
+          if (access == AccessLevel::Private ||
+              access == AccessLevel::FilePrivate) {
+            if (const auto *TP = dyn_cast<TypedPattern>(pattern)) {
+              if (const auto *TR = TP->getTypeRepr()) {
+                skipPrivateGlobalInitHash = !isa<OpaqueReturnTypeRepr>(TR);
+              }
+            }
+          }
+        }
+      }
+
       // PatternBindingContext) install it now so that CurDeclContext is set
       // right when parsing the initializer.
       std::optional<ParseFunctionBody> initParser;
@@ -9639,7 +9662,13 @@ Parser::parseDeclVar(ParseDeclOptions Flags,
       SourceLoc EqualLoc = consumeToken(tok::equal);
       PBDEntries.back().setEqualLoc(EqualLoc);
 
+      std::optional<llvm::SaveAndRestore<std::optional<StableHasher>>>
+          skipInitHashScope;
+      if (skipPrivateGlobalInitHash)
+        skipInitHashScope.emplace(CurrentTokenHash, std::nullopt);
+
       ParserResult<Expr> init = parseExpr(diag::expected_init_value);
+      skipInitHashScope.reset();
       PBDEntries.back().setOriginalInit(init.getPtrOrNull());
 
       // If this Pattern binding was not supposed to have an initializer, but it

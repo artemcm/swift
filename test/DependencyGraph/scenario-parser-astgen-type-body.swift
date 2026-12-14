@@ -4,7 +4,6 @@
 // `MemberBlockSyntax` and produces a constant empty body fingerprint for every
 // nominal, so edits inside a type body never invalidate users.
 // REQUIRES: swift_feature_ParserASTGen
-// XFAIL: *
 
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t

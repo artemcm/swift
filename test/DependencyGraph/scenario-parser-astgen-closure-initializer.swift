@@ -4,7 +4,6 @@
 // `CodeBlockSyntax` inside initializer closures, so even the file's `Node 0`
 // hash stays unchanged and users skip recompiling.
 // REQUIRES: swift_feature_ParserASTGen
-// XFAIL: *
 
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t

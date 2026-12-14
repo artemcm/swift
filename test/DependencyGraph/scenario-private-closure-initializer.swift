@@ -1,12 +1,9 @@
 // Editing the closure that initializes a private global with an explicit type
 // must not recompile any other file, in this module or in a client module.
 // Nothing outside the file can name the global, and its type doesn't depend on
-// the initializer. Today the parser hashes the closure's tokens into the file's
-// interface hash, so the source-file node changes and every user of `useFlag()`
-// recompiles. The embedded module dependency graph is then the only difference
-// between the two `A.swiftmodule`s. This is the Photos cascade.
+// the initializer. Photos Stage 1 skips initializer tokens of top-level
+// `private`/`fileprivate` globals with explicit non-opaque types.
 // rdar://183343273.
-// XFAIL: *
 
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t
