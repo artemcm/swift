@@ -1362,8 +1362,30 @@ class OnDemandMandatoryInlining : public SILFunctionTransform {
         if (!Inliner.canInlineApplySite(InnerAI))
           continue;
 
-        // Balance reference counts for non-stack partial applies.
-        if (PAI && PAI->isOnStack() == PartialApplyInst::NotOnStack) {
+        // As in runOnFunctionRecursively: the call of an at-most-once or
+        // exactly-once closure consumes it, so after inlining the call, the
+        // closure has to be deleted, unless an escaping closure's captures can
+        // be copied for the inlined body.
+        bool deletesClosure = false;
+        SmallVector<SILInstruction *, 4> closureUses;
+        if (PAI && isClosureConsumedByCall(PAI)) {
+          deletesClosure =
+              canReplaceCallsOfConsumedClosure(PAI, InnerAI, closureUses);
+          if (!deletesClosure && !canFixupReferenceCountsOfConsumedClosure(
+                                     PAI, CapturedArgConventions))
+            continue;
+        }
+
+        // A closure that its call consumes is deleted after the call is
+        // inlined, so its captures don't need copies; balance reference counts
+        // for other non-stack partial applies.
+        if (deletesClosure) {
+          makeCapturesOwnedByClosureLexical(PAI, deleter.getCallbacks());
+          llvm::copy(PAI->getArguments(),
+                     FullArgs.end() - PAI->getNumArguments());
+          destroyUnconsumedCapturesAfterCall(PAI, InnerAI,
+                                             deleter.getCallbacks());
+        } else if (PAI && PAI->isOnStack() == PartialApplyInst::NotOnStack) {
           bool IsCalleeGuaranteed =
               PAI->getType().castTo<SILFunctionType>()->isCalleeGuaranteed();
           auto CapturedArgs = MutableArrayRef<SILValue>(FullArgs).take_back(
@@ -1382,6 +1404,17 @@ class OnDemandMandatoryInlining : public SILFunctionTransform {
         // Inline. Deletes the apply, may split blocks.
         SILBasicBlock *lastBB =
             Inliner.inlineFunction(CalleeFunction, InnerAI, FullArgs);
+        if (!lastBB) {
+          ASSERT(!PAI || PAI->isOnStack());
+          continue;
+        }
+
+        if (deletesClosure) {
+          // Delete through the deleter, which tracks dead instructions.
+          auto callbacks = deleter.getCallbacks().onDelete(
+              [&](SILInstruction *inst) { deleter.forceDelete(inst); });
+          deleteClosureOfReplacedCalls(PAI, closureUses, callbacks);
+        }
 
         invalidatedStackNesting |=
             (CalleeFunction->hasOwnership() && !F->hasOwnership());
