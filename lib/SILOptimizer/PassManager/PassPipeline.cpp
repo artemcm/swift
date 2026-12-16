@@ -416,8 +416,6 @@ addFunctionOnlyMandatoryDiagnosticOptPipeline(SILPassPipelinePlan &P) {
   P.addLetPropertyLowering();
   P.addRawSILInstLowering();
 
-  P.addAddressLowering();
-
   P.addDiagnosticDeadFunctionElimination();
 
   P.addFlowIsolation();
@@ -443,6 +441,8 @@ addFunctionOnlyMandatoryDiagnosticOptPipeline(SILPassPipelinePlan &P) {
   }
 
   P.addMoveOnlyTypeEliminator();
+
+  P.addAddressLowering();
 
   // SILSkippingChecker: module pass, omitted.
 
