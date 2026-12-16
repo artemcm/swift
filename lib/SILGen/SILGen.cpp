@@ -3529,6 +3529,11 @@ static void emitOnDemandViaRequests(Evaluator &evaluator,
     if (!sf || llvm::is_contained(filesToEmit, sf) ||
         isEmittedOnDemand(SGM.M, ref))
       continue;
+    // A private function, such as a closure of a @_transparent body that was
+    // inlined here, has no symbol that another object can resolve: its
+    // file's unit emits it as a local symbol. Keep this unit's own copy.
+    if (f.getLinkage() == SILLinkage::Private)
+      continue;
     f.convertToDeclaration();
     f.setLinkage(SILLinkage::HiddenExternal);
   }
