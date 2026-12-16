@@ -1185,6 +1185,15 @@ SubstitutionMap
 swift::getWitnessMethodSubstitutions(SILModule &module, ApplySite applySite,
                                      SILFunction *f,
                                      ProtocolConformanceRef cRef) {
+  return getWitnessMethodSubstitutions(module, applySite, f, cRef,
+                                       applySite.getSubstitutionMap());
+}
+
+SubstitutionMap
+swift::getWitnessMethodSubstitutions(SILModule &module, ApplySite applySite,
+                                     SILFunction *f,
+                                     ProtocolConformanceRef cRef,
+                                     SubstitutionMap origSubs) {
   auto witnessFnTy = f->getLoweredFunctionTypeInContext(
       TypeExpansionContext(*applySite.getFunction()));
   assert(witnessFnTy->getRepresentation() ==
@@ -1192,8 +1201,6 @@ swift::getWitnessMethodSubstitutions(SILModule &module, ApplySite applySite,
 
   auto requirementSig = applySite.getOrigCalleeType()->getInvocationGenericSignature();
   auto witnessThunkSig = witnessFnTy->getInvocationGenericSignature();
-
-  SubstitutionMap origSubs = applySite.getSubstitutionMap();
 
   auto &ctx = module.getASTContext();
   bool isSelfAbstract =

@@ -188,6 +188,15 @@ static SwiftInt integerValueFromConstant(llvm::Constant *c, SwiftInt add = 0) {
   return value.getLimitedValue() + add;
 }
 
+BridgedSubstitutionMap BridgedPassContext::getWitnessMethodSubstitutions(
+    BridgedInstruction applySite, BridgedFunction witness,
+    BridgedConformance conformance, BridgedSubstitutionMap origSubs) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return swift::getWitnessMethodSubstitutions(
+      *mod, swift::ApplySite(applySite.unbridged()), witness.getFunction(),
+      conformance.unbridged(), origSubs.unbridged());
+}
+
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {
   irgen::IRGenModule *IGM = invocation->getIRGenModule();
   if (!IGM)

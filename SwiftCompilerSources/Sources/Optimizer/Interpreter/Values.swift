@@ -1,4 +1,4 @@
-//===--- Values.swift - Values of the SIL interpreter ---------------------===//
+//===--- Values.swift - Values and memory of the SIL interpreter ----------===//
 //
 // This source file is part of the Swift.org open source project
 //
@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+import AST
 import SIL
 
 /// A builtin integer of 1 to 64 bits, stored zero-extended in `bits`.
@@ -49,14 +50,101 @@ struct IntValue: Equatable, CustomStringConvertible {
   var description: String { "\(signed) : Int\(width == 0 ? "Literal" : String(width))" }
 }
 
-/// A value held in an interpreter slot.
+/// One block of interpreter memory: a stack allocation, a global, or the
+/// bytes of a string literal.
 ///
-/// T1 knows integers, structs and tuples (both are `aggregate`, with fields in
-/// declaration order), and functions. Memory comes with T3.
+/// Memory is typed and path-based (Interpreter/InterpreterMemory.md in the
+/// project): a block holds one value tree, and an address names a node
+/// of it by a path of projections. Shapes are created on first write, so a
+/// generic stack allocation needs no layout.
+final class MemoryBlock {
+  var value: InterpValue
+  /// What the block is, for diagnostics.
+  let kind: String
+  var isLive = true
+
+  init(_ value: InterpValue = .uninitialized, kind: String) {
+    self.value = value
+    self.kind = kind
+  }
+}
+
+/// One step from a value to a part of it.
+enum PathComponent: Equatable, CustomStringConvertible {
+  /// Field `index` of a struct or tuple with `count` fields.
+  case field(Int, count: Int)
+  /// The payload of enum case `index`.
+  case payload(case: Int)
+
+  var description: String {
+    switch self {
+    case .field(let i, _): return ".\(i)"
+    case .payload(let c): return ".payload(\(c))"
+    }
+  }
+}
+
+/// The address of a value in interpreter memory.
+struct Address: CustomStringConvertible {
+  let block: MemoryBlock
+  let path: [PathComponent]
+
+  init(_ block: MemoryBlock, path: [PathComponent] = []) {
+    self.block = block
+    self.path = path
+  }
+
+  func appending(_ component: PathComponent) -> Address {
+    Address(block, path: path + [component])
+  }
+
+  var description: String { "<\(block.kind)>" + path.map { $0.description }.joined() }
+}
+
+/// A `Builtin.RawPointer`: an address plus a byte offset into the value
+/// there. Only byte leaves, such as string literals, can be read through a
+/// nonzero offset.
+struct Pointer: CustomStringConvertible {
+  let address: Address
+  let byteOffset: Int
+
+  var description: String { "\(address)+\(byteOffset)" }
+}
+
+/// A suspended coroutine: the callee frame of a `begin_apply`, stopped at a
+/// `yield` until `end_apply` resumes it or `abort_apply` unwinds it.
+final class Coroutine {
+  let frame: Frame
+  let resumeBlock: Int
+  let unwindBlock: Int
+
+  init(frame: Frame, resumeBlock: Int, unwindBlock: Int) {
+    self.frame = frame
+    self.resumeBlock = resumeBlock
+    self.unwindBlock = unwindBlock
+  }
+}
+
+/// A value held in an interpreter slot or in memory.
 indirect enum InterpValue: CustomStringConvertible {
   case int(IntValue)
+  /// A struct or tuple, fields in declaration order.
   case aggregate([InterpValue])
+  /// An enum case with its payload, or nil for a case without one.
+  case enumCase(Int, InterpValue?)
   case function(Function)
+  /// A `witness_method` result: the witness and the concrete conformance it
+  /// was found in, for computing the witness's substitutions at the call.
+  case witness(Function, Conformance)
+  case metatype(CanonicalType)
+  case address(Address)
+  case rawPointer(Pointer)
+  /// A `Builtin.Word` made from a pointer by `ptrtoint_Word`. It keeps its
+  /// pointer, so `inttoptr_Word` restores it; using it as a number traps.
+  case pointerWord(Pointer)
+  /// A leaf of raw bytes, such as a string literal's contents.
+  case bytes([UInt8])
+  case coroutine(Coroutine)
   /// A value the interpreter cannot look into, such as `main`'s `argv`.
   /// Any use other than passing it on traps.
   case opaque(String)
@@ -66,7 +154,15 @@ indirect enum InterpValue: CustomStringConvertible {
     switch self {
     case .int(let i): return i.description
     case .aggregate(let fields): return "(" + fields.map { $0.description }.joined(separator: ", ") + ")"
+    case .enumCase(let c, let p): return "case \(c)" + (p.map { "(\($0))" } ?? "")
     case .function(let f): return "@\(f.name)"
+    case .witness(let f, _): return "witness @\(f.name)"
+    case .metatype(let t): return "\(t).Type"
+    case .address(let a): return "address \(a)"
+    case .rawPointer(let p): return "pointer \(p)"
+    case .pointerWord(let p): return "word from pointer \(p)"
+    case .bytes(let b): return "\(b.count) bytes"
+    case .coroutine: return "<coroutine token>"
     case .opaque(let what): return "<\(what)>"
     case .uninitialized: return "<uninitialized>"
     }
@@ -79,6 +175,72 @@ indirect enum InterpValue: CustomStringConvertible {
     case .int(let i): return i
     case .aggregate(let fields) where fields.count == 1: return fields[0].unwrappedInt
     default: return nil
+    }
+  }
+}
+
+/// A memory access the interpreter cannot give a meaning to.
+struct MemoryError: Error {
+  let message: String
+}
+
+/// Reading and writing value trees along a path.
+enum Memory {
+  static func read(_ address: Address) throws -> InterpValue {
+    guard address.block.isLive else {
+      throw MemoryError(message: "access to deallocated \(address.block.kind)")
+    }
+    let value = try get(address.block.value, address.path[...], address)
+    if case .uninitialized = value {
+      throw MemoryError(message: "read of uninitialized memory at \(address)")
+    }
+    return value
+  }
+
+  static func write(_ address: Address, _ value: InterpValue) throws {
+    guard address.block.isLive else {
+      throw MemoryError(message: "access to deallocated \(address.block.kind)")
+    }
+    address.block.value = try set(address.block.value, address.path[...], value, address)
+  }
+
+  private static func get(_ value: InterpValue, _ path: ArraySlice<PathComponent>,
+                          _ address: Address) throws -> InterpValue {
+    guard let component = path.first else { return value }
+    switch (component, value) {
+    case (.field(let i, _), .aggregate(let fields)) where i < fields.count:
+      return try get(fields[i], path.dropFirst(), address)
+    case (.payload(let c), .enumCase(let actual, let payload)):
+      guard c == actual, let payload else {
+        throw MemoryError(message: "payload of case \(c) read from \(value) at \(address)")
+      }
+      return try get(payload, path.dropFirst(), address)
+    case (_, .uninitialized):
+      return .uninitialized
+    default:
+      throw MemoryError(message: "projection \(component) of \(value) at \(address)")
+    }
+  }
+
+  private static func set(_ value: InterpValue, _ path: ArraySlice<PathComponent>,
+                          _ new: InterpValue, _ address: Address) throws -> InterpValue {
+    guard let component = path.first else { return new }
+    switch component {
+    case .field(let i, let count):
+      var fields: [InterpValue]
+      switch value {
+      case .aggregate(let existing) where existing.count == count: fields = existing
+      case .uninitialized: fields = Array(repeating: .uninitialized, count: count)
+      default: throw MemoryError(message: "projection \(component) of \(value) at \(address)")
+      }
+      fields[i] = try set(fields[i], path.dropFirst(), new, address)
+      return .aggregate(fields)
+    case .payload(let c):
+      // Writing a payload (init_enum_data_addr) selects the case; a later
+      // inject_enum_addr of the same case keeps it.
+      var payload = InterpValue.uninitialized
+      if case .enumCase(c, let existing?) = value { payload = existing }
+      return .enumCase(c, try set(payload, path.dropFirst(), new, address))
     }
   }
 }

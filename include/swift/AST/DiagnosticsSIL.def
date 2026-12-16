@@ -654,6 +654,8 @@ ERROR(sil_interpreter_trap, none, "interpreted program trapped: %0",
       (StringRef))
 NOTE(sil_interpreter_frame, none, "in %0", (StringRef))
 NOTE(sil_interpreter_elided_frames, none, "... %0 more frames", (int))
+ERROR(sil_interpreter_unsupported, none, "cannot interpret program: %0",
+      (StringRef))
 ERROR(sil_interpreter_no_main, none,
       "no 'main' function to interpret in the module", ())
 

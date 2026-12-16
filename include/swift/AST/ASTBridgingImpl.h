@@ -1057,6 +1057,10 @@ BridgedConformance BridgedConformance::getAssociatedConformance(BridgedASTType a
                                                               proto.getAs<swift::ProtocolDecl>())};
 }
 
+BridgedConformance BridgedConformance::subst(BridgedSubstitutionMap substMap) const {
+  return {unbridged().subst(substMap.unbridged())};
+}
+
 BridgedConformance BridgedConformanceArray::getAt(SwiftInt index) const {
   return pcArray.unbridged<swift::ProtocolConformanceRef>()[index];
 }

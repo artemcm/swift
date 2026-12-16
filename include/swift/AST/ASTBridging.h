@@ -3686,6 +3686,7 @@ struct BridgedConformance {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedSubstitutionMap getSpecializedSubstitutions() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedConformance getAssociatedConformance(BridgedASTType assocType,
                                                                                  BridgedDeclObj proto) const;
+  SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedConformance subst(BridgedSubstitutionMap substMap) const;
 };
 
 struct BridgedConformanceArray {

@@ -21,6 +21,16 @@ extension Context {
 
   var options: Options { Options(_bridged: bridgedPassContext) }
 
+  /// The substitutions for calling `witness`, a witness of `conformance`
+  /// found for the `witness_method` callee of `applySite`, where
+  /// `originalSubstitutions` replaces the apply site's own substitution map.
+  func getWitnessMethodSubstitutions(applySite: Instruction, witness: Function,
+                                     conformance: Conformance,
+                                     originalSubstitutions: SubstitutionMap) -> SubstitutionMap {
+    SubstitutionMap(bridged: bridgedPassContext.getWitnessMethodSubstitutions(
+      applySite.bridged, witness.bridged, conformance.bridged, originalSubstitutions.bridged))
+  }
+
   var diagnosticEngine: DiagnosticEngine {
     return DiagnosticEngine(bridged: bridgedPassContext.getDiagnosticEngine())
   }

@@ -1357,6 +1357,13 @@ final public class IntegerLiteralInst : SingleValueInstruction {
     }
     return nil
   }
+
+  /// The number of bits of the literal's two's complement value.
+  public var bitWidth: Int { bridged.IntegerLiteralInst_getBitWidth() }
+
+  /// The 64-bit word at `index` of the literal's two's complement value,
+  /// least significant first; zero past the last word.
+  public func word(at index: Int) -> UInt64 { bridged.IntegerLiteralInst_getWord(index) }
 }
 
 final public class FloatLiteralInst : SingleValueInstruction {

@@ -27,27 +27,63 @@ struct Edge {
 /// so the interpreter loop switches on this enum instead of casting SIL
 /// instruction classes on every step.
 enum Op {
+  // Values
   case integerLiteral(dst: Slot, value: IntValue)
+  case stringLiteral(dst: Slot, bytes: [UInt8])
   case functionRef(dst: Slot, function: Function)
   /// `struct` and `tuple`.
   case aggregate(dst: Slot, fields: [Slot])
   /// `struct_extract` and `tuple_extract`.
   case extract(dst: Slot, source: Slot, field: Int)
+  case enumValue(dst: Slot, caseIndex: Int, payload: Slot?)
+  case uncheckedEnumData(dst: Slot, source: Slot, caseIndex: Int)
+  /// A metatype in the frame's generic context; substituted when executed.
+  case metatype(dst: Slot, type: CanonicalType)
+  case witnessMethod(dst: Slot, conformance: Conformance, member: DeclRef)
   case builtin(dst: Slot, op: BuiltinOp, arguments: [Slot])
+  /// Instructions that pass their operand on unchanged here: ownership
+  /// (`copy_value`, `begin_borrow`, `move_value`), `begin_access`,
+  /// `init_existential_metatype`, and address casts.
+  case forward(dst: Slot, source: Slot)
+
+  // Memory
+  case allocStack(dst: Slot)
+  case deallocStack(address: Slot)
+  case allocGlobal(GlobalVariable)
+  case globalAddr(dst: Slot, global: GlobalVariable)
+  case project(dst: Slot, base: Slot, component: PathComponent)
+  case load(dst: Slot, address: Slot, take: Bool)
+  case store(source: Slot, address: Slot)
+  case copyAddr(source: Slot, destination: Slot, take: Bool)
+  case destroyAddr(address: Slot)
+  case injectEnum(address: Slot, caseIndex: Int)
+
+  // Calls and control flow
   case condFail(condition: Slot, message: String)
-  case apply(dst: Slot, callee: Slot, arguments: [Slot])
+  case apply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap)
+  case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
+                  site: Instruction, substitutions: SubstitutionMap)
+  case endApply(dst: Slot, token: Slot)
+  case abortApply(token: Slot)
+  case yield(values: [Slot], resume: Int, unwind: Int)
+  case unwind
   case branch(Edge)
   case condBranch(condition: Slot, onTrue: Edge, onFalse: Edge)
+  case switchEnum(source: Slot, cases: [Int: Int], defaultBlock: Int?)
+  /// `switch_enum_addr`: like `switch_enum` on the value at an address; its
+  /// destination blocks take no arguments.
+  case switchEnumAddr(address: Slot, cases: [Int: Int], defaultBlock: Int?)
   case `return`(Slot)
   case unreachable
-  /// Instructions without run-time effect at this stage: `debug_value`,
-  /// `debug_step`.
+  /// Instructions without run-time effect here: debug info, the ends of
+  /// accesses, borrows and lifetimes, and destroys of values (no classes yet).
   case nop
-  /// An instruction the interpreter does not implement yet. Traps when reached.
+  /// An instruction the interpreter does not implement yet. Stops the run
+  /// as a limitation of the interpreter when reached.
   case unsupported(String)
 }
 
-/// The integer builtins of `include/swift/AST/Builtins.def` that T1 implements.
+/// The builtins of `include/swift/AST/Builtins.def` the interpreter implements.
 enum BuiltinOp {
   enum Binary { case add, sub, mul, sdiv, udiv, srem, urem, and, or, xor, shl, lshr, ashr }
   enum Overflow { case sadd, uadd, ssub, usub, smul, umul }
@@ -66,6 +102,18 @@ enum BuiltinOp {
   /// `int_expect`: returns its first argument.
   case expect
   case assertConfiguration(Int)
+  /// `ptrtoint_Word` and `inttoptr_Word`: a word that keeps its pointer.
+  case pointerToInt
+  case intToPointer
+  case isSameMetatype
+
+  /// Whether the builtin takes integer operands.
+  var takesIntegers: Bool {
+    switch self {
+    case .pointerToInt, .intToPointer, .isSameMetatype: return false
+    default: return true
+    }
+  }
 }
 
 /// A function decoded for the interpreter.
@@ -99,21 +147,22 @@ struct DecodeError: Error {
 struct Decoder {
   private var slots: [ObjectIdentifier: Slot] = [:]
   private var nextSlot = 0
+  private let function: Function
   private let assertConfiguration: Int
 
-  init(assertConfiguration: Int) {
+  private init(function: Function, assertConfiguration: Int) {
+    self.function = function
     self.assertConfiguration = assertConfiguration
   }
 
   static func decode(_ function: Function, assertConfiguration: Int) throws -> DecodedFunction {
-    var decoder = Decoder(assertConfiguration: assertConfiguration)
-    return try decoder.run(function)
+    var decoder = Decoder(function: function, assertConfiguration: assertConfiguration)
+    return try decoder.run()
   }
 
-  private mutating func run(_ function: Function) throws -> DecodedFunction {
-    // The interpreter runs canonical OSSA (Interpreter/InterpreterMemory.md in
-    // the project; the plan's stage choice). Anything else is a stage error,
-    // not a missing handler.
+  private mutating func run() throws -> DecodedFunction {
+    // The interpreter runs canonical OSSA (the plan's stage choice). Anything
+    // else is a stage error, not a missing handler.
     if function.silStage == .raw {
       throw DecodeError(message: "function @\(function.name) is raw SIL; the interpreter runs SIL after the mandatory pipeline")
     }
@@ -137,7 +186,7 @@ struct Decoder {
       var ops: [Op] = []
       var insts: [Instruction] = []
       for inst in block.instructions {
-        ops.append(decode(inst))
+        ops.append(decodeOrUnsupported(inst))
         insts.append(inst)
       }
       code.append(ops)
@@ -156,82 +205,163 @@ struct Decoder {
     return slot
   }
 
-  /// The slot of an operand, or nil for a value defined elsewhere (`undef`).
-  private func slot(_ value: Value) -> Slot? {
-    slots[ObjectIdentifier(value)]
+  /// An operand whose value is not defined in this function (`undef`).
+  private struct UndefinedOperand: Error {}
+
+  private func slot(_ value: Value) throws -> Slot {
+    guard let s = slots[ObjectIdentifier(value)] else { throw UndefinedOperand() }
+    return s
   }
 
-  private func slots(_ values: some Sequence<Value>) -> [Slot]? {
-    var result: [Slot] = []
-    for v in values {
-      guard let s = slot(v) else { return nil }
-      result.append(s)
+  private func slots(_ values: some Sequence<Value>) throws -> [Slot] {
+    try values.map { try slot($0) }
+  }
+
+  private func edge(_ block: BasicBlock, _ operands: some Sequence<Value>) throws -> Edge {
+    Edge(block: block.index, arguments: try slots(operands))
+  }
+
+  private func decodeOrUnsupported(_ inst: Instruction) -> Op {
+    do {
+      return try decode(inst) ?? .unsupported("instruction not implemented: `\(Engine.text(of: inst))`")
+    } catch {
+      return .unsupported("operand defined outside the function in `\(Engine.text(of: inst))`")
     }
-    return result
   }
 
-  private func edge(_ block: BasicBlock, _ operands: some Sequence<Value>) -> Edge? {
-    guard let args = slots(operands) else { return nil }
-    return Edge(block: block.index, arguments: args)
-  }
-
-  private func decode(_ inst: Instruction) -> Op {
-    let unsupported = Op.unsupported("instruction not implemented: `\(Engine.text(of: inst))`")
+  private func decode(_ inst: Instruction) throws -> Op? {
     switch inst {
+    // Values
     case let i as IntegerLiteralInst:
-      guard let value = i.value else {
+      guard let value = Decoder.integerValue(i) else {
         return .unsupported("integer literal wider than 64 bits: `\(Engine.text(of: inst))`")
       }
-      return .integerLiteral(dst: slot(i)!, value: IntValue(signed: Int64(value),
-                                                            width: i.type.canonicalType.builtinIntegerWidth))
+      return .integerLiteral(dst: try slot(i), value: value)
+    case let i as StringLiteralInst:
+      return .stringLiteral(dst: try slot(i), bytes: Array(i.value.string.utf8))
     case let i as FunctionRefInst:
-      return .functionRef(dst: slot(i)!, function: i.referencedFunction)
+      return .functionRef(dst: try slot(i), function: i.referencedFunction)
     case let i as StructInst:
-      guard let fields = slots(i.operands.values) else { return unsupported }
-      return .aggregate(dst: slot(i)!, fields: fields)
+      return .aggregate(dst: try slot(i), fields: try slots(i.operands.values))
     case let i as TupleInst:
-      guard let fields = slots(i.operands.values) else { return unsupported }
-      return .aggregate(dst: slot(i)!, fields: fields)
+      return .aggregate(dst: try slot(i), fields: try slots(i.operands.values))
     case let i as StructExtractInst:
-      guard let source = slot(i.operand.value) else { return unsupported }
-      return .extract(dst: slot(i)!, source: source, field: i.fieldIndex)
+      return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
     case let i as TupleExtractInst:
-      guard let source = slot(i.operand.value) else { return unsupported }
-      return .extract(dst: slot(i)!, source: source, field: i.fieldIndex)
+      return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
+    case let i as EnumInst:
+      return .enumValue(dst: try slot(i), caseIndex: i.caseIndex, payload: try i.payload.map { try slot($0) })
+    case let i as UncheckedEnumDataInst:
+      return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
+    case let i as MetatypeInst:
+      return .metatype(dst: try slot(i), type: i.type.canonicalType)
+    case let i as WitnessMethodInst:
+      return .witnessMethod(dst: try slot(i), conformance: i.conformance, member: i.member)
     case let i as BuiltinInst:
-      guard let args = slots(i.arguments) else { return unsupported }
       guard let op = builtinOp(i) else {
         return .unsupported("builtin not implemented: \"\(i.name)\"")
       }
-      return .builtin(dst: slot(i)!, op: op, arguments: args)
+      return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
+    case is CopyValueInst, is BeginBorrowInst, is MoveValueInst, is BeginAccessInst,
+         is InitExistentialMetatypeInst, is UncheckedAddrCastInst:
+      let i = inst as! SingleValueInstruction
+      return .forward(dst: try slot(i), source: try slot(i.operands[0].value))
+
+    // Memory
+    case let i as AllocStackInst:
+      return .allocStack(dst: try slot(i))
+    case let i as DeallocStackInst:
+      return .deallocStack(address: try slot(i.operand.value))
+    case let i as AllocGlobalInst:
+      return .allocGlobal(i.global)
+    case let i as GlobalAddrInst:
+      return .globalAddr(dst: try slot(i), global: i.global)
+    case let i as StructElementAddrInst:
+      guard let count = i.operand.value.type.getNominalFields(in: function)?.count else { return nil }
+      return .project(dst: try slot(i), base: try slot(i.operand.value), component: .field(i.fieldIndex, count: count))
+    case let i as TupleElementAddrInst:
+      let count = i.operand.value.type.tupleElements.count
+      return .project(dst: try slot(i), base: try slot(i.operand.value), component: .field(i.fieldIndex, count: count))
+    case let i as InitEnumDataAddrInst:
+      return .project(dst: try slot(i), base: try slot(i.operand.value), component: .payload(case: i.caseIndex))
+    case let i as UncheckedEnumDataAddrInstBase:
+      // unchecked_take_enum_data_addr and unchecked_inplace_enum_data_addr:
+      // the payload's address; reading through it checks the case.
+      return .project(dst: try slot(i), base: try slot(i.enum), component: .payload(case: i.caseIndex))
+    case let i as InjectEnumAddrInst:
+      return .injectEnum(address: try slot(i.operand.value), caseIndex: i.caseIndex)
+    case let i as LoadInst:
+      return .load(dst: try slot(i), address: try slot(i.address), take: i.loadOwnership == .take)
+    case let i as LoadBorrowInst:
+      return .load(dst: try slot(i), address: try slot(i.address), take: false)
+    case let i as StoreInst:
+      return .store(source: try slot(i.sourceOperand.value), address: try slot(i.destinationOperand.value))
+    case let i as CopyAddrInst:
+      return .copyAddr(source: try slot(i.sourceOperand.value), destination: try slot(i.destinationOperand.value),
+                       take: i.isTakeOfSource)
+    case let i as DestroyAddrInst:
+      return .destroyAddr(address: try slot(i.operand.value))
+
+    // Calls and control flow
     case let i as CondFailInst:
-      guard let condition = slot(i.condition) else { return unsupported }
-      return .condFail(condition: condition, message: i.message.string)
+      return .condFail(condition: try slot(i.condition), message: i.message.string)
     case let i as ApplyInst:
-      guard let callee = slot(i.callee), let args = slots(i.arguments) else { return unsupported }
-      return .apply(dst: slot(i)!, callee: callee, arguments: args)
+      return .apply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
+                    site: i, substitutions: i.substitutionMap)
+    case let i as BeginApplyInst:
+      if i.isCalleeAllocated { return nil }
+      return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
+                         arguments: try slots(i.arguments), site: i, substitutions: i.substitutionMap)
+    case let i as EndApplyInst:
+      return .endApply(dst: try slot(i), token: try slot(i.operand.value))
+    case let i as AbortApplyInst:
+      return .abortApply(token: try slot(i.operand.value))
+    case let i as YieldInst:
+      return .yield(values: try slots(i.operands.values), resume: i.resumeBlock.index, unwind: i.unwindBlock.index)
+    case is UnwindInst:
+      return .unwind
     case let i as BranchInst:
-      guard let e = edge(i.targetBlock, i.operands.values) else { return unsupported }
-      return .branch(e)
+      return .branch(try edge(i.targetBlock, i.operands.values))
     case let i as CondBranchInst:
       let values = Array(i.operands.values)
       let trueCount = i.trueBlock.arguments.count
-      guard let condition = slot(i.condition),
-            let onTrue = edge(i.trueBlock, values[1 ..< 1 + trueCount]),
-            let onFalse = edge(i.falseBlock, values[(1 + trueCount)...]) else {
-        return unsupported
+      return .condBranch(condition: try slot(i.condition),
+                         onTrue: try edge(i.trueBlock, values[1 ..< 1 + trueCount]),
+                         onFalse: try edge(i.falseBlock, values[(1 + trueCount)...]))
+    case let i as SwitchEnumInstBase:
+      var cases: [Int: Int] = [:]
+      for (caseIndex, block) in i.cases {
+        cases[caseIndex] = block.index
       }
-      return .condBranch(condition: condition, onTrue: onTrue, onFalse: onFalse)
+      let defaultBlock = i.successors.count > i.numCases ? i.successors[i.numCases].index : nil
+      if i is SwitchEnumAddrInst {
+        return .switchEnumAddr(address: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
+      }
+      return .switchEnum(source: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
     case let i as ReturnInst:
-      guard let value = slot(i.returnedValue) else { return unsupported }
-      return .return(value)
+      return .return(try slot(i.returnedValue))
     case is UnreachableInst:
       return .unreachable
-    case is DebugValueInst, is DebugStepInst:
+    case is DebugValueInst, is DebugStepInst, is EndAccessInst, is EndBorrowInst, is DestroyValueInst,
+         is EndLifetimeInst, is FixLifetimeInst, is ExtendLifetimeInst:
       return .nop
     default:
-      return unsupported
+      return nil
     }
+  }
+
+  /// The literal's value if it fits in 64 bits. A `Builtin.IntLiteral` gets
+  /// width 0 and is sign-extended from its own bit width.
+  static func integerValue(_ i: IntegerLiteralInst) -> IntValue? {
+    let width = i.type.canonicalType.builtinIntegerWidth
+    let bitWidth = i.bitWidth
+    if bitWidth > 64 { return nil }
+    let word = i.word(at: 0)
+    if width > 0 {
+      return IntValue(bits: word, width: width)
+    }
+    let shift = UInt64(64 - bitWidth)
+    return IntValue(signed: Int64(bitPattern: word << shift) >> Int64(shift), width: 0)
   }
 
   private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {
@@ -279,6 +409,9 @@ struct Decoder {
       return .checkedTruncate(sourceSigned: sourceSigned, resultSigned: resultSigned, width: width)
     case .Expect: return .expect
     case .AssertConf: return .assertConfiguration(assertConfiguration)
+    case .PtrToInt: return .pointerToInt
+    case .IntToPtr: return .intToPointer
+    case .IsSameMetatype: return .isSameMetatype
     default: return nil
     }
   }

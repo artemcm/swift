@@ -10,28 +10,54 @@
 //
 //===----------------------------------------------------------------------===//
 
+import AST
 import SIL
 
 /// One activation of an interpreted function. Frames live on the engine's
 /// own stack, so interpreted recursion never grows the host stack.
 final class Frame {
+  /// What happens when this frame returns, yields, or unwinds.
+  enum Continuation {
+    /// The outermost frame: its return value ends the run.
+    case entry
+    /// A call: the return value goes to the caller's `resultSlot`, and the
+    /// caller resumes after the call.
+    case call(resultSlot: Slot)
+    /// A coroutine started by `begin_apply`: its first `yield` writes the
+    /// caller's yield slots and token, and the caller resumes.
+    case coroutineStart(yieldSlots: [Slot], tokenSlot: Slot)
+    /// A coroutine resumed by `end_apply`: its return value goes to the
+    /// caller's `resultSlot`.
+    case coroutineResumed(resultSlot: Slot)
+    /// A coroutine unwound by `abort_apply`: it ends with `unwind`.
+    case coroutineAborted
+  }
+
   let code: DecodedFunction
   var slots: [InterpValue]
   var block = 0
   var index = 0
-  /// The caller's slot that receives this frame's return value.
-  let resultSlot: Slot
+  /// Replacements for the function's generic parameters in this activation.
+  let substitutions: SubstitutionMap
+  var continuation: Continuation
 
-  init(code: DecodedFunction, arguments: [InterpValue], resultSlot: Slot) {
+  init(code: DecodedFunction, arguments: [InterpValue], substitutions: SubstitutionMap,
+       continuation: Continuation) {
     self.code = code
     self.slots = Array(repeating: .uninitialized, count: code.slotCount)
-    self.resultSlot = resultSlot
+    self.substitutions = substitutions
+    self.continuation = continuation
     for (slot, value) in zip(code.blockArguments[0], arguments) {
       slots[slot] = value
     }
   }
 
   var currentInstruction: Instruction { code.instructions[block][index] }
+
+  /// `type`, which may mention the function's archetypes, in this activation.
+  func substitute(_ type: CanonicalType) -> CanonicalType {
+    substitutions.isEmpty ? type : type.subst(with: substitutions)
+  }
 }
 
 /// One frame of a trap's backtrace: the function and the instruction it was
@@ -43,6 +69,10 @@ struct TrapFrame {
 
 /// Why execution stopped before `main` returned.
 struct Trap: Error {
+  /// True for a trap of the program itself (`cond_fail`, `unreachable`, a
+  /// fatal error, undefined behaviour in a builtin); false when the program
+  /// does something the interpreter cannot interpret yet.
+  let isProgramTrap: Bool
   let message: String
   /// Innermost frame first.
   let backtrace: [TrapFrame]
@@ -62,36 +92,35 @@ struct Limits {
 }
 
 /// Interprets SIL functions. A function without a body is answered by the
-/// shim table (`Shims.swift`), or deserialized through `loadBody`; if neither
-/// works, the call traps.
+/// shim table (`Shims.swift`), or deserialized from its module; if neither
+/// works, the call stops the run.
 struct Engine {
-  /// Deserializes a function's body, for example a standard-library body;
-  /// returns whether the function now has one.
-  typealias BodyLoader = (Function) -> Bool
-
+  private let context: ModulePassContext
   private var decoded: [Function: DecodedFunction] = [:]
   private var frames: [Frame] = []
+  private var globals: [GlobalVariable: MemoryBlock] = [:]
   private var steps = 0
   private let limits: Limits
   private let assertConfiguration: Int
-  private let loadBody: BodyLoader
   /// Bytes the program wrote through `putchar`.
   private(set) var output: [UInt8] = []
 
-  init(limits: Limits = Limits(), assertConfiguration: Int, loadBody: @escaping BodyLoader) {
+  init(context: ModulePassContext, limits: Limits = Limits(), assertConfiguration: Int) {
+    self.context = context
     self.limits = limits
     self.assertConfiguration = assertConfiguration
-    self.loadBody = loadBody
   }
 
   mutating func run(_ function: Function, arguments: [InterpValue]) -> Outcome {
     do {
-      try push(function, arguments: arguments, resultSlot: -1)
+      try push(function, arguments: arguments, substitutions: SubstitutionMap(), continuation: .entry)
       return .returned(try loop())
     } catch let trap as Trap {
       return .trapped(trap)
+    } catch let error as MemoryError {
+      return .trapped(limitation(error.message))
     } catch {
-      return .trapped(Trap(message: "\(error)", backtrace: backtrace()))
+      return .trapped(limitation("\(error)"))
     }
   }
 
@@ -101,71 +130,179 @@ struct Engine {
     while let frame = frames.last {
       let op = frame.code.code[frame.block][frame.index]
       switch op {
+      // Values
       case .integerLiteral(let dst, let value):
         frame.slots[dst] = .int(value)
-        frame.index += 1
+      case .stringLiteral(let dst, let bytes):
+        let block = MemoryBlock(.bytes(bytes), kind: "string literal")
+        frame.slots[dst] = .rawPointer(Pointer(address: Address(block), byteOffset: 0))
       case .functionRef(let dst, let function):
         frame.slots[dst] = .function(function)
-        frame.index += 1
       case .aggregate(let dst, let fields):
         frame.slots[dst] = .aggregate(fields.map { frame.slots[$0] })
-        frame.index += 1
       case .extract(let dst, let source, let field):
         guard case .aggregate(let fields) = frame.slots[source], field < fields.count else {
-          throw trap("extract of field \(field) from \(frame.slots[source])")
+          throw limitation("extract of field \(field) from \(frame.slots[source])")
         }
         frame.slots[dst] = fields[field]
-        frame.index += 1
-      case .builtin(let dst, let builtin, let arguments):
-        let values = try arguments.map { try integer(frame.slots[$0]) }
-        do {
-          frame.slots[dst] = try Builtins.evaluate(builtin, values)
-        } catch let error as BuiltinError {
-          throw trap(error.message)
+      case .enumValue(let dst, let caseIndex, let payload):
+        frame.slots[dst] = .enumCase(caseIndex, payload.map { frame.slots[$0] })
+      case .uncheckedEnumData(let dst, let source, let caseIndex):
+        guard case .enumCase(caseIndex, let payload?) = frame.slots[source] else {
+          throw limitation("payload of case \(caseIndex) taken from \(frame.slots[source])")
         }
-        frame.index += 1
+        frame.slots[dst] = payload
+      case .metatype(let dst, let type):
+        frame.slots[dst] = .metatype(frame.substitute(type))
+      case .witnessMethod(let dst, let conformance, let member):
+        frame.slots[dst] = try witness(of: member, in: conformance, frame)
+      case .builtin(let dst, let builtin, let arguments):
+        frame.slots[dst] = try evaluate(builtin, arguments.map { frame.slots[$0] })
+      case .forward(let dst, let source):
+        frame.slots[dst] = frame.slots[source]
+
+      // Memory
+      case .allocStack(let dst):
+        frame.slots[dst] = .address(Address(MemoryBlock(kind: "stack allocation")))
+      case .deallocStack(let address):
+        try toAddress(frame.slots[address]).block.isLive = false
+      case .allocGlobal(let global):
+        globals[global] = MemoryBlock(kind: "global @\(global.name)")
+      case .globalAddr(let dst, let global):
+        frame.slots[dst] = .address(Address(try storage(of: global)))
+      case .project(let dst, let base, let component):
+        frame.slots[dst] = .address(try toAddress(frame.slots[base]).appending(component))
+      case .load(let dst, let address, let take):
+        let a = try toAddress(frame.slots[address])
+        frame.slots[dst] = try Memory.read(a)
+        if take { try Memory.write(a, .uninitialized) }
+      case .store(let source, let address):
+        try Memory.write(try toAddress(frame.slots[address]), frame.slots[source])
+      case .copyAddr(let source, let destination, let take):
+        let from = try toAddress(frame.slots[source])
+        try Memory.write(try toAddress(frame.slots[destination]), try Memory.read(from))
+        if take { try Memory.write(from, .uninitialized) }
+      case .destroyAddr(let address):
+        try Memory.write(try toAddress(frame.slots[address]), .uninitialized)
+      case .injectEnum(let address, let caseIndex):
+        // init_enum_data_addr may already have selected the case and written
+        // its payload; otherwise this is a case without a payload.
+        let a = try toAddress(frame.slots[address])
+        if case .enumCase(caseIndex, _)? = try? Memory.read(a) {
+        } else {
+          try Memory.write(a, .enumCase(caseIndex, nil))
+        }
+
+      // Calls and control flow
       case .condFail(let condition, let message):
         if try integer(frame.slots[condition]).isTrue {
-          throw trap(message.isEmpty ? "cond_fail" : message)
+          throw programTrap(message.isEmpty ? "cond_fail" : message)
         }
-        frame.index += 1
-      case .apply(let dst, let callee, let arguments):
+      case .apply(let dst, let callee, let arguments, let site, let substitutions):
         try countStep()
-        guard case .function(let function) = frame.slots[callee] else {
-          throw trap("apply of a callee that is not a function: \(frame.slots[callee])")
-        }
         let values = arguments.map { frame.slots[$0] }
-        if function.isDefinition {
-          try push(function, arguments: values, resultSlot: dst)
-          // The caller resumes after the apply when the callee returns.
-        } else if let shim = Shims.lookup(function) {
-          frame.slots[dst] = try shim(&self, values)
-          frame.index += 1
-        } else if loadBody(function) {
-          try push(function, arguments: values, resultSlot: dst)
+        if let result = try call(frame.slots[callee], values, site: site, substitutions, frame,
+                                 continuation: .call(resultSlot: dst)) {
+          frame.slots[dst] = result
         } else {
-          throw trap("no SIL body for @\(function.name), and no shim")
+          continue  // The callee's frame runs; the caller resumes after it returns.
         }
+      case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
+        try countStep()
+        let values = arguments.map { frame.slots[$0] }
+        if try call(frame.slots[callee], values, site: site, substitutions, frame,
+                    continuation: .coroutineStart(yieldSlots: yields, tokenSlot: token)) != nil {
+          throw limitation("a shim cannot be a coroutine")
+        }
+        continue
+      case .endApply(let dst, let token):
+        try countStep()
+        try resume(frame.slots[token], .coroutineResumed(resultSlot: dst), unwinding: false)
+        continue
+      case .abortApply(let token):
+        try countStep()
+        try resume(frame.slots[token], .coroutineAborted, unwinding: true)
+        continue
+      case .yield(let values, let resume, let unwind):
+        try countStep()
+        guard case .coroutineStart(let yieldSlots, let tokenSlot) = frame.continuation else {
+          throw limitation("a coroutine yielded twice")
+        }
+        frames.removeLast()
+        let caller = frames.last!
+        for (slot, value) in zip(yieldSlots, values) {
+          caller.slots[slot] = frame.slots[value]
+        }
+        caller.slots[tokenSlot] = .coroutine(Coroutine(frame: frame, resumeBlock: resume, unwindBlock: unwind))
+        caller.index += 1
+        continue
+      case .unwind:
+        guard case .coroutineAborted = frame.continuation else {
+          throw limitation("unwind outside an aborted coroutine")
+        }
+        frames.removeLast()
+        frames.last!.index += 1
+        continue
       case .branch(let edge):
         try countStep()
         enter(edge, in: frame)
+        continue
       case .condBranch(let condition, let onTrue, let onFalse):
         try countStep()
         enter(try integer(frame.slots[condition]).isTrue ? onTrue : onFalse, in: frame)
+        continue
+      case .switchEnum(let source, let cases, let defaultBlock):
+        try countStep()
+        guard case .enumCase(let caseIndex, let payload) = frame.slots[source] else {
+          throw limitation("switch_enum on \(frame.slots[source])")
+        }
+        guard let target = cases[caseIndex] ?? defaultBlock else {
+          throw limitation("switch_enum has no destination for case \(caseIndex)")
+        }
+        let arguments = frame.code.blockArguments[target]
+        if let payload, cases[caseIndex] != nil, arguments.count == 1 {
+          frame.slots[arguments[0]] = payload
+        } else if arguments.count == 1, cases[caseIndex] == nil {
+          frame.slots[arguments[0]] = frame.slots[source]
+        }
+        frame.block = target
+        frame.index = 0
+        continue
+      case .switchEnumAddr(let address, let cases, let defaultBlock):
+        try countStep()
+        let value = try Memory.read(try toAddress(frame.slots[address]))
+        guard case .enumCase(let caseIndex, _) = value else {
+          throw limitation("switch_enum_addr on \(value)")
+        }
+        guard let target = cases[caseIndex] ?? defaultBlock else {
+          throw limitation("switch_enum_addr has no destination for case \(caseIndex)")
+        }
+        frame.block = target
+        frame.index = 0
+        continue
       case .return(let slot):
         try countStep()
         let value = frame.slots[slot]
         frames.removeLast()
-        guard let caller = frames.last else { return value }
-        caller.slots[frame.resultSlot] = value
-        caller.index += 1
+        switch frame.continuation {
+        case .entry:
+          return value
+        case .call(let resultSlot), .coroutineResumed(let resultSlot):
+          let caller = frames.last!
+          caller.slots[resultSlot] = value
+          caller.index += 1
+        case .coroutineStart, .coroutineAborted:
+          throw limitation("a coroutine returned without yielding")
+        }
+        continue
       case .unreachable:
-        throw trap("unreachable executed")
+        throw programTrap("unreachable executed")
       case .nop:
-        frame.index += 1
+        break
       case .unsupported(let what):
-        throw trap(what)
+        throw limitation(what)
       }
+      frame.index += 1
     }
     fatalError("the interpreter's frame stack emptied without a return")
   }
@@ -181,9 +318,62 @@ struct Engine {
     frame.index = 0
   }
 
-  private mutating func push(_ function: Function, arguments: [InterpValue], resultSlot: Slot) throws {
+  // MARK: - Calls
+
+  /// Calls `callee`. Returns the result if a shim answered the call; returns
+  /// nil if it pushed a frame, which continues as `continuation` says.
+  private mutating func call(_ callee: InterpValue, _ arguments: [InterpValue], site: Instruction,
+                             _ siteSubstitutions: SubstitutionMap, _ caller: Frame,
+                             continuation: Frame.Continuation) throws -> InterpValue? {
+    let substitutions = caller.substitutions.isEmpty || siteSubstitutions.isEmpty
+      ? siteSubstitutions : siteSubstitutions.substitute(with: caller.substitutions)
+    let function: Function
+    let calleeSubstitutions: SubstitutionMap
+    switch callee {
+    case .function(let f):
+      function = f
+      calleeSubstitutions = substitutions
+    case .witness(let f, let conformance):
+      function = f
+      calleeSubstitutions = context.getWitnessMethodSubstitutions(
+        applySite: site, witness: f, conformance: conformance, originalSubstitutions: substitutions)
+    default:
+      throw limitation("call of a callee that is not a function: \(callee)")
+    }
+    if !function.isDefinition {
+      if let shim = Shims.lookup(function) {
+        return try shim(&self, arguments)
+      }
+      if !context.loadFunction(function: function, loadCalleesRecursively: false) {
+        if function.isProgramTerminationPoint {
+          throw programTrap("call to @\(function.name), which ends the program")
+        }
+        throw limitation("no SIL body for @\(function.name), and no shim")
+      }
+    }
+    try push(function, arguments: arguments, substitutions: calleeSubstitutions, continuation: continuation)
+    return nil
+  }
+
+  private mutating func resume(_ token: InterpValue, _ continuation: Frame.Continuation,
+                               unwinding: Bool) throws {
+    guard case .coroutine(let coroutine) = token else {
+      throw limitation("end of a coroutine whose token is \(token)")
+    }
+    let frame = coroutine.frame
+    frame.block = unwinding ? coroutine.unwindBlock : coroutine.resumeBlock
+    frame.index = 0
+    frame.continuation = continuation
     if frames.count >= limits.frames {
-      throw trap("frame limit of \(limits.frames) reached")
+      throw limitation("frame limit of \(limits.frames) reached")
+    }
+    frames.append(frame)
+  }
+
+  private mutating func push(_ function: Function, arguments: [InterpValue],
+                             substitutions: SubstitutionMap, continuation: Frame.Continuation) throws {
+    if frames.count >= limits.frames {
+      throw limitation("frame limit of \(limits.frames) reached")
     }
     let code: DecodedFunction
     if let existing = decoded[function] {
@@ -192,34 +382,132 @@ struct Engine {
       do {
         code = try Decoder.decode(function, assertConfiguration: assertConfiguration)
       } catch let error as DecodeError {
-        throw trap(error.message)
+        throw limitation(error.message)
       }
       decoded[function] = code
     }
     if code.blockArguments[0].count != arguments.count {
-      throw trap("@\(function.name) takes \(code.blockArguments[0].count) arguments, called with \(arguments.count)")
+      throw limitation("@\(function.name) takes \(code.blockArguments[0].count) arguments, called with \(arguments.count)")
     }
-    frames.append(Frame(code: code, arguments: arguments, resultSlot: resultSlot))
+    frames.append(Frame(code: code, arguments: arguments, substitutions: substitutions,
+                        continuation: continuation))
   }
 
   private mutating func countStep() throws {
     steps += 1
     if steps > limits.steps {
-      throw trap("step limit of \(limits.steps) reached")
+      throw limitation("step limit of \(limits.steps) reached")
+    }
+  }
+
+  // MARK: - Dispatch, globals, builtins
+
+  /// The witness for `member` in `conformance`, after substituting the
+  /// conformance with the frame's generic arguments.
+  private func witness(of member: DeclRef, in conformance: Conformance, _ frame: Frame) throws -> InterpValue {
+    let concrete = frame.substitutions.isEmpty ? conformance : conformance.subst(with: frame.substitutions)
+    guard concrete.isConcrete else {
+      throw limitation("witness_method on an abstract conformance: \(concrete)")
+    }
+    // Witness tables belong to root conformances; a specialized conformance
+    // such as `Range<Int>: Collection` keeps its substitutions for the call.
+    guard let table = context.loadWitnessTable(for: concrete.rootConformance) else {
+      throw limitation("no witness table for \(concrete)")
+    }
+    for entry in table.entries {
+      if case .method(let requirement, let witness) = entry, requirement == member {
+        guard let witness else {
+          throw limitation("no witness for \(member) in \(concrete)")
+        }
+        return .witness(witness, concrete)
+      }
+    }
+    throw limitation("\(member) is not in the witness table of \(concrete)")
+  }
+
+  /// A global's storage: created by `alloc_global`, or from the global's
+  /// static initializer on first access.
+  private mutating func storage(of global: GlobalVariable) throws -> MemoryBlock {
+    if let block = globals[global] { return block }
+    guard let initializer = global.staticInitValue else {
+      throw limitation("global @\(global.name) accessed before it is allocated")
+    }
+    let block = MemoryBlock(try staticValue(initializer), kind: "global @\(global.name)")
+    globals[global] = block
+    return block
+  }
+
+  private func staticValue(_ inst: SingleValueInstruction) throws -> InterpValue {
+    func operand(_ v: Value) throws -> InterpValue {
+      guard let def = v as? SingleValueInstruction else {
+        throw limitation("static initializer operand \(v)")
+      }
+      return try staticValue(def)
+    }
+    switch inst {
+    case let i as IntegerLiteralInst:
+      guard let value = Decoder.integerValue(i) else {
+        throw limitation("static initializer literal wider than 64 bits")
+      }
+      return .int(value)
+    case is StructInst, is TupleInst:
+      return .aggregate(try inst.operands.values.map { try operand($0) })
+    case let i as EnumInst:
+      return .enumCase(i.caseIndex, try i.payload.map { try operand($0) })
+    default:
+      throw limitation("static initializer instruction not implemented: `\(Engine.text(of: inst))`")
+    }
+  }
+
+  private func evaluate(_ op: BuiltinOp, _ arguments: [InterpValue]) throws -> InterpValue {
+    switch op {
+    case .pointerToInt:
+      guard case .rawPointer(let p) = arguments[0] else {
+        throw limitation("ptrtoint of \(arguments[0])")
+      }
+      return .pointerWord(p)
+    case .intToPointer:
+      guard case .pointerWord(let p) = arguments[0] else {
+        throw limitation("inttoptr of \(arguments[0]), which was not made from a pointer")
+      }
+      return .rawPointer(p)
+    case .isSameMetatype:
+      guard case .metatype(let a) = arguments[0], case .metatype(let b) = arguments[1] else {
+        throw limitation("is_same_metatype of \(arguments[0]) and \(arguments[1])")
+      }
+      return .int(IntValue(a == b))
+    default:
+      do {
+        return try Builtins.evaluate(op, try arguments.map { try integer($0) })
+      } catch let error as BuiltinError {
+        throw programTrap(error.message)
+      }
     }
   }
 
   // MARK: - Helpers
 
   private func integer(_ value: InterpValue) throws -> IntValue {
-    guard case .int(let i) = value else {
-      throw trap("expected an integer, found \(value)")
+    switch value {
+    case .int(let i): return i
+    case .pointerWord: throw limitation("integer value of a pointer")
+    default: throw limitation("expected an integer, found \(value)")
     }
-    return i
   }
 
-  func trap(_ message: String) -> Trap {
-    Trap(message: message, backtrace: backtrace())
+  private func toAddress(_ value: InterpValue) throws -> Address {
+    guard case .address(let a) = value else {
+      throw limitation("expected an address, found \(value)")
+    }
+    return a
+  }
+
+  func programTrap(_ message: String) -> Trap {
+    Trap(isProgramTrap: true, message: message, backtrace: backtrace())
+  }
+
+  func limitation(_ message: String) -> Trap {
+    Trap(isProgramTrap: false, message: message, backtrace: backtrace())
   }
 
   private func backtrace() -> [TrapFrame] {

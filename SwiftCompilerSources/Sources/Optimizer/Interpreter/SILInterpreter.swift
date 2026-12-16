@@ -14,8 +14,10 @@ import AST
 import SIL
 
 /// Runs the module's `main` function by interpreting its SIL. What the program
-/// writes goes to stdout. A trap is diagnosed as an error at the trapping
-/// instruction, with a note for each frame of the interpreted stack.
+/// writes goes to stdout. A trap of the program is diagnosed as an error at
+/// the trapping instruction, with a note for each frame of the interpreted
+/// stack; so is a construct the interpreter cannot run yet, with a different
+/// message ("cannot interpret program").
 ///
 /// Under `-interpret-sil` the pass hands the program's exit status to the
 /// frontend: the value `main` returned, or 133 if it trapped, as a shell
@@ -46,16 +48,14 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   let arguments = main.arguments.enumerated().map {
     InterpValue.opaque("argument \($0.offset) of main")
   }
-  var engine = Engine(assertConfiguration: assertConfiguration) {
-    context.loadFunction(function: $0, loadCalleesRecursively: false)
-  }
+  var engine = Engine(context: context, assertConfiguration: assertConfiguration)
   let outcome = engine.run(main, arguments: arguments)
 
   // The program's output first, so that it comes before any diagnostic.
   let output = String(decoding: engine.output, as: UTF8.self)
   print(output, terminator: "")
 
-  let status: Int
+  let status: Int?
   switch outcome {
   case .returned(let value):
     status = value.unwrappedInt.map { Int($0.signed) } ?? 0
@@ -65,10 +65,13 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
             + "sil-interpreter: main returned \(shown)")
     }
   case .trapped(let trap):
-    status = 133
+    // A trap of the program ends it with the status of a native trap; a
+    // limitation of the interpreter means the program did not run to its
+    // end, so there is no status and the frontend fails.
+    status = trap.isProgramTrap ? 133 : nil
     diagnose(trap, context)
   }
-  if context.options.interpretSIL {
+  if context.options.interpretSIL, let status {
     context.bridgedPassContext.setInterpretedProgramExitStatus(status)
   }
 }
@@ -80,7 +83,7 @@ private let outerFramesShown = 2
 private func diagnose(_ trap: Trap, _ context: ModulePassContext) {
   let diags = context.diagnosticEngine
   let frames = trap.backtrace
-  diags.diagnose(.sil_interpreter_trap, trap.message,
+  diags.diagnose(trap.isProgramTrap ? .sil_interpreter_trap : .sil_interpreter_unsupported, trap.message,
                  at: frames.first.flatMap { position(of: $0.instruction, diags) })
   for (depth, frame) in frames.enumerated() {
     let elided = frames.count - innerFramesShown - outerFramesShown

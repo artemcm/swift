@@ -1689,6 +1689,15 @@ BridgedOptionalInt BridgedInstruction::IntegerLiteralInst_getValue() const {
   return getFromAPInt(result);
 }
 
+SwiftInt BridgedInstruction::IntegerLiteralInst_getBitWidth() const {
+  return getAs<swift::IntegerLiteralInst>()->getValue().getBitWidth();
+}
+
+uint64_t BridgedInstruction::IntegerLiteralInst_getWord(SwiftInt index) const {
+  llvm::APInt value = getAs<swift::IntegerLiteralInst>()->getValue();
+  return index < (SwiftInt)value.getNumWords() ? value.getRawData()[index] : 0;
+}
+
 BridgedOptionalInt BridgedInstruction::FloatLiteralInst_getBits() const {
   llvm::APInt result = getAs<swift::FloatLiteralInst>()->getBits();
   return getFromAPInt(result);

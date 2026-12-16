@@ -926,6 +926,8 @@ struct BridgedInstruction {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedGlobalVar AllocGlobalInst_getGlobal() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedFunction FunctionRefBaseInst_getReferencedFunction() const;
   BRIDGED_INLINE BridgedOptionalInt IntegerLiteralInst_getValue() const;
+  BRIDGED_INLINE SwiftInt IntegerLiteralInst_getBitWidth() const;
+  BRIDGED_INLINE uint64_t IntegerLiteralInst_getWord(SwiftInt index) const;
   BRIDGED_INLINE BridgedOptionalInt FloatLiteralInst_getBits() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedStringRef StringLiteralInst_getValue() const;
   BRIDGED_INLINE int StringLiteralInst_getEncoding() const;

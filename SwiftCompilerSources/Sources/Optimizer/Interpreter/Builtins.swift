@@ -40,6 +40,8 @@ enum Builtins {
       return .int(args[0])
     case .assertConfiguration(let value):
       return .int(IntValue(signed: Int64(value), width: 32))
+    case .pointerToInt, .intToPointer, .isSameMetatype:
+      preconditionFailure("not an integer builtin; Engine.evaluate handles it")
     }
   }
 
