@@ -119,6 +119,18 @@ BridgedOwnedString BridgedASTType::getDebugDescription() const {
   return BridgedOwnedString(str);
 }
 
+SwiftInt BridgedASTType::getBuiltinIntegerWidth() const {
+  auto *intTy = unbridged()->getAs<BuiltinIntegerType>();
+  if (!intTy)
+    return 0;
+  BuiltinIntegerWidth width = intTy->getWidth();
+  if (width.isFixedWidth())
+    return width.getFixedWidth();
+  if (width.isPointerWidth())
+    return intTy->getASTContext().LangOpts.Target.isArch64Bit() ? 64 : 32;
+  return 0;
+}
+
 //===----------------------------------------------------------------------===//
 // MARK: Conformance
 //===----------------------------------------------------------------------===//

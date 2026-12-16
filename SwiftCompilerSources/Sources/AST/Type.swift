@@ -160,6 +160,11 @@ extension TypeProperties {
     rawType.bridged.isBuiltinFixedWidthInteger(width)
   }
 
+  /// The bit width of a builtin integer type: its fixed width, or the target's
+  /// pointer width for `Builtin.Word`. Zero for any other type, including
+  /// `Builtin.IntLiteral`.
+  public var builtinIntegerWidth: Int { rawType.bridged.getBuiltinIntegerWidth() }
+
   public var isBuiltinFloat: Bool { rawType.bridged.isBuiltinFloat() }
   public var isBuiltinVector: Bool { rawType.bridged.isBuiltinVector() }
   public var isBuiltinFixedArray: Bool { rawType.bridged.isBuiltinFixedArray() }

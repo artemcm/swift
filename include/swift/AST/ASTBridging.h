@@ -3600,6 +3600,9 @@ struct BridgedASTType {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedCanType getBuiltinFixedArraySizeType() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedASTType getOptionalType() const;
   BRIDGED_INLINE bool isBuiltinFixedWidthInteger(SwiftInt width) const;
+  /// The bit width of a builtin integer type: its fixed width, or the target's
+  /// pointer width for `Builtin.Word`. Returns 0 for any other type.
+  SwiftInt getBuiltinIntegerWidth() const;
   BRIDGED_INLINE bool isOptional() const;
   BRIDGED_INLINE bool isStructurallyUninhabited() const;
   BRIDGED_INLINE bool isBuiltinType() const;
