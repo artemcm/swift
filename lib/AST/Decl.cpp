@@ -11716,6 +11716,13 @@ bool IsFunctionBodySkippedRequest::evaluate(
       inSecondary = false;
   }
 
+  // On-demand SIL generation (-sil-on-demand-emission) lowers a secondary
+  // file's @_transparent body so that mandatory inlining can inline it across
+  // primary files (rdar://15366167). A secondary body that nothing asks for is
+  // still never type-checked: legacy SILGen visits only the primary files.
+  if (inSecondary && afd->isTransparent())
+    inSecondary = false;
+
   auto &Ctx = afd->getASTContext();
   auto skippingMode = Ctx.TypeCheckerOpts.SkipFunctionBodies;
 
