@@ -73,6 +73,8 @@
 #include "swift/Migrator/Migrator.h"
 #include "swift/Option/Options.h"
 #include "swift/PrintAsClang/PrintAsClang.h"
+#include "swift/SILOptimizer/PassManager/PassManager.h"
+#include "swift/SILOptimizer/PassManager/PassPipeline.h"
 #include "swift/SILOptimizer/PassManager/Passes.h"
 #include "swift/Serialization/SerializationOptions.h"
 #include "swift/Serialization/SerializedModuleLoader.h"
@@ -1585,6 +1587,7 @@ static bool performAction(CompilerInstance &Instance, int &ReturnValue,
   case FrontendOptions::ActionType::EmitSILGenOSSA:
   case FrontendOptions::ActionType::EmitSIBGen:
   case FrontendOptions::ActionType::EmitSIL:
+  case FrontendOptions::ActionType::InterpretSIL:
   case FrontendOptions::ActionType::EmitLoweredSIL:
   case FrontendOptions::ActionType::EmitSIB:
   case FrontendOptions::ActionType::EmitModuleOnly:
@@ -2268,6 +2271,25 @@ static bool generateReproducer(CompilerInstance &Instance,
 /// \param Instance Will be reset after performIRGeneration when the verifier
 ///                 mode is NoVerify and there were no errors.
 /// \returns true on error
+/// Runs the program by interpreting its SIL (-interpret-sil). SIL processing
+/// stopped before ownership lowering, so the module is canonical OSSA. The
+/// program's output goes to stdout; a trap is diagnosed as an error.
+///
+/// \returns true if the interpreter could not run the program. Otherwise
+/// \p ReturnValue is the program's exit status: the value main returned, or
+/// 133 if it trapped, as a shell reports a program killed by SIGTRAP.
+static bool interpretSIL(SILModule &SM, int &ReturnValue) {
+  SILPassPipelinePlan plan(SM.getOptions());
+  plan.startPipeline("Interpret SIL");
+  plan.addSILInterpreter();
+  executePassPipelinePlan(&SM, plan);
+  std::optional<int> status = SM.getInterpretedProgramExitStatus();
+  if (!status)
+    return true;
+  ReturnValue = *status;
+  return false;
+}
+
 static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
                            FrontendObserver *observer,
                            ArrayRef<const char *> CommandLineArgs) {
@@ -2298,9 +2320,12 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
 
   bool hadError =
       performAction(Instance, ReturnValue, observer, CommandLineArgs);
-  auto canIgnoreErrorForExit = [&Instance, &opts]() {
+  auto canIgnoreErrorForExit = [&Instance, &opts, &ReturnValue, Action]() {
     return opts.AllowModuleWithCompilerErrors ||
-      (opts.isTypeCheckAction() && Instance.downgradeInterfaceVerificationErrors());
+      (opts.isTypeCheckAction() && Instance.downgradeInterfaceVerificationErrors()) ||
+      // A trap in a program run by -interpret-sil is diagnosed as an error,
+      // but the frontend's exit status is the program's.
+      (Action == FrontendOptions::ActionType::InterpretSIL && ReturnValue != 0);
   };
 
   // We might have freed the ASTContext already, but in that case we would
@@ -2755,6 +2780,9 @@ static bool performCompileStepsPostSILGenImpl(
   // We've been told to write canonical SIL, so write it now.
   if (Action == FrontendOptions::ActionType::EmitSIL)
     return writeSIL(*SM, PSPs, Instance, Invocation.getSILOptions());
+
+  if (Action == FrontendOptions::ActionType::InterpretSIL)
+    return interpretSIL(*SM, ReturnValue);
 
   // Write extra SIL output if requested
   if (!PSPs.SupplementaryOutputs.SILOutputPath.empty()) {

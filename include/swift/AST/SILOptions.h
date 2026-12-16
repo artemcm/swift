@@ -186,6 +186,11 @@ public:
   /// and go from OSSA to non-ownership SIL.
   bool StopOptimizationBeforeLoweringOwnership = false;
 
+  /// Run the program by interpreting its SIL (-interpret-sil). The
+  /// sil-interpreter pass then reports the program's exit status to the
+  /// frontend through the SILModule instead of printing it.
+  bool InterpretSIL = false;
+
   /// Allow recompilation of a non-OSSA module to an OSSA module when imported
   /// from another OSSA module.
   bool EnableRecompilationToOSSAModule = false;

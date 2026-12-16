@@ -192,6 +192,7 @@ public:
     EmitSILGenOSSA, ///< SIL after SILGen's cleanup passes (complete OSSA).
     EmitSILGen, ///< Emit raw SIL
     EmitSIL,    ///< Emit canonical SIL
+    InterpretSIL, ///< Run the program by interpreting its canonical SIL
 
     EmitModuleOnly, ///< Emit module only
     MergeModules,   ///< Merge modules only

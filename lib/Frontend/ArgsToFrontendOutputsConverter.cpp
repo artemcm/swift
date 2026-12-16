@@ -568,6 +568,7 @@ static bool shouldEmitFineModuleTrace(FrontendOptions::ActionType action) {
   case swift::FrontendOptions::ActionType::EmitSIBGen:
   case swift::FrontendOptions::ActionType::EmitSIB:
   case swift::FrontendOptions::ActionType::Immediate:
+  case swift::FrontendOptions::ActionType::InterpretSIL:
   case swift::FrontendOptions::ActionType::REPL:
   case swift::FrontendOptions::ActionType::DumpTypeInfo:
   case swift::FrontendOptions::ActionType::EmitPCM:

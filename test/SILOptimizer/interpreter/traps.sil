@@ -1,17 +1,27 @@
 // RUN: %empty-directory(%t)
-// RUN: split-file %s %t
-// RUN: %target-sil-opt -sil-interpreter %t/overflow.sil -o /dev/null | %FileCheck %s --check-prefix=OVERFLOW
-// RUN: %target-sil-opt -sil-interpreter %t/divide.sil -o /dev/null | %FileCheck %s --check-prefix=DIVIDE
-// RUN: %target-sil-opt -sil-interpreter %t/nobody.sil -o /dev/null | %FileCheck %s --check-prefix=NOBODY
-// RUN: %target-sil-opt -sil-interpreter %t/recursion.sil -o /dev/null | %FileCheck %s --check-prefix=RECURSION
-// RUN: %target-sil-opt -sil-interpreter %t/unsupported.sil -o /dev/null | %FileCheck %s --check-prefix=NOHANDLER
-// RUN: %target-sil-opt -sil-interpreter %t/raw.sil -o /dev/null | %FileCheck %s --check-prefix=RAW
-// RUN: %target-sil-opt -sil-interpreter %t/lowered.sil -o /dev/null | %FileCheck %s --check-prefix=LOWERED
-// RUN: %target-sil-opt -sil-interpreter %t/argc.sil -o /dev/null | %FileCheck %s --check-prefix=ARGC
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/overflow.sil -o /dev/null > %t/overflow.out 2> %t/overflow.err
+// RUN: %FileCheck %s --check-prefix=OVERFLOW < %t/overflow.err
+// RUN: not %target-sil-opt -sil-interpreter %t/divide.sil -o /dev/null > %t/divide.out 2> %t/divide.err
+// RUN: %FileCheck %s --check-prefix=DIVIDE < %t/divide.err
+// RUN: not %target-sil-opt -sil-interpreter %t/nobody.sil -o /dev/null > %t/nobody.out 2> %t/nobody.err
+// RUN: %FileCheck %s --check-prefix=NOBODY < %t/nobody.err
+// RUN: not %target-sil-opt -sil-interpreter %t/recursion.sil -o /dev/null > %t/recursion.out 2> %t/recursion.err
+// RUN: %FileCheck %s --check-prefix=RECURSION < %t/recursion.err
+// RUN: not %target-sil-opt -sil-interpreter %t/unsupported.sil -o /dev/null > %t/unsupported.out 2> %t/unsupported.err
+// RUN: %FileCheck %s --check-prefix=NOHANDLER < %t/unsupported.err
+// RUN: not %target-sil-opt -sil-interpreter %t/raw.sil -o /dev/null > %t/raw.out 2> %t/raw.err
+// RUN: %FileCheck %s --check-prefix=RAW < %t/raw.err
+// RUN: not %target-sil-opt -sil-interpreter %t/lowered.sil -o /dev/null > %t/lowered.out 2> %t/lowered.err
+// RUN: %FileCheck %s --check-prefix=LOWERED < %t/lowered.err
+// RUN: not %target-sil-opt -sil-interpreter %t/argc.sil -o /dev/null > %t/argc.out 2> %t/argc.err
+// RUN: %FileCheck %s --check-prefix=ARGC < %t/argc.err
+// RUN: %FileCheck %s --check-prefix=OVERFLOW-OUT < %t/overflow.out
 
-// Every way the SIL interpreter stops before main returns. A trap names its
-// reason and prints the interpreted stack, innermost frame first. Output the
-// program wrote before the trap is printed first.
+// Every way the SIL interpreter stops before main returns. A trap is an error
+// at the trapping instruction, then a note per frame of the interpreted stack,
+// innermost first; deep stacks elide their middle. What the program wrote
+// before the trap stays on stdout.
 
 //--- overflow.sil
 sil_stage canonical
@@ -20,11 +30,12 @@ import Swift
 
 sil @putchar : $@convention(c) (Int32) -> Int32
 
-// OVERFLOW:      A
-// OVERFLOW-NEXT: sil-interpreter: trap: arithmetic overflow
-// OVERFLOW-NEXT:   #0 @increment at `cond_fail %{{[0-9]+}} : $Builtin.Int1, "arithmetic overflow"`
-// OVERFLOW-NEXT:   #1 @main at `%{{[0-9]+}} = apply %{{[0-9]+}}(%{{[0-9]+}}) : $@convention(thin) (Builtin.Int8) -> Builtin.Int8`
-// OVERFLOW-NOT:  main returned
+// OVERFLOW-OUT:     A
+// OVERFLOW-OUT-NOT: main returned
+// OVERFLOW:     overflow.sil:[[@LINE+11]]:{{[0-9]+}}: error: interpreted program trapped: arithmetic overflow
+// OVERFLOW:     overflow.sil:[[@LINE+10]]:{{[0-9]+}}: note: in @increment
+// OVERFLOW:     overflow.sil:[[@LINE+24]]:{{[0-9]+}}: note: in @main
+// OVERFLOW-NOT: note:
 sil [ossa] @increment : $@convention(thin) (Builtin.Int8) -> Builtin.Int8 {
 bb0(%0 : $Builtin.Int8):
   %1 = integer_literal $Builtin.Int8, 1
@@ -58,8 +69,8 @@ sil_stage canonical
 import Builtin
 import Swift
 
-// DIVIDE: sil-interpreter: trap: division by zero
-// DIVIDE-NEXT: #0 @main
+// DIVIDE: divide.sil:[[@LINE+6]]:{{[0-9]+}}: error: interpreted program trapped: division by zero
+// DIVIDE: divide.sil:[[@LINE+5]]:{{[0-9]+}}: note: in @main
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 1
@@ -74,8 +85,8 @@ sil_stage canonical
 import Builtin
 import Swift
 
-// NOBODY: sil-interpreter: trap: no SIL body for @external_function, and no shim
-// NOBODY-NEXT: #0 @main
+// NOBODY: nobody.sil:[[@LINE+7]]:{{[0-9]+}}: error: interpreted program trapped: no SIL body for @external_function, and no shim
+// NOBODY: note: in @main
 sil @external_function : $@convention(thin) () -> ()
 
 sil [ossa] @main : $@convention(c) () -> Int32 {
@@ -94,14 +105,12 @@ import Swift
 
 // Unbounded recursion stops at the frame limit, on the interpreter's own
 // stack, without exhausting the host stack.
-// RECURSION: sil-interpreter: trap: frame limit of 10000 reached
-// RECURSION-NEXT: #0 @forever
-// RECURSION-NEXT: #1 @forever
-// RECURSION:      #7 @forever
-// RECURSION-NEXT: ... 9990 more frames
-// RECURSION-NEXT: #9998 @forever
-// RECURSION-NEXT: #9999 @main
-// RECURSION-NOT:  #
+// RECURSION:     error: interpreted program trapped: frame limit of 10000 reached
+// RECURSION-COUNT-8: note: in @forever
+// RECURSION:     note: ... 9990 more frames
+// RECURSION:     note: in @forever
+// RECURSION:     note: in @main
+// RECURSION-NOT: note:
 sil [ossa] @forever : $@convention(thin) () -> () {
 bb0:
   %0 = function_ref @forever : $@convention(thin) () -> ()
@@ -125,8 +134,8 @@ import Builtin
 import Swift
 
 // An instruction without a handler traps when it is reached, naming it.
-// NOHANDLER: sil-interpreter: trap: instruction not implemented: `%{{[0-9]+}} = alloc_stack $Int`
-// NOHANDLER-NEXT: #0 @main
+// NOHANDLER: error: interpreted program trapped: instruction not implemented: `%{{[0-9]+}} = alloc_stack $Int`
+// NOHANDLER: note: in @main
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %1 = alloc_stack $Int
@@ -141,7 +150,7 @@ sil_stage raw
 import Builtin
 import Swift
 
-// RAW: sil-interpreter: trap: function @main is raw SIL; the interpreter runs SIL after the mandatory pipeline
+// RAW: error: interpreted program trapped: function @main is raw SIL; the interpreter runs SIL after the mandatory pipeline
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 0
@@ -154,7 +163,7 @@ sil_stage canonical
 import Builtin
 import Swift
 
-// LOWERED: sil-interpreter: trap: function @main is not in OSSA; the interpreter runs SIL before ownership lowering
+// LOWERED: error: interpreted program trapped: function @main is not in OSSA; the interpreter runs SIL before ownership lowering
 sil @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 0
@@ -168,7 +177,7 @@ import Builtin
 import Swift
 
 // main's arguments pass through, but reading one traps.
-// ARGC: sil-interpreter: trap: extract of field 0 from <argument 0 of main>
+// ARGC: error: interpreted program trapped: extract of field 0 from <argument 0 of main>
 sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
 bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
   %2 = struct_extract %0, #Int32._value

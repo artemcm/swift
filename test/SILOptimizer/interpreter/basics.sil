@@ -1,4 +1,5 @@
 // RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M | %FileCheck %s --check-prefix=FRONTEND
 
 // The SIL interpreter runs @main and prints what the program wrote through
 // putchar, then how main ended. This file covers T1 of the interpreter
@@ -20,6 +21,12 @@ import Swift
 // CHECK-NEXT: 1
 // CHECK-NEXT: 255
 // CHECK-NEXT: sil-interpreter: main returned 7
+
+// Under swift-frontend -interpret-sil, main's result is the exit status.
+// FRONTEND:      6765
+// FRONTEND:      255
+// FRONTEND-NEXT: exit status: 7
+// FRONTEND-NOT:  sil-interpreter
 
 sil @putchar : $@convention(c) (Int32) -> Int32
 

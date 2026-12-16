@@ -649,6 +649,14 @@ ERROR(not_constant_evaluable, none, "not constant evaluable", ())
 ERROR(constexpr_imported_func_not_onone, none, "imported constant evaluable "
       "function '%0' must be annotated '@_optimize(none)'", (StringRef))
 
+// SIL interpreter (-interpret-sil, sil-opt -sil-interpreter)
+ERROR(sil_interpreter_trap, none, "interpreted program trapped: %0",
+      (StringRef))
+NOTE(sil_interpreter_frame, none, "in %0", (StringRef))
+NOTE(sil_interpreter_elided_frames, none, "... %0 more frames", (int))
+ERROR(sil_interpreter_no_main, none,
+      "no 'main' function to interpret in the module", ())
+
 // Differentiation transform diagnostics
 ERROR(autodiff_internal_swift_not_imported,none,
       "Automatic differentiation internal error: the Swift module is not "

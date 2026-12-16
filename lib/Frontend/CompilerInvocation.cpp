@@ -3671,6 +3671,13 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
   Opts.PrintInstCounts |= Args.hasArg(OPT_print_inst_counts);
   Opts.StopOptimizationBeforeLoweringOwnership |=
       Args.hasArg(OPT_sil_stop_optzns_before_lowering_ownership);
+  // -interpret-sil runs the interpreter on canonical OSSA: the module after
+  // the mandatory pipeline and the optimizer's OSSA passes, before ownership
+  // lowering.
+  if (FEOpts.RequestedAction == FrontendOptions::ActionType::InterpretSIL) {
+    Opts.InterpretSIL = true;
+    Opts.StopOptimizationBeforeLoweringOwnership = true;
+  }
   if (const Arg *A = Args.getLastArg(OPT_external_pass_pipeline_filename))
     Opts.ExternalPassPipelineFilename = A->getValue();
 

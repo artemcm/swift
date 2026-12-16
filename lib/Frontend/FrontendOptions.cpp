@@ -57,6 +57,7 @@ bool FrontendOptions::needsProperModuleName(ActionType action) {
   case ActionType::TypecheckModuleFromInterface:
     return true;
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::PrintVersion:
   case ActionType::PrintArguments:
@@ -122,6 +123,7 @@ bool FrontendOptions::doesActionRequireSwiftStandardLibrary(ActionType action) {
   case ActionType::EmitSIBGen:
   case ActionType::EmitSIB:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitAssembly:
   case ActionType::EmitIRGen:
@@ -158,6 +160,7 @@ bool FrontendOptions::doesActionTypeCheckWholeModule(ActionType action) {
   case ActionType::EmitBC:
   case ActionType::EmitObject:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
     return true;
   case ActionType::NoneAction:
   case ActionType::Parse:
@@ -213,6 +216,7 @@ bool FrontendOptions::doesActionRequireInputs(ActionType action) {
   case ActionType::EmitSIBGen:
   case ActionType::EmitSIB:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::EmitAssembly:
   case ActionType::EmitIRGen:
   case ActionType::EmitIR:
@@ -257,6 +261,7 @@ bool FrontendOptions::doesActionPerformEndOfPipelineActions(ActionType action) {
   case ActionType::EmitSIBGen:
   case ActionType::EmitSIB:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::EmitAssembly:
   case ActionType::EmitIRGen:
   case ActionType::EmitIR:
@@ -289,6 +294,7 @@ bool FrontendOptions::supportCompilationCaching(ActionType action) {
   case ActionType::DumpScopeMaps:
   case ActionType::MergeModules:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::DumpTypeInfo:
   case ActionType::EmitPolyglotAST:
     return false;
@@ -384,6 +390,7 @@ FrontendOptions::formatForPrincipalOutputFileForAction(ActionType action) {
     return TY_SwiftModuleFile;
 
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
     // These modes have no frontend-generated output.
     return TY_Nothing;
@@ -433,6 +440,7 @@ bool FrontendOptions::canActionEmitDependencies(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::DumpPCM:
   case ActionType::PrintVersion:
@@ -478,6 +486,7 @@ bool FrontendOptions::canActionEmitReferenceDependencies(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -527,6 +536,7 @@ bool FrontendOptions::canActionEmitModuleSummary(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -567,6 +577,7 @@ bool FrontendOptions::canActionEmitClangHeader(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -609,6 +620,7 @@ bool FrontendOptions::canActionEmitLoadedModuleTrace(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -661,6 +673,7 @@ bool FrontendOptions::canActionEmitModuleSemanticInfo(ActionType action) {
   case ActionType::EmitSILGen:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -704,6 +717,7 @@ bool FrontendOptions::canActionEmitConstValues(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -751,6 +765,7 @@ bool FrontendOptions::canActionEmitModule(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -799,6 +814,7 @@ bool FrontendOptions::canActionEmitInterface(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -843,6 +859,7 @@ bool FrontendOptions::canActionEmitAPIDescriptor(ActionType action) {
   case ActionType::CompileModuleFromInterface:
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::DumpPCM:
@@ -906,6 +923,7 @@ bool FrontendOptions::doesActionProduceOutput(ActionType action) {
   case ActionType::TypecheckModuleFromInterface:
   case ActionType::NoneAction:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::PrintVersion:
     return false;
@@ -925,6 +943,7 @@ bool FrontendOptions::doesActionProduceTextualOutput(ActionType action) {
   case ActionType::EmitBC:
   case ActionType::EmitObject:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitPCM:
   case ActionType::TypecheckModuleFromInterface:
@@ -990,6 +1009,7 @@ bool FrontendOptions::doesActionGenerateSIL(ActionType action) {
   case ActionType::EmitModuleOnly:
   case ActionType::MergeModules:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitAssembly:
   case ActionType::EmitIRGen:
@@ -1033,6 +1053,7 @@ bool FrontendOptions::doesActionGenerateIR(ActionType action) {
   case ActionType::PrintVersion:
   case ActionType::PrintArguments:
   case ActionType::EmitPolyglotAST:
+  case ActionType::InterpretSIL:
     return false;
   case ActionType::Immediate:
   case ActionType::REPL:
@@ -1079,6 +1100,7 @@ bool FrontendOptions::doesActionBuildModuleFromInterface(ActionType action) {
   case ActionType::PrintArguments:
   case ActionType::EmitPolyglotAST:
   case ActionType::Immediate:
+  case ActionType::InterpretSIL:
   case ActionType::REPL:
   case ActionType::EmitIRGen:
   case ActionType::EmitIR:

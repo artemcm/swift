@@ -347,6 +347,8 @@ struct BridgedPassContext {
   BRIDGED_INLINE bool useAggressiveReg2MemForCodeSize() const;
   BRIDGED_INLINE bool enableStackProtection() const;
   BRIDGED_INLINE bool enableMergeableTraps() const;
+  BRIDGED_INLINE bool interpretSIL() const;
+  BRIDGED_INLINE void setInterpretedProgramExitStatus(SwiftInt status) const;
   BRIDGED_INLINE bool hasFeature(BridgedFeature feature) const;
   BRIDGED_INLINE bool shouldRemoveCondFail(BridgedStringRef message, BridgedStringRef function) const;
   BRIDGED_INLINE bool enableMoveInoutStackProtection() const;

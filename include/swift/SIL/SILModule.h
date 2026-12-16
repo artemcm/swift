@@ -451,6 +451,10 @@ private:
   /// Action to be executed for serializing the SILModule.
   ActionCallback SerializeSILAction;
 
+  /// The exit status of the program the sil-interpreter pass ran under
+  /// -interpret-sil: the value main returned, or 133 if it trapped.
+  std::optional<int> InterpretedProgramExitStatus;
+
   BasicBlockNameMapType basicBlockNames;
 
   // Specialization attributes which need to be added to a function once it is created.
@@ -588,6 +592,14 @@ public:
   /// Set a serialization action.
   void setSerializeSILAction(ActionCallback SerializeSILAction);
   ActionCallback getSerializeSILAction() const;
+
+  /// Set by the sil-interpreter pass under -interpret-sil.
+  void setInterpretedProgramExitStatus(int status) {
+    InterpretedProgramExitStatus = status;
+  }
+  std::optional<int> getInterpretedProgramExitStatus() const {
+    return InterpretedProgramExitStatus;
+  }
 
   /// Set a flag indicating that this module is serialized already.
   void setSerialized() { serialized = true; }

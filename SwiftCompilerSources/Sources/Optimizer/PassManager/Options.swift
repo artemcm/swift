@@ -20,6 +20,11 @@ struct Options {
     _bridged.enableStackProtection()
   }
 
+  /// The frontend runs the program by interpreting its SIL (-interpret-sil).
+  var interpretSIL: Bool {
+    _bridged.interpretSIL()
+  }
+
   var useAggressiveReg2MemForCodeSize : Bool {
     _bridged.useAggressiveReg2MemForCodeSize()
   }

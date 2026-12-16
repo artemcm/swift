@@ -34,12 +34,18 @@ final class Frame {
   var currentInstruction: Instruction { code.instructions[block][index] }
 }
 
+/// One frame of a trap's backtrace: the function and the instruction it was
+/// executing (for a caller, the call).
+struct TrapFrame {
+  let function: Function
+  let instruction: Instruction
+}
+
 /// Why execution stopped before `main` returned.
 struct Trap: Error {
   let message: String
-  /// Innermost frame first, numbered by depth: function name and the
-  /// position of the current instruction. Deep stacks elide middle frames.
-  let backtrace: [String]
+  /// Innermost frame first.
+  let backtrace: [TrapFrame]
 }
 
 /// The result of interpreting a program.
@@ -55,20 +61,27 @@ struct Limits {
   var frames = 10_000
 }
 
-/// Interprets SIL functions. The policy for functions without a body is the
-/// shim table (`Shims.swift`); a missing body with no shim traps.
+/// Interprets SIL functions. A function without a body is answered by the
+/// shim table (`Shims.swift`), or deserialized through `loadBody`; if neither
+/// works, the call traps.
 struct Engine {
+  /// Deserializes a function's body, for example a standard-library body;
+  /// returns whether the function now has one.
+  typealias BodyLoader = (Function) -> Bool
+
   private var decoded: [Function: DecodedFunction] = [:]
   private var frames: [Frame] = []
   private var steps = 0
   private let limits: Limits
   private let assertConfiguration: Int
+  private let loadBody: BodyLoader
   /// Bytes the program wrote through `putchar`.
   private(set) var output: [UInt8] = []
 
-  init(limits: Limits = Limits(), assertConfiguration: Int) {
+  init(limits: Limits = Limits(), assertConfiguration: Int, loadBody: @escaping BodyLoader) {
     self.limits = limits
     self.assertConfiguration = assertConfiguration
+    self.loadBody = loadBody
   }
 
   mutating func run(_ function: Function, arguments: [InterpValue]) -> Outcome {
@@ -128,6 +141,8 @@ struct Engine {
         } else if let shim = Shims.lookup(function) {
           frame.slots[dst] = try shim(&self, values)
           frame.index += 1
+        } else if loadBody(function) {
+          try push(function, arguments: values, resultSlot: dst)
         } else {
           throw trap("no SIL body for @\(function.name), and no shim")
         }
@@ -207,24 +222,10 @@ struct Engine {
     Trap(message: message, backtrace: backtrace())
   }
 
-  private func backtrace() -> [String] {
-    let lines = frames.reversed().enumerated().map { depth, frame in
-      "#\(depth) @\(frame.code.function.name) at \(describe(frame.currentInstruction))"
+  private func backtrace() -> [TrapFrame] {
+    frames.reversed().map {
+      TrapFrame(function: $0.code.function, instruction: $0.currentInstruction)
     }
-    // Keep deep stacks readable: the innermost frames, then the outermost.
-    let (inner, outer) = (8, 2)
-    if lines.count <= inner + outer + 1 { return lines }
-    return Array(lines.prefix(inner)) + ["... \(lines.count - inner - outer) more frames"]
-      + Array(lines.suffix(outer))
-  }
-
-  /// A source position when the location has one (deserialized bodies do),
-  /// otherwise the instruction's text.
-  private func describe(_ inst: Instruction) -> String {
-    if let (path, line, column) = inst.location.fileNameAndPosition {
-      return "\(path):\(line):\(column)"
-    }
-    return "`\(Engine.text(of: inst))`"
   }
 
   /// An instruction as SIL text: its first line, without the trailing

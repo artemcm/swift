@@ -10,27 +10,28 @@
 //
 //===----------------------------------------------------------------------===//
 
+import AST
 import SIL
 
-/// Runs the module's `main` function by interpreting its SIL, then prints what
-/// the program wrote and how it ended:
+/// Runs the module's `main` function by interpreting its SIL. What the program
+/// writes goes to stdout. A trap is diagnosed as an error at the trapping
+/// instruction, with a note for each frame of the interpreted stack.
 ///
-///   <program output>
+/// Under `-interpret-sil` the pass hands the program's exit status to the
+/// frontend: the value `main` returned, or 133 if it trapped, as a shell
+/// reports a program killed by SIGTRAP. Run directly, for example with
+/// `sil-opt -sil-interpreter`, it prints the status instead:
+///
 ///   sil-interpreter: main returned <value>
 ///
-/// or, when execution stops early,
-///
-///   sil-interpreter: trap: <reason>
-///     #0 @<innermost function> at <position or instruction>
-///     ...
-///
 /// The interpreter expects canonical OSSA: the module after the mandatory
-/// pipeline, before ownership lowering. It does not modify the module.
+/// pipeline, before ownership lowering. It does not modify the module, apart
+/// from deserializing bodies it calls.
 let silInterpreter = ModulePass(name: "sil-interpreter") {
   (context: ModulePassContext) in
 
   guard let main = context.lookupFunction(name: "main") else {
-    print("sil-interpreter: no function @main in the module")
+    context.diagnosticEngine.diagnose(.sil_interpreter_no_main, at: nil)
     return
   }
   let assertConfiguration: Int
@@ -45,22 +46,64 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   let arguments = main.arguments.enumerated().map {
     InterpValue.opaque("argument \($0.offset) of main")
   }
-  var engine = Engine(assertConfiguration: assertConfiguration)
+  var engine = Engine(assertConfiguration: assertConfiguration) {
+    context.loadFunction(function: $0, loadCalleesRecursively: false)
+  }
   let outcome = engine.run(main, arguments: arguments)
 
-  var text = String(decoding: engine.output, as: UTF8.self)
-  if !text.isEmpty && !text.hasSuffix("\n") {
-    text += "\n"
-  }
+  // The program's output first, so that it comes before any diagnostic.
+  let output = String(decoding: engine.output, as: UTF8.self)
+  print(output, terminator: "")
+
+  let status: Int
   switch outcome {
   case .returned(let value):
-    let shown = value.unwrappedInt.map { String($0.signed) } ?? value.description
-    text += "sil-interpreter: main returned \(shown)\n"
-  case .trapped(let trap):
-    text += "sil-interpreter: trap: \(trap.message)\n"
-    for frame in trap.backtrace {
-      text += "  \(frame)\n"
+    status = value.unwrappedInt.map { Int($0.signed) } ?? 0
+    if !context.options.interpretSIL {
+      let shown = value.unwrappedInt.map { String($0.signed) } ?? value.description
+      print((output.isEmpty || output.hasSuffix("\n") ? "" : "\n")
+            + "sil-interpreter: main returned \(shown)")
     }
+  case .trapped(let trap):
+    status = 133
+    diagnose(trap, context)
   }
-  print(text, terminator: "")
+  if context.options.interpretSIL {
+    context.bridgedPassContext.setInterpretedProgramExitStatus(status)
+  }
+}
+
+/// The frames shown before and after an elided middle of a deep stack.
+private let innerFramesShown = 8
+private let outerFramesShown = 2
+
+private func diagnose(_ trap: Trap, _ context: ModulePassContext) {
+  let diags = context.diagnosticEngine
+  let frames = trap.backtrace
+  diags.diagnose(.sil_interpreter_trap, trap.message,
+                 at: frames.first.flatMap { position(of: $0.instruction, diags) })
+  for (depth, frame) in frames.enumerated() {
+    let elided = frames.count - innerFramesShown - outerFramesShown
+    if elided > 1 && depth >= innerFramesShown && depth < frames.count - outerFramesShown {
+      if depth == innerFramesShown {
+        diags.diagnose(.sil_interpreter_elided_frames, elided, at: nil)
+      }
+      continue
+    }
+    diags.diagnose(.sil_interpreter_frame, name(of: frame.function),
+                   at: position(of: frame.instruction, diags))
+  }
+}
+
+/// The declaration's base name if the function has one, such as `'double'`,
+/// otherwise its SIL name. The note's position tells overloads apart.
+private func name(of function: Function) -> String {
+  if let decl = function.location.decl as? ValueDecl {
+    return "'\(decl.userFacingName)'"
+  }
+  return "@\(function.name)"
+}
+
+private func position(of inst: Instruction, _ diags: DiagnosticEngine) -> SourceLoc? {
+  inst.location.getSourceLocation(diagnosticEngine: diags)
 }

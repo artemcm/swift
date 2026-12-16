@@ -409,6 +409,16 @@ bool BridgedPassContext::enableMergeableTraps() const {
   return mod->getOptions().MergeableTraps;
 }
 
+bool BridgedPassContext::interpretSIL() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpretSIL;
+}
+
+void BridgedPassContext::setInterpretedProgramExitStatus(SwiftInt status) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  mod->setInterpretedProgramExitStatus((int)status);
+}
+
 bool BridgedPassContext::hasFeature(BridgedFeature feature) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
   return mod->getASTContext().LangOpts.hasFeature(swift::Feature(feature));
