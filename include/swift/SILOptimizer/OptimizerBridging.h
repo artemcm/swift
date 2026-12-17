@@ -355,6 +355,10 @@ struct BridgedPassContext {
   BRIDGED_INLINE bool enableStackProtection() const;
   BRIDGED_INLINE bool enableMergeableTraps() const;
   BRIDGED_INLINE bool interpretSIL() const;
+  BRIDGED_INLINE SwiftInt getInterpreterTraceLevel() const;
+  BRIDGED_INLINE SwiftInt getInterpreterTraceFunctionCount() const;
+  BRIDGED_INLINE BridgedStringRef getInterpreterTraceFunction(SwiftInt index) const;
+  BRIDGED_INLINE SwiftInt getInterpreterRecentEvents() const;
   BRIDGED_INLINE void setInterpretedProgramExitStatus(SwiftInt status) const;
   BRIDGED_INLINE bool hasFeature(BridgedFeature feature) const;
   BRIDGED_INLINE bool shouldRemoveCondFail(BridgedStringRef message, BridgedStringRef function) const;

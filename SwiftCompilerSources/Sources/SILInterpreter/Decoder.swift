@@ -143,6 +143,22 @@ enum BuiltinOp {
 }
 
 /// A function decoded for the interpreter.
+extension Op {
+  /// Whether executing the op can leave the instruction without reaching the
+  /// end of the loop body: a transfer of control, a call that pushes a frame,
+  /// or a stop. The trace prints these instructions before they run.
+  var leavesInstruction: Bool {
+    switch self {
+    case .apply, .tryApply, .beginApply, .endApply, .abortApply, .yield, .unwind,
+         .branch, .condBranch, .switchEnum, .switchEnumAddr, .return, .throw,
+         .unreachable, .condFail, .unsupported:
+      return true
+    default:
+      return false
+    }
+  }
+}
+
 final class DecodedFunction {
   let function: Function
   let slotCount: Int
@@ -152,14 +168,18 @@ final class DecodedFunction {
   let code: [[Op]]
   /// Per block: the SIL instruction each op came from, for diagnostics.
   let instructions: [[Instruction]]
+  /// Per block and instruction: the slots of the instruction's results, for
+  /// traces.
+  let results: [[[Slot]]]
 
   init(function: Function, slotCount: Int, blockArguments: [[Slot]],
-       code: [[Op]], instructions: [[Instruction]]) {
+       code: [[Op]], instructions: [[Instruction]], results: [[[Slot]]]) {
     self.function = function
     self.slotCount = slotCount
     self.blockArguments = blockArguments
     self.code = code
     self.instructions = instructions
+    self.results = results
   }
 }
 
@@ -196,10 +216,17 @@ struct Decoder {
       throw DecodeError(message: "function @\(function.name) is not in OSSA; the interpreter runs SIL before ownership lowering")
     }
 
+    // Slots are numbered as the SIL printer numbers values, so that slot N
+    // is `%N` in printed SIL and in traces: block arguments, then each
+    // instruction's results, block by block, where an instruction without
+    // results takes a number of its own (`// id: %N`), left unused here.
     var blockArguments: [[Slot]] = []
     for block in function.blocks {
       blockArguments.append(block.arguments.map { number($0) })
       for inst in block.instructions {
+        if inst.results.isEmpty {
+          nextSlot += 1
+        }
         for result in inst.results {
           _ = number(result)
         }
@@ -208,18 +235,22 @@ struct Decoder {
 
     var code: [[Op]] = []
     var instructions: [[Instruction]] = []
+    var results: [[[Slot]]] = []
     for block in function.blocks {
       var ops: [Op] = []
       var insts: [Instruction] = []
+      var blockResults: [[Slot]] = []
       for inst in block.instructions {
         ops.append(decodeOrUnsupported(inst))
         insts.append(inst)
+        blockResults.append(inst.results.compactMap { slots[ObjectIdentifier($0)] })
       }
       code.append(ops)
       instructions.append(insts)
+      results.append(blockResults)
     }
     return DecodedFunction(function: function, slotCount: nextSlot, blockArguments: blockArguments,
-                           code: code, instructions: instructions)
+                           code: code, instructions: instructions, results: results)
   }
 
   private mutating func number(_ value: any Value) -> Slot {

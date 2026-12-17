@@ -25,6 +25,23 @@ struct Options {
     _bridged.interpretSIL()
   }
 
+  /// -interpret-sil-trace: 0 none, 1 calls, 2 blocks, 3 insts, 4 memory.
+  var interpreterTraceLevel: Int {
+    _bridged.getInterpreterTraceLevel()
+  }
+
+  /// -interpret-sil-trace-function, in order.
+  var interpreterTraceFunctions: [String] {
+    (0..<_bridged.getInterpreterTraceFunctionCount()).map {
+      String(_bridged.getInterpreterTraceFunction($0))
+    }
+  }
+
+  /// -interpret-sil-recent.
+  var interpreterRecentEvents: Int {
+    _bridged.getInterpreterRecentEvents()
+  }
+
   var useAggressiveReg2MemForCodeSize : Bool {
     _bridged.useAggressiveReg2MemForCodeSize()
   }

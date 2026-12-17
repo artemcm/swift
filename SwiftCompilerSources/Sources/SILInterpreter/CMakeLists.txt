@@ -23,6 +23,7 @@ add_swift_compiler_module(SILInterpreter
     Floats.swift
     Host.swift
     Shims.swift
+    Tracer.swift
     Values.swift
   SWIFT_FLAGS
     -swift-version 6

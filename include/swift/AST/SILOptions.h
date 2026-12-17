@@ -25,6 +25,7 @@
 #include "swift/Basic/Sanitizers.h"
 #include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Remarks/RemarkFormat.h"
 #include <climits>
 #include <optional>
@@ -190,6 +191,31 @@ public:
   /// sil-interpreter pass then reports the program's exit status to the
   /// frontend through the SILModule instead of printing it.
   bool InterpretSIL = false;
+
+  /// How much of its work the SIL interpreter traces on stderr
+  /// (-interpret-sil-trace): 0 none, 1 calls, 2 blocks, 3 instructions,
+  /// 4 memory operations. Each level includes the ones before it.
+  unsigned InterpreterTraceLevel = 0;
+
+  /// Functions inside which the trace has the chosen level, with their
+  /// callees (-interpret-sil-trace-function); elsewhere it is at most calls.
+  /// Empty means everywhere.
+  std::vector<std::string> InterpreterTraceFunctions;
+
+  /// Interpreter events reported after a program stops early
+  /// (-interpret-sil-recent).
+  unsigned InterpreterRecentEvents = 32;
+
+  /// The trace level named \p name, if it names one.
+  static std::optional<unsigned> parseInterpreterTraceLevel(llvm::StringRef name) {
+    return llvm::StringSwitch<std::optional<unsigned>>(name)
+        .Case("none", 0)
+        .Case("calls", 1)
+        .Case("blocks", 2)
+        .Case("insts", 3)
+        .Case("memory", 4)
+        .Default(std::nullopt);
+  }
 
   /// Allow recompilation of a non-OSSA module to an OSSA module when imported
   /// from another OSSA module.

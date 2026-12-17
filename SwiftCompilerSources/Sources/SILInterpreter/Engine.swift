@@ -43,6 +43,9 @@ final class Frame {
   /// Replacements for the function's generic parameters in this activation.
   let substitutions: SubstitutionMap
   var continuation: Continuation
+  /// Whether the trace has its full level in this frame
+  /// (`TraceOptions.functions`).
+  var traced = true
 
   init(code: DecodedFunction, arguments: [InterpValue], substitutions: SubstitutionMap,
        continuation: Continuation) {
@@ -118,15 +121,24 @@ public struct Engine {
   private var steps = 0
   private let limits: Limits
   private let assertConfiguration: Int
+  private var tracer: Tracer
+  private var blockCount = 0
   /// Bytes the program wrote through `putchar`.
   public private(set) var output: [UInt8] = []
 
   /// `assertConfiguration` is the value of the `assert_configuration`
   /// builtin: 0 for debug, 1 for release, 2 for unchecked.
-  public init(host: any InterpreterHost, assertConfiguration: Int) {
+  public init(host: any InterpreterHost, assertConfiguration: Int, trace: TraceOptions = TraceOptions()) {
     self.host = host
     self.limits = Limits()
     self.assertConfiguration = assertConfiguration
+    self.tracer = Tracer(trace)
+  }
+
+  /// The events before the run stopped, oldest first, as trace lines
+  /// (`TraceOptions.recentEvents` of them at most).
+  public func recentEvents() -> [String] {
+    tracer.recentLines()
   }
 
   /// Interprets `function`. Its arguments are values the interpreter cannot
@@ -159,6 +171,13 @@ public struct Engine {
   private mutating func loop() throws -> InterpValue {
     while let frame = frames.last {
       let op = frame.code.code[frame.block][frame.index]
+      let tracingInsts = tracer.level >= .insts && level(in: frame) >= .insts
+      if tracingInsts {
+        flushMemoryEvents()
+        if op.leavesInstruction {
+          emit(Engine.text(of: frame.currentInstruction), depth: frames.count - 1)
+        }
+      }
       switch op {
       // Values
       case .integerLiteral(let dst, let value):
@@ -166,7 +185,8 @@ public struct Engine {
       case .floatLiteral(let dst, let value):
         frame.slots[dst] = .float(value)
       case .stringLiteral(let dst, let bytes):
-        let block = MemoryBlock(.bytes(bytes), kind: "string literal")
+        let block = newBlock(.bytes(bytes), kind: "string literal")
+        traceMemory("alloc #\(block.id) string literal \(Tracer.format(block.value))", in: frame)
         frame.slots[dst] = .rawPointer(Pointer(address: Address(block), byteOffset: 0))
       case .functionRef(let dst, let function):
         frame.slots[dst] = .function(function)
@@ -215,7 +235,7 @@ public struct Engine {
         let concrete = frame.substitute(type)
         let lowered = concrete.loweredType(in: frame.code.function)
         guard let value = host.layout(query, of: lowered) else {
-          throw limitation("the layout of \(concrete) is not known statically")
+          throw limitation("the layout of \(concrete.printedName) is not known statically")
         }
         frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: 64))
       case .forward(let dst, let source):
@@ -223,15 +243,20 @@ public struct Engine {
 
       // Memory
       case .allocStack(let dst):
-        frame.slots[dst] = .address(Address(MemoryBlock(kind: "stack allocation")))
+        let block = newBlock(kind: "stack allocation")
+        traceMemory("alloc #\(block.id) stack", in: frame)
+        frame.slots[dst] = .address(Address(block))
       case .deallocStack(let address):
         // An on-stack closure (partial_apply [on_stack]) is deallocated too;
         // it holds no interpreter memory.
         if case .address(let a) = frame.slots[address] {
           a.block.isLive = false
+          traceMemory("dealloc #\(a.block.id)", in: frame)
         }
       case .allocGlobal(let global):
-        globals[global] = MemoryBlock(kind: "global @\(global.name)")
+        let block = newBlock(kind: "global @\(global.name)")
+        traceMemory("alloc #\(block.id) global @\(global.name)", in: frame)
+        globals[global] = block
       case .globalAddr(let dst, let global):
         frame.slots[dst] = .address(Address(try storage(of: global)))
       case .project(let dst, let base, let component):
@@ -239,15 +264,30 @@ public struct Engine {
       case .load(let dst, let address, let take):
         let a = try toAddress(frame.slots[address])
         frame.slots[dst] = try Memory.read(a)
-        if take { try Memory.write(a, .uninitialized) }
+        traceMemory("read \(Tracer.format(a)) = \(Tracer.format(frame.slots[dst]))", in: frame)
+        if take {
+          try Memory.write(a, .uninitialized)
+          traceMemory("take \(Tracer.format(a))", in: frame)
+        }
       case .store(let source, let address):
-        try Memory.write(try toAddress(frame.slots[address]), frame.slots[source])
+        let a = try toAddress(frame.slots[address])
+        try Memory.write(a, frame.slots[source])
+        traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
       case .copyAddr(let source, let destination, let take):
         let from = try toAddress(frame.slots[source])
-        try Memory.write(try toAddress(frame.slots[destination]), try Memory.read(from))
-        if take { try Memory.write(from, .uninitialized) }
+        let to = try toAddress(frame.slots[destination])
+        let value = try Memory.read(from)
+        try Memory.write(to, value)
+        traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
+        traceMemory("write \(Tracer.format(to)) = \(Tracer.format(value))", in: frame)
+        if take {
+          try Memory.write(from, .uninitialized)
+          traceMemory("take \(Tracer.format(from))", in: frame)
+        }
       case .destroyAddr(let address):
-        try Memory.write(try toAddress(frame.slots[address]), .uninitialized)
+        let a = try toAddress(frame.slots[address])
+        try Memory.write(a, .uninitialized)
+        traceMemory("destroy \(Tracer.format(a))", in: frame)
       case .injectEnum(let address, let caseIndex):
         // init_enum_data_addr may already have selected the case and written
         // its payload; otherwise this is a case without a payload.
@@ -255,6 +295,7 @@ public struct Engine {
         if case .enumCase(caseIndex, _)? = try? Memory.read(a) {
         } else {
           try Memory.write(a, .enumCase(caseIndex, nil))
+          traceMemory("write \(Tracer.format(a)) = case \(caseIndex)", in: frame)
         }
 
       // Calls and control flow
@@ -306,6 +347,8 @@ public struct Engine {
         guard case .coroutineStart(let yieldSlots, let tokenSlot) = frame.continuation else {
           throw limitation("a coroutine yielded twice")
         }
+        traceEvent(.yielded, of: frame,
+                   "yield \(Tracer.name(of: frame.code.function)) (\(Engine.formatted(values, in: frame)))")
         frames.removeLast()
         let caller = frames.last!
         for (slot, value) in zip(yieldSlots, values) {
@@ -318,6 +361,7 @@ public struct Engine {
         guard case .coroutineAborted = frame.continuation else {
           throw limitation("unwind outside an aborted coroutine")
         }
+        traceEvent(.unwound, of: frame, "unwind \(Tracer.name(of: frame.code.function))")
         frames.removeLast()
         frames.last!.index += 1
         continue
@@ -345,6 +389,7 @@ public struct Engine {
         }
         frame.block = target
         frame.index = 0
+        traceBlockEntry(frame)
         continue
       case .switchEnumAddr(let address, let cases, let defaultBlock):
         try countStep()
@@ -357,10 +402,13 @@ public struct Engine {
         }
         frame.block = target
         frame.index = 0
+        traceBlockEntry(frame)
         continue
       case .return(let slot):
         try countStep()
         let value = frame.slots[slot]
+        traceEvent(.returned, of: frame,
+                   "return \(Tracer.name(of: frame.code.function)) = \(Tracer.format(value))")
         frames.removeLast()
         switch frame.continuation {
         case .entry:
@@ -378,6 +426,8 @@ public struct Engine {
       case .throw(let slot):
         try countStep()
         let error = slot.map { frame.slots[$0] }
+        traceEvent(.threw, of: frame,
+                   "throw \(Tracer.name(of: frame.code.function))" + (error.map { " = \(Tracer.format($0))" } ?? ""))
         guard case .tryCall(_, let errorBlock) = frame.continuation else {
           // Only try_apply calls a function that can throw: a throw elsewhere
           // means the program let an error escape main.
@@ -393,6 +443,9 @@ public struct Engine {
       case .unsupported(let what):
         throw limitation(what)
       }
+      if tracingInsts && !op.leavesInstruction {
+        traceInstruction(in: frame)
+      }
       frame.index += 1
     }
     fatalError("the interpreter's frame stack emptied without a return")
@@ -400,24 +453,26 @@ public struct Engine {
 
   /// Continues `frame` at `block`, whose single argument, if it has one,
   /// receives `argument` (the result of a `try_apply`, or its error).
-  private func enter(block: Int, argument: InterpValue?, in frame: Frame) {
+  private mutating func enter(block: Int, argument: InterpValue?, in frame: Frame) {
     let parameters = frame.code.blockArguments[block]
     if let argument, parameters.count == 1 {
       frame.slots[parameters[0]] = argument
     }
     frame.block = block
     frame.index = 0
+    traceBlockEntry(frame)
   }
 
   /// Takes a branch. Block arguments are a parallel copy: every source slot is
   /// read before any target slot is written.
-  private func enter(_ edge: Edge, in frame: Frame) {
+  private mutating func enter(_ edge: Edge, in frame: Frame) {
     let values = edge.arguments.map { frame.slots[$0] }
     for (slot, value) in zip(frame.code.blockArguments[edge.block], values) {
       frame.slots[slot] = value
     }
     frame.block = edge.block
     frame.index = 0
+    traceBlockEntry(frame)
   }
 
   // MARK: - Calls
@@ -433,7 +488,9 @@ public struct Engine {
     var target = callee
     var targetSite = site
     var targetSubstitutions = substitutions
+    var resolution = CallResolution()
     if case .closure(let closure) = callee {
+      resolution.throughClosure = true
       // The closure's captures are the callee's last arguments.
       arguments += closure.captured
       target = closure.callee
@@ -448,6 +505,7 @@ public struct Engine {
       calleeSubstitutions = targetSubstitutions
     case .witness(let f, let conformance):
       function = f
+      resolution.witness = conformance
       calleeSubstitutions = host.witnessSubstitutions(
         applySite: targetSite, witness: f, conformance: conformance, original: targetSubstitutions)
     default:
@@ -455,7 +513,13 @@ public struct Engine {
     }
     if !function.isDefinition {
       if let shim = Shim(function) {
-        return try shim.call(&self, arguments)
+        resolution.body = .shim
+        traceCall(function, arguments, resolution)
+        let result = try shim.call(&self, arguments)
+        if tracer.level >= .calls {
+          emit("return \(Tracer.name(of: function)) = \(Tracer.format(result))", depth: frames.count - 1)
+        }
+        return result
       }
       if !host.loadBody(of: function) {
         if function.isProgramTerminationPoint {
@@ -463,7 +527,9 @@ public struct Engine {
         }
         throw limitation("no SIL body for @\(function.name), and no shim")
       }
+      resolution.body = .loaded
     }
+    traceCall(function, arguments, resolution)
     try push(function, arguments: arguments, substitutions: calleeSubstitutions, continuation: continuation)
     return nil
   }
@@ -480,7 +546,10 @@ public struct Engine {
     if frames.count >= limits.frames {
       throw limitation("frame limit of \(limits.frames) reached")
     }
+    traceEvent(unwinding ? .unwound : .resumed, of: frame,
+               (unwinding ? "abort " : "resume ") + Tracer.name(of: frame.code.function), depth: frames.count - 1)
     frames.append(frame)
+    traceBlockEntry(frame)
   }
 
   private mutating func push(_ function: Function, arguments: [InterpValue],
@@ -502,8 +571,13 @@ public struct Engine {
     if code.blockArguments[0].count != arguments.count {
       throw limitation("@\(function.name) takes \(code.blockArguments[0].count) arguments, called with \(arguments.count)")
     }
-    frames.append(Frame(code: code, arguments: arguments, substitutions: substitutions,
-                        continuation: continuation))
+    let frame = Frame(code: code, arguments: arguments, substitutions: substitutions,
+                      continuation: continuation)
+    if tracer.hasFilter {
+      frame.traced = (frames.last?.traced ?? false) || tracer.isNamed(function)
+    }
+    frames.append(frame)
+    traceBlockEntry(frame)
   }
 
   private mutating func countStep() throws {
@@ -520,22 +594,22 @@ public struct Engine {
   private func witness(of member: DeclRef, in conformance: Conformance, _ frame: Frame) throws -> InterpValue {
     let concrete = frame.substitutions.isEmpty ? conformance : conformance.subst(with: frame.substitutions)
     guard concrete.isConcrete else {
-      throw limitation("witness_method on an abstract conformance: \(concrete)")
+      throw limitation("witness_method on an abstract conformance: \(Tracer.describe(concrete))")
     }
     // Witness tables belong to root conformances; a specialized conformance
     // such as `Range<Int>: Collection` keeps its substitutions for the call.
     guard let table = host.loadWitnessTable(for: concrete.rootConformance) else {
-      throw limitation("no witness table for \(concrete)")
+      throw limitation("no witness table for \(Tracer.describe(concrete))")
     }
     for entry in table.entries {
       if case .method(let requirement, let witness) = entry, requirement == member {
         guard let witness else {
-          throw limitation("no witness for \(member) in \(concrete)")
+          throw limitation("no witness for \(member) in \(Tracer.describe(concrete))")
         }
         return .witness(witness, concrete)
       }
     }
-    throw limitation("\(member) is not in the witness table of \(concrete)")
+    throw limitation("\(member) is not in the witness table of \(Tracer.describe(concrete))")
   }
 
   /// A global's storage: created by `alloc_global`, or from the global's
@@ -545,7 +619,10 @@ public struct Engine {
     guard let initializer = global.staticInitValue else {
       throw limitation("global @\(global.name) accessed before it is allocated")
     }
-    let block = MemoryBlock(try staticValue(initializer), kind: "global @\(global.name)")
+    let block = newBlock(try staticValue(initializer), kind: "global @\(global.name)")
+    if let frame = frames.last {
+      traceMemory("alloc #\(block.id) global @\(global.name) = \(Tracer.format(block.value))", in: frame)
+    }
     globals[global] = block
     return block
   }
@@ -642,5 +719,87 @@ public struct Engine {
 
   mutating func write(byte: UInt8) {
     output.append(byte)
+    if tracer.level >= .calls {
+      emit("out \(Tracer.quoted([byte]))", depth: frames.count - 1)
+    }
+  }
+
+  // MARK: - Tracing
+
+  private mutating func newBlock(_ value: InterpValue = .uninitialized, kind: String) -> MemoryBlock {
+    blockCount += 1
+    return MemoryBlock(value, kind: kind, id: blockCount)
+  }
+
+  /// The trace level in `frame`: the chosen level inside the traced
+  /// functions, at most `.calls` elsewhere.
+  private func level(in frame: Frame) -> TraceLevel {
+    frame.traced ? tracer.level : min(tracer.level, .calls)
+  }
+
+  private func emit(_ text: String, depth: Int) {
+    tracer.emit(step: steps, depth: depth, text)
+  }
+
+  private static func formatted(_ slots: [Slot], in frame: Frame) -> String {
+    slots.map { Tracer.format(frame.slots[$0]) }.joined(separator: ", ")
+  }
+
+  /// A call, at the caller's depth.
+  private mutating func traceCall(_ function: Function, _ arguments: [InterpValue],
+                                  _ resolution: CallResolution) {
+    tracer.record(RecentEvent(step: steps, depth: frames.count - 1, kind: .call(resolution),
+                              function: function))
+    if tracer.level >= .calls {
+      let args = arguments.map { Tracer.format($0) }.joined(separator: ", ")
+      emit("call \(Tracer.name(of: function))(\(args)) \(resolution.description)", depth: frames.count - 1)
+    }
+  }
+
+  /// A return, throw, yield, or coroutine event of `frame`, at the depth of
+  /// the call that started it (one less than the frame's own).
+  private mutating func traceEvent(_ kind: RecentEvent.Kind, of frame: Frame, _ text: @autoclosure () -> String,
+                                   depth: Int? = nil) {
+    let at = depth ?? max(0, frames.count - 2)
+    tracer.record(RecentEvent(step: steps, depth: at, kind: kind, function: frame.code.function))
+    if tracer.level >= .calls {
+      emit(text(), depth: at)
+    }
+  }
+
+  /// The block `frame` now runs, with its arguments.
+  private mutating func traceBlockEntry(_ frame: Frame) {
+    tracer.record(RecentEvent(step: steps, depth: frames.count - 1, kind: .enter(block: frame.block),
+                              function: frame.code.function))
+    if tracer.level >= .blocks && level(in: frame) >= .blocks {
+      let arguments = frame.code.blockArguments[frame.block].map {
+        "%\($0) = \(Tracer.format(frame.slots[$0]))"
+      }
+      emit("bb\(frame.block)(\(arguments.joined(separator: ", ")))", depth: frames.count - 1)
+    }
+  }
+
+  /// The instruction `frame` just executed, with the values it produced,
+  /// then its memory events.
+  private mutating func traceInstruction(in frame: Frame) {
+    let inst = frame.currentInstruction
+    let results = frame.code.results[frame.block][frame.index]
+    let values = results.isEmpty ? "" : "  // " + Engine.formatted(results, in: frame)
+    emit(Engine.text(of: inst) + values, depth: frames.count - 1)
+    flushMemoryEvents()
+  }
+
+  private mutating func traceMemory(_ text: @autoclosure () -> String, in frame: Frame) {
+    if tracer.level >= .memory && level(in: frame) >= .memory {
+      tracer.pendingMemory.append(text())
+    }
+  }
+
+  private mutating func flushMemoryEvents() {
+    if tracer.pendingMemory.isEmpty { return }
+    for line in tracer.pendingMemory {
+      emit(line, depth: frames.count - 1)
+    }
+    tracer.pendingMemory.removeAll()
   }
 }

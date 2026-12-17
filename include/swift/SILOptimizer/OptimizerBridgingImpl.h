@@ -414,6 +414,26 @@ bool BridgedPassContext::interpretSIL() const {
   return mod->getOptions().InterpretSIL;
 }
 
+SwiftInt BridgedPassContext::getInterpreterTraceLevel() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpreterTraceLevel;
+}
+
+SwiftInt BridgedPassContext::getInterpreterTraceFunctionCount() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpreterTraceFunctions.size();
+}
+
+BridgedStringRef BridgedPassContext::getInterpreterTraceFunction(SwiftInt index) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return llvm::StringRef(mod->getOptions().InterpreterTraceFunctions[index]);
+}
+
+SwiftInt BridgedPassContext::getInterpreterRecentEvents() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpreterRecentEvents;
+}
+
 void BridgedPassContext::setInterpretedProgramExitStatus(SwiftInt status) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
   mod->setInterpretedProgramExitStatus((int)status);

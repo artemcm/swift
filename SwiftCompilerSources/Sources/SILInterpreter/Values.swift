@@ -61,11 +61,14 @@ final class MemoryBlock {
   var value: InterpValue
   /// What the block is, for diagnostics.
   let kind: String
+  /// The block's number in allocation order, for traces (`#<id>`).
+  let id: Int
   var isLive = true
 
-  init(_ value: InterpValue = .uninitialized, kind: String) {
+  init(_ value: InterpValue = .uninitialized, kind: String, id: Int) {
     self.value = value
     self.kind = kind
+    self.id = id
   }
 }
 
@@ -174,7 +177,7 @@ indirect enum InterpValue: CustomStringConvertible {
     case .enumCase(let c, let p): return "case \(c)" + (p.map { "(\($0))" } ?? "")
     case .function(let f): return "@\(f.name)"
     case .witness(let f, _): return "witness @\(f.name)"
-    case .metatype(let t): return "\(t).Type"
+    case .metatype(let t): return "\(t.printedName).Type"
     case .address(let a): return "address \(a)"
     case .rawPointer(let p): return "pointer \(p)"
     case .pointerWord(let p): return "word from pointer \(p)"

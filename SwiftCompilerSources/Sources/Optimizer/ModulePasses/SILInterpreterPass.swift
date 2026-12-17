@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 import AST
+import Basic
 import SIL
 import SILInterpreter
 import OptimizerBridging
@@ -51,7 +52,11 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   // `main`'s arguments (argc and argv for a program) are not modelled yet:
   // the program may pass them on, but any use of them traps.
   let arguments = main.arguments.indices.map { "argument \($0) of main" }
-  var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration)
+  let trace = TraceOptions(level: TraceLevel(rawValue: context.options.interpreterTraceLevel) ?? .none,
+                           functions: context.options.interpreterTraceFunctions,
+                           recentEvents: context.options.interpreterRecentEvents)
+  var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration,
+                      trace: trace)
   let outcome = engine.run(main, opaqueArguments: arguments)
 
   // The program's output first, so that it comes before any diagnostic.
@@ -73,6 +78,14 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
     // end, so there is no status and the frontend fails.
     status = stop.isProgramTrap ? 133 : nil
     diagnose(stop, context)
+    // How the run got there, unless a trace of calls already shows it.
+    let recent = engine.recentEvents()
+    if trace.level < .calls && !recent.isEmpty {
+      debugLog(prefix: false, "recent interpreter events, oldest first:")
+      for line in recent {
+        debugLog(prefix: false, line)
+      }
+    }
   }
   if context.options.interpretSIL, let status {
     context.bridgedPassContext.setInterpretedProgramExitStatus(status)
