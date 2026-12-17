@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 import AST
-import SIL
+public import SIL
 
 /// One activation of an interpreted function. Frames live on the engine's
 /// own stack, so interpreted recursion never grows the host stack.
@@ -108,7 +108,7 @@ struct Limits {
 }
 
 /// Interprets SIL functions. A function without a body is answered by the
-/// shim table (`Shims.swift`), or deserialized from its module; if neither
+/// shims (`Shims.swift`), or deserialized from its module; if neither
 /// works, the call stops the run.
 public struct Engine {
   private let host: any InterpreterHost
@@ -454,8 +454,8 @@ public struct Engine {
       throw limitation("call of a callee that is not a function: \(callee)")
     }
     if !function.isDefinition {
-      if let shim = Shims.lookup(function) {
-        return try shim(&self, arguments)
+      if let shim = Shim(function) {
+        return try shim.call(&self, arguments)
       }
       if !host.loadBody(of: function) {
         if function.isProgramTerminationPoint {
@@ -551,7 +551,7 @@ public struct Engine {
   }
 
   private func staticValue(_ inst: SingleValueInstruction) throws -> InterpValue {
-    func operand(_ v: Value) throws -> InterpValue {
+    func operand(_ v: any Value) throws -> InterpValue {
       guard let def = v as? SingleValueInstruction else {
         throw limitation("static initializer operand \(v)")
       }

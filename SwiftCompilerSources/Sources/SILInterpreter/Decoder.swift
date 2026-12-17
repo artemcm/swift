@@ -12,6 +12,10 @@
 
 import AST
 import SIL
+// For the cases of `BuiltinInst.ID`, which is the C++ enum
+// `BridgedInstruction.BuiltinValueKind`. The only bridging import of the
+// module (test/SILOptimizer/interpreter/safety_audit.test).
+import SILBridging
 
 /// A slot index in a frame. Every SIL value of a function (block arguments and
 /// instruction results) gets one slot.
@@ -218,7 +222,7 @@ struct Decoder {
                            code: code, instructions: instructions)
   }
 
-  private mutating func number(_ value: Value) -> Slot {
+  private mutating func number(_ value: any Value) -> Slot {
     let id = ObjectIdentifier(value)
     if let existing = slots[id] { return existing }
     let slot = nextSlot
@@ -230,16 +234,16 @@ struct Decoder {
   /// An operand whose value is not defined in this function (`undef`).
   private struct UndefinedOperand: Error {}
 
-  private func slot(_ value: Value) throws -> Slot {
+  private func slot(_ value: any Value) throws -> Slot {
     guard let s = slots[ObjectIdentifier(value)] else { throw UndefinedOperand() }
     return s
   }
 
-  private func slots(_ values: some Sequence<Value>) throws -> [Slot] {
+  private func slots(_ values: some Sequence<any Value>) throws -> [Slot] {
     try values.map { try slot($0) }
   }
 
-  private func edge(_ block: BasicBlock, _ operands: some Sequence<Value>) throws -> Edge {
+  private func edge(_ block: BasicBlock, _ operands: some Sequence<any Value>) throws -> Edge {
     Edge(block: block.index, arguments: try slots(operands))
   }
 
@@ -312,7 +316,9 @@ struct Decoder {
          is InitExistentialMetatypeInst, is UncheckedAddrCastInst,
          is ThinToThickFunctionInst, is ConvertFunctionInst,
          is UncheckedOwnershipInst, is UncheckedOwnershipConversionInst:
-      let i = inst as! SingleValueInstruction
+      guard let i = inst as? SingleValueInstruction else {
+        throw DecodeError(message: "forwarding instruction without a result: `\(Engine.text(of: inst))`")
+      }
       return .forward(dst: try slot(i), source: try slot(i.operands[0].value))
 
     // Memory

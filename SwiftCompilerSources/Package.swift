@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 //===--- Package.swift.in - SwiftCompiler SwiftPM package -----------------===//
 //
 // This source file is part of the Swift.org open source project
@@ -30,7 +30,7 @@ private extension Target {
     dependencies: [Dependency],
     path: String? = nil,
     sources: [String]? = nil,
-    swiftSettings: [SwiftSetting] = []) -> Target {
+    swiftSettings: [SwiftSetting] = [.swiftLanguageMode(.v5)]) -> Target {
       .target(
         name: name,
         dependencies: dependencies,
@@ -54,6 +54,23 @@ private extension Target {
         ] + swiftSettings)
     }
 }
+
+/// The SIL interpreter compiles as strictly safe Swift 6, unlike the other
+/// compiler modules. Keep these and SWIFT_FLAGS in
+/// Sources/SILInterpreter/CMakeLists.txt the same;
+/// test/SILOptimizer/interpreter/safety_audit.test checks that they are.
+let silInterpreterSettings: [SwiftSetting] = [
+  .swiftLanguageMode(.v6),
+  .strictMemorySafety(),
+  .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+  .enableUpcomingFeature("ExistentialAny"),
+  .enableUpcomingFeature("MemberImportVisibility"),
+  .enableUpcomingFeature("InternalImportsByDefault"),
+  .enableUpcomingFeature("InferIsolatedConformances"),
+  .defaultIsolation(nil),
+  .treatAllWarnings(as: .error),
+  .treatWarning("OperatorCausesAllocation", as: .error),
+]
 
 let package = Package(
   name: "SwiftCompilerSources",
@@ -82,7 +99,8 @@ let package = Package(
       dependencies: ["Basic", "AST"]),
     .compilerModuleTarget(
       name: "SILInterpreter",
-      dependencies: ["Basic", "AST", "SIL"]),
+      dependencies: ["Basic", "AST", "SIL"],
+      swiftSettings: silInterpreterSettings),
     .compilerModuleTarget(
       name: "Optimizer",
       dependencies: ["Basic", "AST", "SIL", "SILInterpreter"]),

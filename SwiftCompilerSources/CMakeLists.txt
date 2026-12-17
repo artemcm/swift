@@ -18,7 +18,7 @@ include(SwiftUtils)
 #
 function(add_swift_compiler_module module)
   cmake_parse_arguments(ALSM
-                        ""
+                        "UNCACHED"
                         ""
                         "DEPENDS;SOURCES;SWIFT_FLAGS"
                         ${ARGN})
@@ -39,6 +39,11 @@ function(add_swift_compiler_module module)
   set_property(TARGET ${target_name} PROPERTY module_depends ${ALSM_DEPENDS})
   # Compiler flags for this module only, after the ones all modules share.
   set_property(TARGET ${target_name} PROPERTY module_swift_flags "${ALSM_SWIFT_FLAGS}")
+  # UNCACHED: compile this module without the compilation cache, for a
+  # module that uses -warnings-as-errors. Under the cache the compiler warns
+  # that it ignores the module map of its own libcxxshim (module_map_ignored,
+  # a warning without a group), which -warnings-as-errors makes an error.
+  set_property(TARGET ${target_name} PROPERTY module_uncached ${ALSM_UNCACHED})
 
   get_property(modules GLOBAL PROPERTY swift_compiler_modules)
   set_property(GLOBAL PROPERTY swift_compiler_modules ${modules} ${module})
@@ -99,8 +104,9 @@ function(add_swift_compiler_modules_library name)
       "-Xcc" "-DCOMPILED_WITH_SWIFT" "-Xcc" "-DSWIFT_TARGET"
       "-Xcc" "-UIBOutlet" "-Xcc" "-UIBAction" "-Xcc" "-UIBInspectable")
 
+  set(caching_options)
   if(SWIFT_CACHING_BUILD AND BOOTSTRAPPING_MODE STREQUAL "HOSTTOOLS")
-    swift_append_caching_compile_flags(swift_compile_options)
+    swift_append_caching_compile_flags(caching_options)
   endif()
 
   # Pass the declared C++ stdlib for swift's internal clang.
@@ -293,6 +299,12 @@ function(add_swift_compiler_modules_library name)
     if(NOT module_swift_flags)
       set(module_swift_flags)
     endif()
+    get_target_property(module_uncached ${module_target} "module_uncached")
+    if(module_uncached)
+      set(module_caching_options)
+    else()
+      set(module_caching_options ${caching_options})
+    endif()
     set(deps, "")
     if (dependencies)
       foreach(dep_module ${dependencies})
@@ -345,7 +357,7 @@ function(add_swift_compiler_modules_library name)
         "-module-name" ${module} "-emit-module"
         "-emit-module-path" "${build_dir}/${module}.swiftmodule"
         "-parse-as-library" ${sources}
-        "-wmo" ${swift_compile_options} ${module_swift_flags}
+        "-wmo" ${swift_compile_options} ${module_caching_options} ${module_swift_flags}
         ${c_include_paths_args}
         # Generated swift modules.
         "-I" "${build_dir}"

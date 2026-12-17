@@ -10,8 +10,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-import AST
-import SIL
+public import AST
+public import SIL
 
 /// The compiler services the interpreter uses, and the only way it reaches
 /// the compiler beyond reading SIL. Whoever runs the interpreter (today the

@@ -7,8 +7,13 @@
 # See http://swift.org/CONTRIBUTORS.txt for Swift project authors
 
 # The SIL interpreter: a library the sil-interpreter pass in Optimizer drives.
-# It compiles with flags of its own (strict settings; see SWIFT_FLAGS).
+#
+# It compiles as strictly safe Swift 6, unlike the other compiler modules.
+# Keep SWIFT_FLAGS and the swiftSettings of the SILInterpreter target in
+# SwiftCompilerSources/Package.swift the same;
+# test/SILOptimizer/interpreter/safety_audit.test checks that they are.
 add_swift_compiler_module(SILInterpreter
+  UNCACHED
   DEPENDS
     Basic AST SIL
   SOURCES
@@ -20,4 +25,14 @@ add_swift_compiler_module(SILInterpreter
     Shims.swift
     Values.swift
   SWIFT_FLAGS
+    -swift-version 6
+    -strict-memory-safety
+    -enable-upcoming-feature NonisolatedNonsendingByDefault
+    -enable-upcoming-feature ExistentialAny
+    -enable-upcoming-feature MemberImportVisibility
+    -enable-upcoming-feature InternalImportsByDefault
+    -enable-upcoming-feature InferIsolatedConformances
+    -default-isolation nonisolated
+    -warnings-as-errors
+    -Werror OperatorCausesAllocation
 )
