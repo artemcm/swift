@@ -119,6 +119,10 @@ BridgedOwnedString BridgedASTType::getDebugDescription() const {
   return BridgedOwnedString(str);
 }
 
+BridgedOwnedString BridgedASTType::getPrintedName() const {
+  return BridgedOwnedString(unbridged().getString());
+}
+
 SwiftInt BridgedASTType::getBuiltinIntegerWidth() const {
   auto *intTy = unbridged()->getAs<BuiltinIntegerType>();
   if (!intTy)

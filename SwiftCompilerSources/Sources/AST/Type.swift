@@ -150,6 +150,10 @@ public protocol TypeProperties {
 extension TypeProperties {
   public var description: String { String(taking: rawType.bridged.getDebugDescription()) }
 
+  /// The type as Swift source spells it, such as `Array<Int>`; `description`
+  /// is a debug dump of the type.
+  public var printedName: String { String(taking: rawType.bridged.getPrintedName()) }
+
   //===--------------------------------------------------------------------===//
   //                      Checks for different kinds of types
   //===--------------------------------------------------------------------===//
