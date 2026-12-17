@@ -10,6 +10,7 @@ swift_compiler_sources(Optimizer
   Builtins.swift
   Decoder.swift
   Engine.swift
+  Floats.swift
   SILInterpreter.swift
   Shims.swift
   Values.swift

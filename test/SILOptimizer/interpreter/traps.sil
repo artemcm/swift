@@ -16,6 +16,8 @@
 // RUN: %FileCheck %s --check-prefix=LOWERED < %t/lowered.err
 // RUN: not %target-sil-opt -sil-interpreter %t/argc.sil -o /dev/null > %t/argc.out 2> %t/argc.err
 // RUN: %FileCheck %s --check-prefix=ARGC < %t/argc.err
+// RUN: not %target-sil-opt -sil-interpreter %t/fptosi.sil -o /dev/null > %t/fptosi.out 2> %t/fptosi.err
+// RUN: %FileCheck %s --check-prefix=FPTOSI < %t/fptosi.err
 // RUN: %FileCheck %s --check-prefix=OVERFLOW-OUT < %t/overflow.out
 
 // Every way the SIL interpreter stops before main returns. A trap of the
@@ -184,6 +186,25 @@ import Swift
 sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
 bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
   %2 = struct_extract %0, #Int32._value
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- fptosi.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// fptosi of a value that does not fit is undefined in LLVM (poison); the
+// interpreter traps instead of choosing a value. (Swift's conversions check
+// the range before they reach the builtin.)
+// FPTOSI: error: interpreted program trapped: fptosi of 1e+300, which does not fit in Int64
+// FPTOSI: note: in @main
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x7E37E43C8800759C
+  %1 = builtin "fptosi_FPIEEE64_Int64"(%0) : $Builtin.Int64
+  %2 = integer_literal $Builtin.Int32, 0
   %3 = struct $Int32 (%2)
   return %3
 }

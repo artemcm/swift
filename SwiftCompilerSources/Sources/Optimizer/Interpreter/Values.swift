@@ -125,14 +125,29 @@ final class Coroutine {
   }
 }
 
+/// A closure made by `partial_apply`: a callee and the arguments it captured,
+/// which a call appends to its own arguments.
+struct InterpClosure {
+  /// A `.function` or `.witness` value.
+  let callee: InterpValue
+  let captured: [InterpValue]
+  /// The callee's substitutions, already substituted with those of the frame
+  /// that made the closure.
+  let substitutions: SubstitutionMap
+  /// The `partial_apply`, for computing a witness's substitutions.
+  let site: Instruction
+}
+
 /// A value held in an interpreter slot or in memory.
 indirect enum InterpValue: CustomStringConvertible {
   case int(IntValue)
+  case float(FloatValue)
   /// A struct or tuple, fields in declaration order.
   case aggregate([InterpValue])
   /// An enum case with its payload, or nil for a case without one.
   case enumCase(Int, InterpValue?)
   case function(Function)
+  case closure(InterpClosure)
   /// A `witness_method` result: the witness and the concrete conformance it
   /// was found in, for computing the witness's substitutions at the call.
   case witness(Function, Conformance)
@@ -153,6 +168,8 @@ indirect enum InterpValue: CustomStringConvertible {
   var description: String {
     switch self {
     case .int(let i): return i.description
+    case .float(let f): return f.description
+    case .closure(let c): return "closure of \(c.callee) capturing \(c.captured.count)"
     case .aggregate(let fields): return "(" + fields.map { $0.description }.joined(separator: ", ") + ")"
     case .enumCase(let c, let p): return "case \(c)" + (p.map { "(\($0))" } ?? "")
     case .function(let f): return "@\(f.name)"

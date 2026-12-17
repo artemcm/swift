@@ -928,6 +928,7 @@ struct BridgedInstruction {
   BRIDGED_INLINE BridgedOptionalInt IntegerLiteralInst_getValue() const;
   BRIDGED_INLINE SwiftInt IntegerLiteralInst_getBitWidth() const;
   BRIDGED_INLINE uint64_t IntegerLiteralInst_getWord(SwiftInt index) const;
+  BRIDGED_INLINE uint64_t FloatLiteralInst_getBitPattern() const;
   BRIDGED_INLINE BridgedOptionalInt FloatLiteralInst_getBits() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedStringRef StringLiteralInst_getValue() const;
   BRIDGED_INLINE int StringLiteralInst_getEncoding() const;
@@ -1006,6 +1007,9 @@ struct BridgedInstruction {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedBasicBlock BranchInst_getTargetBlock() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getNumCases() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getCaseIndex(SwiftInt idx) const;
+  BRIDGED_INLINE SwiftInt SelectEnumInst_getNumCases() const;
+  BRIDGED_INLINE SwiftInt SelectEnumInst_getCaseIndex(SwiftInt idx) const;
+  BRIDGED_INLINE bool SelectEnumInst_hasDefault() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getUniqueCaseForDefault() const;
   BRIDGED_INLINE OptionalBridgedBasicBlock SwitchEnumInst_getSuccessorForDefault() const;
   BRIDGED_INLINE SwiftInt SwitchEnumAddrInst_getNumCases() const;

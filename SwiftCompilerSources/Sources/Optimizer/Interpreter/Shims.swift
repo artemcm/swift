@@ -40,6 +40,27 @@ enum Shims {
     "$sSo7putcharys5Int32VACFTo": putchar,
     "putchar": putchar,
 
+    // swift_willThrowTypedImpl(value, type, conformance): the runtime's hook
+    // for a typed throw, which reports it to a debugger or an installed
+    // error hook. Neither exists in the interpreter, so it does nothing.
+    "swift_willThrowTypedImpl": { _, _ in .aggregate([]) },
+
+    // _stdlib_isOSVersionAtLeast(major, minor, patch) -> Builtin.Int1
+    // Answered for the deployment target, the oldest OS the program can run
+    // on, so the answer does not depend on the machine running the compiler.
+    // The mandatory pipeline already folds checks the deployment target
+    // passes; a check left in the SIL answers false here, where a native run
+    // on a newer OS can answer true.
+    "$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF": { engine, args in
+      guard args.count == 3, let major = args[0].unwrappedInt, let minor = args[1].unwrappedInt,
+            let patch = args[2].unwrappedInt else {
+        throw engine.limitation("_stdlib_isOSVersionAtLeast called with \(args)")
+      }
+      let target = engine.deploymentTarget
+      let asked = (Int(major.signed), Int(minor.signed), Int(patch.signed))
+      return .int(IntValue(target >= asked))
+    },
+
     // _assertionFailure(_ prefix: StaticString, _ message: StaticString,
     //                   file: StaticString, line: UInt, flags: UInt32) -> Never
     // The runtime prints "<file>:<line>: <prefix>: <message>" and traps; the

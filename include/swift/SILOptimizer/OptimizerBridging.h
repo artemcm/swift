@@ -294,6 +294,9 @@ struct BridgedPassContext {
   // IRGen
 
   SwiftInt getStaticSize(BridgedType type) const;
+  /// Component `index` (0 major, 1 minor, 2 patch) of the minimum platform
+  /// version the module is compiled for; 0 if there is none.
+  SwiftInt getMinPlatformVersionComponent(SwiftInt index) const;
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap
   getWitnessMethodSubstitutions(BridgedInstruction applySite, BridgedFunction witness,
                                 BridgedConformance conformance,

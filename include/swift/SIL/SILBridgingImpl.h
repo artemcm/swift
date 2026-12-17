@@ -1698,6 +1698,11 @@ uint64_t BridgedInstruction::IntegerLiteralInst_getWord(SwiftInt index) const {
   return index < (SwiftInt)value.getNumWords() ? value.getRawData()[index] : 0;
 }
 
+uint64_t BridgedInstruction::FloatLiteralInst_getBitPattern() const {
+  llvm::APInt bits = getAs<swift::FloatLiteralInst>()->getBits();
+  return bits.getBitWidth() <= 64 ? bits.getZExtValue() : 0;
+}
+
 BridgedOptionalInt BridgedInstruction::FloatLiteralInst_getBits() const {
   llvm::APInt result = getAs<swift::FloatLiteralInst>()->getBits();
   return getFromAPInt(result);
@@ -2009,6 +2014,19 @@ SwiftInt BridgedInstruction::SwitchEnumInst_getNumCases() const {
 SwiftInt BridgedInstruction::SwitchEnumInst_getCaseIndex(SwiftInt idx) const {
   auto *seInst = getAs<swift::SwitchEnumInst>();
   return seInst->getModule().getCaseIndex(seInst->getCase(idx).first);
+}
+
+SwiftInt BridgedInstruction::SelectEnumInst_getNumCases() const {
+  return getAs<swift::SelectEnumInst>()->getNumCases();
+}
+
+SwiftInt BridgedInstruction::SelectEnumInst_getCaseIndex(SwiftInt idx) const {
+  auto *seInst = getAs<swift::SelectEnumInst>();
+  return seInst->getModule().getCaseIndex(seInst->getCase(idx).first);
+}
+
+bool BridgedInstruction::SelectEnumInst_hasDefault() const {
+  return getAs<swift::SelectEnumInst>()->hasDefault();
 }
 
 SwiftInt BridgedInstruction::SwitchEnumInst_getUniqueCaseForDefault() const {

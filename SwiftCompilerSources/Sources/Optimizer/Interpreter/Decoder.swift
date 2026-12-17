@@ -29,6 +29,7 @@ struct Edge {
 enum Op {
   // Values
   case integerLiteral(dst: Slot, value: IntValue)
+  case floatLiteral(dst: Slot, value: FloatValue)
   case stringLiteral(dst: Slot, bytes: [UInt8])
   case functionRef(dst: Slot, function: Function)
   /// `struct` and `tuple`.
@@ -37,13 +38,24 @@ enum Op {
   case extract(dst: Slot, source: Slot, field: Int)
   case enumValue(dst: Slot, caseIndex: Int, payload: Slot?)
   case uncheckedEnumData(dst: Slot, source: Slot, caseIndex: Int)
+  /// `select_enum`: the result for the source's case, or the default.
+  case selectEnum(dst: Slot, source: Slot, cases: [Int: Slot], defaultResult: Slot?)
   /// A metatype in the frame's generic context; substituted when executed.
   case metatype(dst: Slot, type: CanonicalType)
   case witnessMethod(dst: Slot, conformance: Conformance, member: DeclRef)
   case builtin(dst: Slot, op: BuiltinOp, arguments: [Slot])
+  case floatBuiltin(dst: Slot, op: FloatBuiltinOp, arguments: [Slot])
+  /// `getEnumTag`: the case index of an enum value, or of the enum at an
+  /// address.
+  case enumTag(dst: Slot, source: Slot)
+  /// `sizeof`, `strideof` and `alignof` of a type in the frame's generic
+  /// context, from IRGen's type layout.
+  case layout(dst: Slot, query: LayoutQuery, type: CanonicalType)
   /// Instructions that pass their operand on unchanged here: ownership
   /// (`copy_value`, `begin_borrow`, `move_value`), `begin_access`,
-  /// `init_existential_metatype`, and address casts.
+  /// `init_existential_metatype`, address casts, function conversions
+  /// (`thin_to_thick_function`, `convert_function`), and ownership-only
+  /// conversions (`unchecked_ownership`, `unchecked_ownership_conversion`).
   case forward(dst: Slot, source: Slot)
 
   // Memory
@@ -61,6 +73,12 @@ enum Op {
   // Calls and control flow
   case condFail(condition: Slot, message: String)
   case apply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap)
+  /// `try_apply`: like `apply`, but a return continues at `normal` with the
+  /// result as its argument, and a throw at `error`.
+  case tryApply(callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap,
+                normal: Int, error: Int)
+  case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
+                    substitutions: SubstitutionMap)
   case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
                   site: Instruction, substitutions: SubstitutionMap)
   case endApply(dst: Slot, token: Slot)
@@ -74,6 +92,9 @@ enum Op {
   /// destination blocks take no arguments.
   case switchEnumAddr(address: Slot, cases: [Int: Int], defaultBlock: Int?)
   case `return`(Slot)
+  /// `throw` with the error value, or `throw_addr` (nil) after the error was
+  /// written to the indirect error result.
+  case `throw`(Slot?)
   case unreachable
   /// Instructions without run-time effect here: debug info, the ends of
   /// accesses, borrows and lifetimes, and destroys of values (no classes yet).
@@ -82,6 +103,8 @@ enum Op {
   /// as a limitation of the interpreter when reached.
   case unsupported(String)
 }
+
+enum LayoutQuery { case size, stride, alignment }
 
 /// The builtins of `include/swift/AST/Builtins.def` the interpreter implements.
 enum BuiltinOp {
@@ -237,6 +260,12 @@ struct Decoder {
         return .unsupported("integer literal wider than 64 bits: `\(Engine.text(of: inst))`")
       }
       return .integerLiteral(dst: try slot(i), value: value)
+    case let i as FloatLiteralInst:
+      let width = i.type.canonicalType.builtinFloatWidth
+      guard width == 32 || width == 64 else {
+        return .unsupported("float literal of \(width) bits: `\(Engine.text(of: inst))`")
+      }
+      return .floatLiteral(dst: try slot(i), value: FloatValue(bits: i.bitPattern, width: width))
     case let i as StringLiteralInst:
       return .stringLiteral(dst: try slot(i), bytes: Array(i.value.string.utf8))
     case let i as FunctionRefInst:
@@ -253,17 +282,37 @@ struct Decoder {
       return .enumValue(dst: try slot(i), caseIndex: i.caseIndex, payload: try i.payload.map { try slot($0) })
     case let i as UncheckedEnumDataInst:
       return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
+    case let i as SelectEnumInst:
+      var cases: [Int: Slot] = [:]
+      for index in 0 ..< i.numCases {
+        cases[i.caseIndex(of: index)] = try slot(i.result(of: index))
+      }
+      return .selectEnum(dst: try slot(i), source: try slot(i.enumOperand.value), cases: cases,
+                         defaultResult: try i.defaultResult.map { try slot($0) })
     case let i as MetatypeInst:
       return .metatype(dst: try slot(i), type: i.type.canonicalType)
     case let i as WitnessMethodInst:
       return .witnessMethod(dst: try slot(i), conformance: i.conformance, member: i.member)
     case let i as BuiltinInst:
+      if i.id == .GetEnumTag {
+        return .enumTag(dst: try slot(i), source: try slot(i.arguments.first!))
+      }
+      if i.id == .Sizeof || i.id == .Strideof || i.id == .Alignof,
+         let type = i.substitutionMap.replacementTypes.first {
+        let query: LayoutQuery = i.id == .Sizeof ? .size : i.id == .Strideof ? .stride : .alignment
+        return .layout(dst: try slot(i), query: query, type: type.canonical)
+      }
+      if let op = floatBuiltinOp(i) {
+        return .floatBuiltin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
+      }
       guard let op = builtinOp(i) else {
         return .unsupported("builtin not implemented: \"\(i.name)\"")
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case is CopyValueInst, is BeginBorrowInst, is MoveValueInst, is BeginAccessInst,
-         is InitExistentialMetatypeInst, is UncheckedAddrCastInst:
+         is InitExistentialMetatypeInst, is UncheckedAddrCastInst,
+         is ThinToThickFunctionInst, is ConvertFunctionInst,
+         is UncheckedOwnershipInst, is UncheckedOwnershipConversionInst:
       let i = inst as! SingleValueInstruction
       return .forward(dst: try slot(i), source: try slot(i.operands[0].value))
 
@@ -308,6 +357,12 @@ struct Decoder {
     case let i as ApplyInst:
       return .apply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
                     site: i, substitutions: i.substitutionMap)
+    case let i as TryApplyInst:
+      return .tryApply(callee: try slot(i.callee), arguments: try slots(i.arguments), site: i,
+                       substitutions: i.substitutionMap, normal: i.normalBlock.index, error: i.errorBlock.index)
+    case let i as PartialApplyInst:
+      return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
+                           site: i, substitutions: i.substitutionMap)
     case let i as BeginApplyInst:
       if i.isCalleeAllocated { return nil }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
@@ -340,6 +395,10 @@ struct Decoder {
       return .switchEnum(source: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
     case let i as ReturnInst:
       return .return(try slot(i.returnedValue))
+    case let i as ThrowInst:
+      return .throw(try slot(i.thrownValue))
+    case is ThrowAddrInst:
+      return .throw(nil)
     case is UnreachableInst:
       return .unreachable
     case is DebugValueInst, is DebugStepInst, is EndAccessInst, is EndBorrowInst, is DestroyValueInst,
@@ -362,6 +421,56 @@ struct Decoder {
     }
     let shift = UInt64(64 - bitWidth)
     return IntValue(signed: Int64(bitPattern: word << shift) >> Int64(shift), width: 0)
+  }
+
+  /// The floating-point builtins, including the LLVM intrinsics that the
+  /// standard library calls by name (`int_round_FPIEEE64` and the like).
+  private func floatBuiltinOp(_ i: BuiltinInst) -> FloatBuiltinOp? {
+    let resultFloatWidth = i.type.canonicalType.builtinFloatWidth
+    let resultIntWidth = i.type.canonicalType.builtinIntegerWidth
+    let firstArgumentIsFloat = i.arguments.first?.type.canonicalType.isBuiltinFloat ?? false
+    switch i.id {
+    case .FAdd: return .binary(.add)
+    case .FSub: return .binary(.sub)
+    case .FMul: return .binary(.mul)
+    case .FDiv: return .binary(.div)
+    case .FRem: return .binary(.rem)
+    case .FNeg: return .negate
+    case .FCMP_OEQ: return .compare(.oeq)
+    case .FCMP_OGT: return .compare(.ogt)
+    case .FCMP_OGE: return .compare(.oge)
+    case .FCMP_OLT: return .compare(.olt)
+    case .FCMP_OLE: return .compare(.ole)
+    case .FCMP_ONE: return .compare(.one)
+    case .FCMP_ORD: return .compare(.ord)
+    case .FCMP_UEQ: return .compare(.ueq)
+    case .FCMP_UGT: return .compare(.ugt)
+    case .FCMP_UGE: return .compare(.uge)
+    case .FCMP_ULT: return .compare(.ult)
+    case .FCMP_ULE: return .compare(.ule)
+    case .FCMP_UNE: return .compare(.une)
+    case .FCMP_UNO: return .compare(.uno)
+    case .SIToFP: return resultFloatWidth > 0 ? .fromInteger(signed: true, width: resultFloatWidth) : nil
+    case .UIToFP: return resultFloatWidth > 0 ? .fromInteger(signed: false, width: resultFloatWidth) : nil
+    case .FPToSI: return resultIntWidth > 0 ? .toInteger(signed: true, width: resultIntWidth) : nil
+    case .FPToUI: return resultIntWidth > 0 ? .toInteger(signed: false, width: resultIntWidth) : nil
+    case .FPExt, .FPTrunc: return resultFloatWidth > 0 ? .resize(width: resultFloatWidth) : nil
+    case .BitCast:
+      if firstArgumentIsFloat && resultIntWidth > 0 { return .bitsToInteger(width: resultIntWidth) }
+      if !firstArgumentIsFloat && resultFloatWidth > 0 { return .bitsToFloat(width: resultFloatWidth) }
+      return nil
+    default:
+      break
+    }
+    guard firstArgumentIsFloat, resultFloatWidth > 0 else { return nil }
+    let name = i.name.string
+    for (prefix, rounding) in [("int_round_", FloatBuiltinOp.Rounding.round), ("int_rint_", .rint),
+                               ("int_trunc_", .trunc), ("int_ceil_", .ceil), ("int_floor_", .floor)] {
+      if name.hasPrefix(prefix) { return .rounding(rounding) }
+    }
+    if name.hasPrefix("int_fabs_") { return .absoluteValue }
+    if name.hasPrefix("int_sqrt_") { return .squareRoot }
+    return nil
   }
 
   private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {

@@ -23,6 +23,9 @@ final class Frame {
     /// A call: the return value goes to the caller's `resultSlot`, and the
     /// caller resumes after the call.
     case call(resultSlot: Slot)
+    /// A `try_apply`: a return continues the caller at its `normal` block, a
+    /// throw at its `error` block, each with the value as block argument.
+    case tryCall(normal: Int, error: Int)
     /// A coroutine started by `begin_apply`: its first `yield` writes the
     /// caller's yield slots and token, and the caller resumes.
     case coroutineStart(yieldSlots: [Slot], tokenSlot: Slot)
@@ -133,6 +136,8 @@ struct Engine {
       // Values
       case .integerLiteral(let dst, let value):
         frame.slots[dst] = .int(value)
+      case .floatLiteral(let dst, let value):
+        frame.slots[dst] = .float(value)
       case .stringLiteral(let dst, let bytes):
         let block = MemoryBlock(.bytes(bytes), kind: "string literal")
         frame.slots[dst] = .rawPointer(Pointer(address: Address(block), byteOffset: 0))
@@ -152,12 +157,47 @@ struct Engine {
           throw limitation("payload of case \(caseIndex) taken from \(frame.slots[source])")
         }
         frame.slots[dst] = payload
+      case .selectEnum(let dst, let source, let cases, let defaultResult):
+        guard case .enumCase(let caseIndex, _) = frame.slots[source] else {
+          throw limitation("select_enum on \(frame.slots[source])")
+        }
+        guard let result = cases[caseIndex] ?? defaultResult else {
+          throw limitation("select_enum has no result for case \(caseIndex)")
+        }
+        frame.slots[dst] = frame.slots[result]
       case .metatype(let dst, let type):
         frame.slots[dst] = .metatype(frame.substitute(type))
       case .witnessMethod(let dst, let conformance, let member):
         frame.slots[dst] = try witness(of: member, in: conformance, frame)
       case .builtin(let dst, let builtin, let arguments):
         frame.slots[dst] = try evaluate(builtin, arguments.map { frame.slots[$0] })
+      case .floatBuiltin(let dst, let builtin, let arguments):
+        do {
+          frame.slots[dst] = try Floats.evaluate(builtin, arguments.map { frame.slots[$0] })
+        } catch let error as BuiltinError {
+          throw programTrap(error.message)
+        }
+      case .enumTag(let dst, let source):
+        var value = frame.slots[source]
+        if case .address(let a) = value { value = try Memory.read(a) }
+        guard case .enumCase(let caseIndex, _) = value else {
+          throw limitation("getEnumTag of \(value)")
+        }
+        frame.slots[dst] = .int(IntValue(bits: UInt64(caseIndex), width: 32))
+      case .layout(let dst, let query, let type):
+        let concrete = frame.substitute(type)
+        let lowered = concrete.loweredType(in: frame.code.function)
+        let bridged = context.bridgedPassContext
+        let value: Int
+        switch query {
+        case .size: value = bridged.getStaticSize(lowered.bridged)
+        case .stride: value = bridged.getStaticStride(lowered.bridged)
+        case .alignment: value = bridged.getStaticAlignment(lowered.bridged)
+        }
+        guard value >= 0 else {
+          throw limitation("the layout of \(concrete) is not known statically")
+        }
+        frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: 64))
       case .forward(let dst, let source):
         frame.slots[dst] = frame.slots[source]
 
@@ -165,7 +205,11 @@ struct Engine {
       case .allocStack(let dst):
         frame.slots[dst] = .address(Address(MemoryBlock(kind: "stack allocation")))
       case .deallocStack(let address):
-        try toAddress(frame.slots[address]).block.isLive = false
+        // An on-stack closure (partial_apply [on_stack]) is deallocated too;
+        // it holds no interpreter memory.
+        if case .address(let a) = frame.slots[address] {
+          a.block.isLive = false
+        }
       case .allocGlobal(let global):
         globals[global] = MemoryBlock(kind: "global @\(global.name)")
       case .globalAddr(let dst, let global):
@@ -207,6 +251,20 @@ struct Engine {
         } else {
           continue  // The callee's frame runs; the caller resumes after it returns.
         }
+      case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
+        try countStep()
+        let values = arguments.map { frame.slots[$0] }
+        if let result = try call(frame.slots[callee], values, site: site, substitutions, frame,
+                                 continuation: .tryCall(normal: normal, error: error)) {
+          enter(block: normal, argument: result, in: frame)
+        }
+        continue
+      case .partialApply(let dst, let callee, let arguments, let site, let substitutions):
+        frame.slots[dst] = .closure(InterpClosure(
+          callee: frame.slots[callee], captured: arguments.map { frame.slots[$0] },
+          substitutions: frame.substitutions.isEmpty || substitutions.isEmpty
+            ? substitutions : substitutions.substitute(with: frame.substitutions),
+          site: site))
       case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
         try countStep()
         let values = arguments.map { frame.slots[$0] }
@@ -291,9 +349,22 @@ struct Engine {
           let caller = frames.last!
           caller.slots[resultSlot] = value
           caller.index += 1
+        case .tryCall(let normal, _):
+          enter(block: normal, argument: value, in: frames.last!)
         case .coroutineStart, .coroutineAborted:
           throw limitation("a coroutine returned without yielding")
         }
+        continue
+      case .throw(let slot):
+        try countStep()
+        let error = slot.map { frame.slots[$0] }
+        guard case .tryCall(_, let errorBlock) = frame.continuation else {
+          // Only try_apply calls a function that can throw: a throw elsewhere
+          // means the program let an error escape main.
+          throw programTrap("an error was thrown and not caught")
+        }
+        frames.removeLast()
+        enter(block: errorBlock, argument: error, in: frames.last!)
         continue
       case .unreachable:
         throw programTrap("unreachable executed")
@@ -305,6 +376,17 @@ struct Engine {
       frame.index += 1
     }
     fatalError("the interpreter's frame stack emptied without a return")
+  }
+
+  /// Continues `frame` at `block`, whose single argument, if it has one,
+  /// receives `argument` (the result of a `try_apply`, or its error).
+  private func enter(block: Int, argument: InterpValue?, in frame: Frame) {
+    let parameters = frame.code.blockArguments[block]
+    if let argument, parameters.count == 1 {
+      frame.slots[parameters[0]] = argument
+    }
+    frame.block = block
+    frame.index = 0
   }
 
   /// Takes a branch. Block arguments are a parallel copy: every source slot is
@@ -327,16 +409,27 @@ struct Engine {
                              continuation: Frame.Continuation) throws -> InterpValue? {
     let substitutions = caller.substitutions.isEmpty || siteSubstitutions.isEmpty
       ? siteSubstitutions : siteSubstitutions.substitute(with: caller.substitutions)
+    var arguments = arguments
+    var target = callee
+    var targetSite = site
+    var targetSubstitutions = substitutions
+    if case .closure(let closure) = callee {
+      // The closure's captures are the callee's last arguments.
+      arguments += closure.captured
+      target = closure.callee
+      targetSite = closure.site
+      targetSubstitutions = closure.substitutions
+    }
     let function: Function
     let calleeSubstitutions: SubstitutionMap
-    switch callee {
+    switch target {
     case .function(let f):
       function = f
-      calleeSubstitutions = substitutions
+      calleeSubstitutions = targetSubstitutions
     case .witness(let f, let conformance):
       function = f
       calleeSubstitutions = context.getWitnessMethodSubstitutions(
-        applySite: site, witness: f, conformance: conformance, originalSubstitutions: substitutions)
+        applySite: targetSite, witness: f, conformance: conformance, originalSubstitutions: targetSubstitutions)
     default:
       throw limitation("call of a callee that is not a function: \(callee)")
     }
@@ -528,6 +621,13 @@ struct Engine {
     let start = body.firstIndex(where: { $0 != " " }) ?? body.endIndex
     let last = body.lastIndex(where: { $0 != " " }).map { body.index(after: $0) } ?? start
     return String(body[start..<max(start, last)])
+  }
+
+  /// The minimum platform version the program is compiled for.
+  var deploymentTarget: (Int, Int, Int) {
+    let bridged = context.bridgedPassContext
+    return (bridged.getMinPlatformVersionComponent(0), bridged.getMinPlatformVersionComponent(1),
+            bridged.getMinPlatformVersionComponent(2))
   }
 
   mutating func write(byte: UInt8) {

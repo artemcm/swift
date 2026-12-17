@@ -166,6 +166,8 @@ extension TypeProperties {
   public var builtinIntegerWidth: Int { rawType.bridged.getBuiltinIntegerWidth() }
 
   public var isBuiltinFloat: Bool { rawType.bridged.isBuiltinFloat() }
+  /// The width in bits of a `Builtin.FPIEEE<n>` type; 0 for other types.
+  public var builtinFloatWidth: Int { rawType.bridged.getBuiltinFloatWidth() }
   public var isBuiltinVector: Bool { rawType.bridged.isBuiltinVector() }
   public var isBuiltinFixedArray: Bool { rawType.bridged.isBuiltinFixedArray() }
   public var isBuiltinBridgeObject: Bool { rawType.bridged.isBuiltinBridgeObject() }

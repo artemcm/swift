@@ -131,6 +131,12 @@ SwiftInt BridgedASTType::getBuiltinIntegerWidth() const {
   return 0;
 }
 
+SwiftInt BridgedASTType::getBuiltinFloatWidth() const {
+  if (auto *floatTy = unbridged()->getAs<BuiltinFloatType>())
+    return floatTy->getBitWidth();
+  return 0;
+}
+
 //===----------------------------------------------------------------------===//
 // MARK: Conformance
 //===----------------------------------------------------------------------===//

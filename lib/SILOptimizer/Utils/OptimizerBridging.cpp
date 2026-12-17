@@ -197,6 +197,18 @@ BridgedSubstitutionMap BridgedPassContext::getWitnessMethodSubstitutions(
       conformance.unbridged(), origSubs.unbridged());
 }
 
+SwiftInt BridgedPassContext::getMinPlatformVersionComponent(SwiftInt index) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  llvm::VersionTuple version =
+      mod->getASTContext().LangOpts.getMinPlatformVersion();
+  switch (index) {
+  case 0: return version.getMajor();
+  case 1: return version.getMinor().value_or(0);
+  case 2: return version.getSubminor().value_or(0);
+  default: return 0;
+  }
+}
+
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {
   irgen::IRGenModule *IGM = invocation->getIRGenModule();
   if (!IGM)
