@@ -8181,7 +8181,7 @@ bool SILParserState::parseDeclSILStage(Parser &P) {
 static std::optional<VarDecl *> lookupGlobalDecl(Identifier GlobalName,
                                                  SILLinkage GlobalLinkage,
                                                  SILType GlobalType,
-                                                 Parser &P) {
+                                                 SILModule &M, Parser &P) {
   // Create a set of DemangleOptions to produce the global variable's
   // identifier, which is used as a search key in the declaration context.
   Demangle::DemangleOptions demangleOpts;
@@ -8205,9 +8205,13 @@ static std::optional<VarDecl *> lookupGlobalDecl(Identifier GlobalName,
   // doesn't matter which declaration we use).
   for (ValueDecl *ValDecl : CurModuleResults) {
     auto *VD = cast<VarDecl>(ValDecl);
-    CanType DeclTy = VD->getTypeInContext()->getCanonicalType();
-    if (DeclTy == GlobalType.getASTType()
-        && getDeclSILLinkage(VD) == GlobalLinkage) {
+    if (getDeclSILLinkage(VD) != GlobalLinkage)
+      continue;
+    // A sil_global has the lowered type of its declaration, as SILGen gives
+    // it; that differs from the formal type for a function type, for example.
+    CanType GlobalTy = GlobalType.getASTType();
+    if (M.Types.getLoweredTypeOfGlobal(VD) == GlobalTy ||
+        VD->getTypeInContext()->getCanonicalType() == GlobalTy) {
       return VD;
     }
   }
@@ -8257,7 +8261,7 @@ bool SILParserState::parseSILGlobal(Parser &P) {
 
   // Lookup the global variable declaration for this sil_global.
   auto VD =
-      lookupGlobalDecl(GlobalName, GlobalLinkage.value(), GlobalType, P);
+      lookupGlobalDecl(GlobalName, GlobalLinkage.value(), GlobalType, M, P);
   if (!VD) {
     P.diagnose(NameLoc, diag::sil_global_variable_not_found, GlobalName);
     return true;
