@@ -1,0 +1,174 @@
+# Checks that the SIL interpreter stays strictly safe Swift 6.
+#
+# The compiler enforces most of it: SwiftCompilerSources/Sources/SILInterpreter
+# compiles with -strict-memory-safety in the Swift 6 language mode and with
+# -warnings-as-errors. This script checks what the compiler allows:
+#
+#   1. The sources acknowledge no unsafety and use no escape hatch: no
+#      `unsafe` or `@unsafe`, `@unchecked Sendable`, `nonisolated(unsafe)`,
+#      `try!`, `as!`, `String(format:)`, unsafe pointers, or `unsafeBitCast`.
+#   2. They import only the modules below the interpreter, plus SILBridging in
+#      Decoder.swift alone, and name no bridging type (`Bridged...`).
+#   3. The two builds agree: the SWIFT_FLAGS of the module's CMakeLists.txt
+#      and the `silInterpreterSettings` of SwiftCompilerSources/Package.swift
+#      give the same compiler flags, and those include every required one.
+#
+# Usage: safety_audit.py SWIFT_SOURCE_ROOT
+# Prints "safety audit: clean", or each violation, and exits 1.
+
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1]) / "SwiftCompilerSources"
+module = root / "Sources" / "SILInterpreter"
+
+# The settings RemotePi's packages use, as swiftc flags.
+REQUIRED_FLAGS = [
+    ("-swift-version", "6"),
+    ("-strict-memory-safety",),
+    ("-enable-upcoming-feature", "NonisolatedNonsendingByDefault"),
+    ("-enable-upcoming-feature", "ExistentialAny"),
+    ("-enable-upcoming-feature", "MemberImportVisibility"),
+    ("-enable-upcoming-feature", "InternalImportsByDefault"),
+    ("-enable-upcoming-feature", "InferIsolatedConformances"),
+    ("-default-isolation", "nonisolated"),
+    ("-warnings-as-errors",),
+    ("-Werror", "OperatorCausesAllocation"),
+]
+
+FORBIDDEN = [
+    (r"\bunsafe\b", "`unsafe` or `@unsafe`"),
+    (r"@unchecked\b", "`@unchecked`"),
+    (r"\btry!", "`try!`"),
+    (r"\bas!", "`as!`"),
+    (r"String\(\s*format:", "`String(format:)`"),
+    (r"\bUnsafe\w*Pointer\b", "an unsafe pointer type"),
+    (r"\bunsafeBitCast\b", "`unsafeBitCast`"),
+    (r"\bBridged\w*", "a bridging type"),
+]
+
+ALLOWED_IMPORTS = {"Basic", "AST", "SIL"}
+BRIDGING_IMPORTS = {"Decoder.swift": {"SILBridging"}}
+
+violations = []
+
+
+def code_only(text):
+    """The text with comments and string literals blanked, line by line."""
+    out = []
+    in_block = 0
+    for line in text.split("\n"):
+        result = []
+        i = 0
+        while i < len(line):
+            if in_block:
+                if line.startswith("*/", i):
+                    in_block -= 1
+                    i += 2
+                elif line.startswith("/*", i):
+                    in_block += 1
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if line.startswith("//", i):
+                break
+            if line.startswith("/*", i):
+                in_block += 1
+                i += 2
+                continue
+            if line[i] == '"':
+                # Skip the literal, honoring escapes; interpolations are
+                # skipped with it, which only hides code from the check.
+                i += 1
+                while i < len(line) and line[i] != '"':
+                    i += 2 if line[i] == "\\" else 1
+                i += 1
+                result.append('""')
+                continue
+            result.append(line[i])
+            i += 1
+        out.append("".join(result))
+    return out
+
+
+# 1 and 2: the sources.
+for path in sorted(module.glob("*.swift")):
+    for number, line in enumerate(code_only(path.read_text()), start=1):
+        where = f"{path.name}:{number}"
+        for pattern, what in FORBIDDEN:
+            if re.search(pattern, line):
+                violations.append(f"{where}: {what}")
+        m = re.match(r"\s*(?:(?:public|package|internal|private|fileprivate)\s+)?"
+                     r"(?:@\w+\s+)*import\s+(?:\w+\s+)?(\w+)", line)
+        if m:
+            name = m.group(1)
+            allowed = ALLOWED_IMPORTS | BRIDGING_IMPORTS.get(path.name, set())
+            if name not in allowed:
+                violations.append(f"{where}: import of {name}")
+
+# 3: the two builds' settings.
+def flags_of_cmake():
+    text = "\n".join(line.split("#")[0]
+                     for line in (module / "CMakeLists.txt").read_text().split("\n"))
+    m = re.search(r"\bSWIFT_FLAGS\s+(.*?)\)", text, re.S)
+    if not m:
+        violations.append("CMakeLists.txt: no SWIFT_FLAGS")
+        return []
+    words = m.group(1).split()
+    flags = []
+    with_value = {"-swift-version", "-enable-upcoming-feature", "-default-isolation", "-Werror"}
+    i = 0
+    while i < len(words):
+        if words[i] in with_value and i + 1 < len(words):
+            flags.append((words[i], words[i + 1]))
+            i += 2
+        else:
+            flags.append((words[i],))
+            i += 1
+    return flags
+
+
+def flags_of_package():
+    text = (root / "Package.swift").read_text()
+    m = re.search(r"let silInterpreterSettings: \[SwiftSetting\] = \[(.*?)\n\]", text, re.S)
+    if not m:
+        violations.append("Package.swift: no silInterpreterSettings")
+        return []
+    flags = []
+    for setting in re.findall(r"\.\w+\([^)]*\)", m.group(1)):
+        patterns = [
+            (r'\.swiftLanguageMode\(\.v(\d+)\)', lambda g: ("-swift-version", g[0])),
+            (r'\.strictMemorySafety\(\)', lambda g: ("-strict-memory-safety",)),
+            (r'\.enableUpcomingFeature\("(\w+)"\)', lambda g: ("-enable-upcoming-feature", g[0])),
+            (r'\.defaultIsolation\(nil\)', lambda g: ("-default-isolation", "nonisolated")),
+            (r'\.defaultIsolation\(MainActor\.self\)', lambda g: ("-default-isolation", "MainActor")),
+            (r'\.treatAllWarnings\(as: \.error\)', lambda g: ("-warnings-as-errors",)),
+            (r'\.treatWarning\("(\w+)", as: \.error\)', lambda g: ("-Werror", g[0])),
+        ]
+        for pattern, flag in patterns:
+            mm = re.fullmatch(pattern, setting)
+            if mm:
+                flags.append(flag(mm.groups()))
+                break
+        else:
+            violations.append(f"Package.swift: setting without a known flag: {setting}")
+    return flags
+
+
+cmake = flags_of_cmake()
+package = flags_of_package()
+for flag in sorted(set(cmake) - set(package)):
+    violations.append(f"only in CMakeLists.txt: {' '.join(flag)}")
+for flag in sorted(set(package) - set(cmake)):
+    violations.append(f"only in Package.swift: {' '.join(flag)}")
+for flag in REQUIRED_FLAGS:
+    if flag not in cmake and flag not in package:
+        violations.append(f"in neither build: {' '.join(flag)}")
+
+if violations:
+    for v in violations:
+        print(f"safety audit: {v}")
+    sys.exit(1)
+print("safety audit: clean")
