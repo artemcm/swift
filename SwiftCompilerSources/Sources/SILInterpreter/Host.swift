@@ -1,0 +1,46 @@
+//===--- Host.swift - What the SIL interpreter needs from the compiler ----===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2014 - 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+import AST
+import SIL
+
+/// The compiler services the interpreter uses, and the only way it reaches
+/// the compiler beyond reading SIL. Whoever runs the interpreter (today the
+/// `sil-interpreter` module pass) implements it. Nothing in this module
+/// depends on passes or pass contexts.
+public protocol InterpreterHost {
+  /// Makes `function`'s body available, deserializing it from its module if
+  /// needed. Returns false if it has no body to give.
+  func loadBody(of function: Function) -> Bool
+
+  /// The witness table of a root conformance, deserialized if needed.
+  func loadWitnessTable(for conformance: Conformance) -> WitnessTable?
+
+  /// The substitutions for calling `witness` for `conformance` from
+  /// `applySite`, where the apply site's own substitutions are replaced by
+  /// `original` (already substituted with the caller's generic arguments).
+  func witnessSubstitutions(applySite: Instruction, witness: Function, conformance: Conformance,
+                            original: SubstitutionMap) -> SubstitutionMap
+
+  /// The size, stride, or alignment in bytes of a lowered type, as IRGen lays
+  /// it out; nil if it is not known statically.
+  func layout(_ query: LayoutQuery, of type: SIL.`Type`) -> Int?
+
+  /// The minimum platform version the program is compiled for (major, minor,
+  /// patch); zeros if there is none.
+  var deploymentTarget: (Int, Int, Int) { get }
+}
+
+/// A question about a type's layout.
+public enum LayoutQuery {
+  case size, stride, alignment
+}

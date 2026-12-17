@@ -64,7 +64,7 @@ let package = Package(
     .library(
       name: "swiftCompilerModules",
       type: .static,
-      targets: ["Basic", "AST", "SIL", "Optimizer"]),
+      targets: ["Basic", "AST", "SIL", "SILInterpreter", "Optimizer"]),
   ],
   dependencies: [
   ],
@@ -81,8 +81,11 @@ let package = Package(
       name: "SIL",
       dependencies: ["Basic", "AST"]),
     .compilerModuleTarget(
-      name: "Optimizer",
+      name: "SILInterpreter",
       dependencies: ["Basic", "AST", "SIL"]),
+    .compilerModuleTarget(
+      name: "Optimizer",
+      dependencies: ["Basic", "AST", "SIL", "SILInterpreter"]),
   ],
   cxxLanguageStandard: .cxx17
 )

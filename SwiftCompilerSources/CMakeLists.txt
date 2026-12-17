@@ -20,7 +20,7 @@ function(add_swift_compiler_module module)
   cmake_parse_arguments(ALSM
                         ""
                         ""
-                        "DEPENDS;SOURCES"
+                        "DEPENDS;SOURCES;SWIFT_FLAGS"
                         ${ARGN})
   set(raw_sources ${ALSM_SOURCES} ${ALSM_UNPARSED_ARGUMENTS})
 
@@ -37,6 +37,8 @@ function(add_swift_compiler_module module)
 
   set_property(TARGET ${target_name} PROPERTY module_name ${module})
   set_property(TARGET ${target_name} PROPERTY module_depends ${ALSM_DEPENDS})
+  # Compiler flags for this module only, after the ones all modules share.
+  set_property(TARGET ${target_name} PROPERTY module_swift_flags "${ALSM_SWIFT_FLAGS}")
 
   get_property(modules GLOBAL PROPERTY swift_compiler_modules)
   set_property(GLOBAL PROPERTY swift_compiler_modules ${modules} ${module})
@@ -287,6 +289,10 @@ function(add_swift_compiler_modules_library name)
     get_target_property(module ${module_target} "module_name")
     get_target_property(sources ${module_target} SOURCES)
     get_target_property(dependencies ${module_target} "module_depends")
+    get_target_property(module_swift_flags ${module_target} "module_swift_flags")
+    if(NOT module_swift_flags)
+      set(module_swift_flags)
+    endif()
     set(deps, "")
     if (dependencies)
       foreach(dep_module ${dependencies})
@@ -339,7 +345,7 @@ function(add_swift_compiler_modules_library name)
         "-module-name" ${module} "-emit-module"
         "-emit-module-path" "${build_dir}/${module}.swiftmodule"
         "-parse-as-library" ${sources}
-        "-wmo" ${swift_compile_options}
+        "-wmo" ${swift_compile_options} ${module_swift_flags}
         ${c_include_paths_args}
         # Generated swift modules.
         "-I" "${build_dir}"

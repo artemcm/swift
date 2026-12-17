@@ -1,4 +1,4 @@
-//===--- SILInterpreter.swift - Interpret a module's main function -------===//
+//===--- SILInterpreterPass.swift - Interpret a module's main function ---===//
 //
 // This source file is part of the Swift.org open source project
 //
@@ -12,6 +12,8 @@
 
 import AST
 import SIL
+import SILInterpreter
+import OptimizerBridging
 
 /// Runs the module's `main` function by interpreting its SIL. What the program
 /// writes goes to stdout. A trap of the program is diagnosed as an error at
@@ -29,6 +31,9 @@ import SIL
 /// The interpreter expects canonical OSSA: the module after the mandatory
 /// pipeline, before ownership lowering. It does not modify the module, apart
 /// from deserializing bodies it calls.
+///
+/// The pass is only a driver: the interpreter is the `SILInterpreter` module,
+/// and this pass gives it the compiler services it needs (`PassHost`).
 let silInterpreter = ModulePass(name: "sil-interpreter") {
   (context: ModulePassContext) in
 
@@ -45,11 +50,9 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
 
   // `main`'s arguments (argc and argv for a program) are not modelled yet:
   // the program may pass them on, but any use of them traps.
-  let arguments = main.arguments.enumerated().map {
-    InterpValue.opaque("argument \($0.offset) of main")
-  }
-  var engine = Engine(context: context, assertConfiguration: assertConfiguration)
-  let outcome = engine.run(main, arguments: arguments)
+  let arguments = main.arguments.indices.map { "argument \($0) of main" }
+  var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration)
+  let outcome = engine.run(main, opaqueArguments: arguments)
 
   // The program's output first, so that it comes before any diagnostic.
   let output = String(decoding: engine.output, as: UTF8.self)
@@ -57,19 +60,19 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
 
   let status: Int?
   switch outcome {
-  case .returned(let value):
-    status = value.unwrappedInt.map { Int($0.signed) } ?? 0
+  case .returned(let integer, let description):
+    status = integer ?? 0
     if !context.options.interpretSIL {
-      let shown = value.unwrappedInt.map { String($0.signed) } ?? value.description
+      let shown = integer.map { String($0) } ?? description
       print((output.isEmpty || output.hasSuffix("\n") ? "" : "\n")
             + "sil-interpreter: main returned \(shown)")
     }
-  case .trapped(let trap):
+  case .stopped(let stop):
     // A trap of the program ends it with the status of a native trap; a
     // limitation of the interpreter means the program did not run to its
     // end, so there is no status and the frontend fails.
-    status = trap.isProgramTrap ? 133 : nil
-    diagnose(trap, context)
+    status = stop.isProgramTrap ? 133 : nil
+    diagnose(stop, context)
   }
   if context.options.interpretSIL, let status {
     context.bridgedPassContext.setInterpretedProgramExitStatus(status)
@@ -80,10 +83,10 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
 private let innerFramesShown = 8
 private let outerFramesShown = 2
 
-private func diagnose(_ trap: Trap, _ context: ModulePassContext) {
+private func diagnose(_ stop: Stop, _ context: ModulePassContext) {
   let diags = context.diagnosticEngine
-  let frames = trap.backtrace
-  diags.diagnose(trap.isProgramTrap ? .sil_interpreter_trap : .sil_interpreter_unsupported, trap.message,
+  let frames = stop.backtrace
+  diags.diagnose(stop.isProgramTrap ? .sil_interpreter_trap : .sil_interpreter_unsupported, stop.message,
                  at: frames.first.flatMap { position(of: $0.instruction, diags) })
   for (depth, frame) in frames.enumerated() {
     let elided = frames.count - innerFramesShown - outerFramesShown
@@ -109,4 +112,40 @@ private func name(of function: Function) -> String {
 
 private func position(of inst: Instruction, _ diags: DiagnosticEngine) -> SourceLoc? {
   inst.location.getSourceLocation(diagnosticEngine: diags)
+}
+
+/// The compiler services of `InterpreterHost`, from the pass's context.
+private struct PassHost: InterpreterHost {
+  let context: ModulePassContext
+
+  func loadBody(of function: Function) -> Bool {
+    context.loadFunction(function: function, loadCalleesRecursively: false)
+  }
+
+  func loadWitnessTable(for conformance: Conformance) -> WitnessTable? {
+    context.loadWitnessTable(for: conformance)
+  }
+
+  func witnessSubstitutions(applySite: Instruction, witness: Function, conformance: Conformance,
+                            original: SubstitutionMap) -> SubstitutionMap {
+    context.getWitnessMethodSubstitutions(applySite: applySite, witness: witness, conformance: conformance,
+                                          originalSubstitutions: original)
+  }
+
+  func layout(_ query: LayoutQuery, of type: Type) -> Int? {
+    let bridged = context.bridgedPassContext
+    let value: Int
+    switch query {
+    case .size: value = bridged.getStaticSize(type.bridged)
+    case .stride: value = bridged.getStaticStride(type.bridged)
+    case .alignment: value = bridged.getStaticAlignment(type.bridged)
+    }
+    return value >= 0 ? value : nil
+  }
+
+  var deploymentTarget: (Int, Int, Int) {
+    let bridged = context.bridgedPassContext
+    return (bridged.getMinPlatformVersionComponent(0), bridged.getMinPlatformVersionComponent(1),
+            bridged.getMinPlatformVersionComponent(2))
+  }
 }

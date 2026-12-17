@@ -13,6 +13,7 @@ swift_compiler_sources(Optimizer
   FunctionSignatureOptimization.swift
   MandatoryPerformanceOptimizations.swift
   ReadOnlyGlobalVariables.swift
+  SILInterpreterPass.swift
   StackProtection.swift
   WitnessTableSpecialization.swift
 )

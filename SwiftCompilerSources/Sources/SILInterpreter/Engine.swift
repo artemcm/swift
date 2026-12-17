@@ -63,28 +63,41 @@ final class Frame {
   }
 }
 
-/// One frame of a trap's backtrace: the function and the instruction it was
-/// executing (for a caller, the call).
-struct TrapFrame {
-  let function: Function
-  let instruction: Instruction
-}
-
-/// Why execution stopped before `main` returned.
+/// Why execution stops early, as thrown inside the engine. The frames are
+/// not part of it: `Engine.run` reads them from the frame stack where it
+/// catches the error, which is the stack the error was thrown from.
 struct Trap: Error {
   /// True for a trap of the program itself (`cond_fail`, `unreachable`, a
   /// fatal error, undefined behaviour in a builtin); false when the program
   /// does something the interpreter cannot interpret yet.
   let isProgramTrap: Bool
   let message: String
-  /// Innermost frame first.
-  let backtrace: [TrapFrame]
 }
 
-/// The result of interpreting a program.
-enum Outcome {
-  case returned(InterpValue)
-  case trapped(Trap)
+/// One frame of a stop's backtrace: the function and the instruction it was
+/// executing (for a caller, the call).
+public struct StopFrame {
+  public let function: Function
+  public let instruction: Instruction
+}
+
+/// Why a run stopped before the function returned.
+public struct Stop {
+  /// True for a trap of the program itself; false when the program does
+  /// something the interpreter cannot interpret yet, or a limit is reached.
+  public let isProgramTrap: Bool
+  public let message: String
+  /// Innermost frame first.
+  public let backtrace: [StopFrame]
+}
+
+/// The result of interpreting a function.
+public enum Outcome {
+  /// The function returned. `integer` is the value as a signed integer, if
+  /// it is one or a struct around one (`Int32`); `description` is the value
+  /// as text.
+  case returned(integer: Int?, description: String)
+  case stopped(Stop)
 }
 
 /// Limits that stop a run which would not end, with a backtrace.
@@ -97,8 +110,8 @@ struct Limits {
 /// Interprets SIL functions. A function without a body is answered by the
 /// shim table (`Shims.swift`), or deserialized from its module; if neither
 /// works, the call stops the run.
-struct Engine {
-  private let context: ModulePassContext
+public struct Engine {
+  private let host: any InterpreterHost
   private var decoded: [Function: DecodedFunction] = [:]
   private var frames: [Frame] = []
   private var globals: [GlobalVariable: MemoryBlock] = [:]
@@ -106,25 +119,39 @@ struct Engine {
   private let limits: Limits
   private let assertConfiguration: Int
   /// Bytes the program wrote through `putchar`.
-  private(set) var output: [UInt8] = []
+  public private(set) var output: [UInt8] = []
 
-  init(context: ModulePassContext, limits: Limits = Limits(), assertConfiguration: Int) {
-    self.context = context
-    self.limits = limits
+  /// `assertConfiguration` is the value of the `assert_configuration`
+  /// builtin: 0 for debug, 1 for release, 2 for unchecked.
+  public init(host: any InterpreterHost, assertConfiguration: Int) {
+    self.host = host
+    self.limits = Limits()
     self.assertConfiguration = assertConfiguration
   }
 
-  mutating func run(_ function: Function, arguments: [InterpValue]) -> Outcome {
+  /// Interprets `function`. Its arguments are values the interpreter cannot
+  /// look into, one per description: the program may pass them on, but any
+  /// other use stops the run.
+  public mutating func run(_ function: Function, opaqueArguments: [String]) -> Outcome {
     do {
-      try push(function, arguments: arguments, substitutions: SubstitutionMap(), continuation: .entry)
-      return .returned(try loop())
+      try push(function, arguments: opaqueArguments.map { .opaque($0) },
+               substitutions: SubstitutionMap(), continuation: .entry)
+      let value = try loop()
+      return .returned(integer: value.unwrappedInt.map { Int($0.signed) }, description: value.description)
     } catch let trap as Trap {
-      return .trapped(trap)
+      return .stopped(stop(trap))
     } catch let error as MemoryError {
-      return .trapped(limitation(error.message))
+      return .stopped(stop(limitation(error.message)))
     } catch {
-      return .trapped(limitation("\(error)"))
+      return .stopped(stop(limitation("\(error)")))
     }
+  }
+
+  private func stop(_ trap: Trap) -> Stop {
+    Stop(isProgramTrap: trap.isProgramTrap, message: trap.message,
+         backtrace: frames.reversed().map {
+           StopFrame(function: $0.code.function, instruction: $0.currentInstruction)
+         })
   }
 
   // MARK: - The loop
@@ -187,14 +214,7 @@ struct Engine {
       case .layout(let dst, let query, let type):
         let concrete = frame.substitute(type)
         let lowered = concrete.loweredType(in: frame.code.function)
-        let bridged = context.bridgedPassContext
-        let value: Int
-        switch query {
-        case .size: value = bridged.getStaticSize(lowered.bridged)
-        case .stride: value = bridged.getStaticStride(lowered.bridged)
-        case .alignment: value = bridged.getStaticAlignment(lowered.bridged)
-        }
-        guard value >= 0 else {
+        guard let value = host.layout(query, of: lowered) else {
           throw limitation("the layout of \(concrete) is not known statically")
         }
         frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: 64))
@@ -428,8 +448,8 @@ struct Engine {
       calleeSubstitutions = targetSubstitutions
     case .witness(let f, let conformance):
       function = f
-      calleeSubstitutions = context.getWitnessMethodSubstitutions(
-        applySite: targetSite, witness: f, conformance: conformance, originalSubstitutions: targetSubstitutions)
+      calleeSubstitutions = host.witnessSubstitutions(
+        applySite: targetSite, witness: f, conformance: conformance, original: targetSubstitutions)
     default:
       throw limitation("call of a callee that is not a function: \(callee)")
     }
@@ -437,7 +457,7 @@ struct Engine {
       if let shim = Shims.lookup(function) {
         return try shim(&self, arguments)
       }
-      if !context.loadFunction(function: function, loadCalleesRecursively: false) {
+      if !host.loadBody(of: function) {
         if function.isProgramTerminationPoint {
           throw programTrap("call to @\(function.name), which ends the program")
         }
@@ -504,7 +524,7 @@ struct Engine {
     }
     // Witness tables belong to root conformances; a specialized conformance
     // such as `Range<Int>: Collection` keeps its substitutions for the call.
-    guard let table = context.loadWitnessTable(for: concrete.rootConformance) else {
+    guard let table = host.loadWitnessTable(for: concrete.rootConformance) else {
       throw limitation("no witness table for \(concrete)")
     }
     for entry in table.entries {
@@ -596,17 +616,11 @@ struct Engine {
   }
 
   func programTrap(_ message: String) -> Trap {
-    Trap(isProgramTrap: true, message: message, backtrace: backtrace())
+    Trap(isProgramTrap: true, message: message)
   }
 
   func limitation(_ message: String) -> Trap {
-    Trap(isProgramTrap: false, message: message, backtrace: backtrace())
-  }
-
-  private func backtrace() -> [TrapFrame] {
-    frames.reversed().map {
-      TrapFrame(function: $0.code.function, instruction: $0.currentInstruction)
-    }
+    Trap(isProgramTrap: false, message: message)
   }
 
   /// An instruction as SIL text: its first line, without the trailing
@@ -624,11 +638,7 @@ struct Engine {
   }
 
   /// The minimum platform version the program is compiled for.
-  var deploymentTarget: (Int, Int, Int) {
-    let bridged = context.bridgedPassContext
-    return (bridged.getMinPlatformVersionComponent(0), bridged.getMinPlatformVersionComponent(1),
-            bridged.getMinPlatformVersionComponent(2))
-  }
+  var deploymentTarget: (Int, Int, Int) { host.deploymentTarget }
 
   mutating func write(byte: UInt8) {
     output.append(byte)

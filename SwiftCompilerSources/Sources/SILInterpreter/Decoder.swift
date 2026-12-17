@@ -104,7 +104,6 @@ enum Op {
   case unsupported(String)
 }
 
-enum LayoutQuery { case size, stride, alignment }
 
 /// The builtins of `include/swift/AST/Builtins.def` the interpreter implements.
 enum BuiltinOp {
