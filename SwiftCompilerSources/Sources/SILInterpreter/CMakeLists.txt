@@ -35,5 +35,8 @@ add_swift_compiler_module(SILInterpreter
     -enable-upcoming-feature InferIsolatedConformances
     -default-isolation nonisolated
     -warnings-as-errors
-    -Werror OperatorCausesAllocation
+  # Defined by some compilers only (it is not in DiagnosticGroups.def), so
+  # passed only to a compiler that knows it; Package.swift leaves it out.
+  WARNING_GROUPS_AS_ERRORS_IF_KNOWN
+    OperatorCausesAllocation
 )

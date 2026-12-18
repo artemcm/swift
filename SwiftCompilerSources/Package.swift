@@ -56,7 +56,8 @@ private extension Target {
 }
 
 /// The SIL interpreter compiles as strictly safe Swift 6, unlike the other
-/// compiler modules. Keep these and SWIFT_FLAGS in
+/// compiler modules. (These settings need tools version 6.2, which is also
+/// the oldest host Swift the CMake build accepts.) Keep these and SWIFT_FLAGS in
 /// Sources/SILInterpreter/CMakeLists.txt the same;
 /// test/SILOptimizer/interpreter/safety_audit.test checks that they are.
 let silInterpreterSettings: [SwiftSetting] = [
@@ -69,7 +70,9 @@ let silInterpreterSettings: [SwiftSetting] = [
   .enableUpcomingFeature("InferIsolatedConformances"),
   .defaultIsolation(nil),
   .treatAllWarnings(as: .error),
-  .treatWarning("OperatorCausesAllocation", as: .error),
+  // CMake also passes `-Werror OperatorCausesAllocation` when the compiler
+  // defines that group. Not every compiler does, and with warnings as errors
+  // an unknown group fails the build, so the package leaves it out.
 ]
 
 let package = Package(

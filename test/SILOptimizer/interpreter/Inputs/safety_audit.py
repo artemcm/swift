@@ -11,7 +11,10 @@
 #      Decoder.swift alone, and name no bridging type (`Bridged...`).
 #   3. The two builds agree: the SWIFT_FLAGS of the module's CMakeLists.txt
 #      and the `silInterpreterSettings` of SwiftCompilerSources/Package.swift
-#      give the same compiler flags, and those include every required one.
+#      give the same compiler flags, and CMake passes every required one.
+#      A `-Werror <group>` may instead be in CMake's
+#      WARNING_GROUPS_AS_ERRORS_IF_KNOWN, passed only to a compiler that
+#      defines the group, and is then left out of Package.swift.
 #
 # Usage: safety_audit.py SWIFT_SOURCE_ROOT
 # Prints "safety audit: clean", or each violation, and exits 1.
@@ -109,14 +112,28 @@ for path in sorted(module.glob("*.swift")):
                 violations.append(f"{where}: import of {name}")
 
 # 3: the two builds' settings.
-def flags_of_cmake():
+def cmake_arguments():
+    """The add_swift_compiler_module arguments, by keyword."""
     text = "\n".join(line.split("#")[0]
                      for line in (module / "CMakeLists.txt").read_text().split("\n"))
-    m = re.search(r"\bSWIFT_FLAGS\s+(.*?)\)", text, re.S)
+    m = re.search(r"add_swift_compiler_module\((.*?)\)", text, re.S)
     if not m:
+        violations.append("CMakeLists.txt: no add_swift_compiler_module")
+        return {}
+    arguments, keyword = {}, None
+    for word in m.group(1).split()[1:]:
+        if re.fullmatch(r"[A-Z][A-Z_]+", word):
+            keyword = word
+            arguments.setdefault(keyword, [])
+        elif keyword:
+            arguments[keyword].append(word)
+    return arguments
+
+
+def flags_of_cmake(arguments):
+    if "SWIFT_FLAGS" not in arguments:
         violations.append("CMakeLists.txt: no SWIFT_FLAGS")
-        return []
-    words = m.group(1).split()
+    words = arguments.get("SWIFT_FLAGS", [])
     flags = []
     with_value = {"-swift-version", "-enable-upcoming-feature", "-default-isolation", "-Werror"}
     i = 0
@@ -157,15 +174,17 @@ def flags_of_package():
     return flags
 
 
-cmake = flags_of_cmake()
+arguments = cmake_arguments()
+cmake = flags_of_cmake(arguments)
+if_known = [("-Werror", group) for group in arguments.get("WARNING_GROUPS_AS_ERRORS_IF_KNOWN", [])]
 package = flags_of_package()
 for flag in sorted(set(cmake) - set(package)):
     violations.append(f"only in CMakeLists.txt: {' '.join(flag)}")
 for flag in sorted(set(package) - set(cmake)):
     violations.append(f"only in Package.swift: {' '.join(flag)}")
 for flag in REQUIRED_FLAGS:
-    if flag not in cmake and flag not in package:
-        violations.append(f"in neither build: {' '.join(flag)}")
+    if flag not in cmake and flag not in if_known:
+        violations.append(f"not passed by CMake: {' '.join(flag)}")
 
 if violations:
     for v in violations:
