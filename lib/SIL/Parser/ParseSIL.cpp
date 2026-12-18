@@ -8207,8 +8207,9 @@ static std::optional<VarDecl *> lookupGlobalDecl(Identifier GlobalName,
   // linkage. (If multiple globals have the same type and linkage then it
   // doesn't matter which declaration we use).
   for (ValueDecl *ValDecl : CurModuleResults) {
-    auto *VD = cast<VarDecl>(ValDecl);
-    if (getDeclSILLinkage(VD) != GlobalLinkage)
+    // A function or type may share the global's base name.
+    auto *VD = dyn_cast<VarDecl>(ValDecl);
+    if (!VD || getDeclSILLinkage(VD) != GlobalLinkage)
       continue;
     // A sil_global has the lowered type of its declaration, as SILGen gives
     // it; that differs from the formal type for a function type, for example.
