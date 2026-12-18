@@ -310,6 +310,13 @@ bool ArgsToFrontendOptionsConverter::convert(
     Diags.diagnose(SourceLoc(), diag::error_immediate_mode_primary_file);
     return true;
   }
+  // The interpreter runs a whole program; with primary files each primary
+  // would get a module of its own that holds only that file's bodies.
+  if (Opts.RequestedAction == FrontendOptions::ActionType::InterpretSIL &&
+      Opts.InputsAndOutputs.hasPrimaryInputs()) {
+    Diags.diagnose(SourceLoc(), diag::error_interpret_sil_primary_file);
+    return true;
+  }
 
   if (setUpImmediateArgs())
     return true;

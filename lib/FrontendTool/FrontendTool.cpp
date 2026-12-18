@@ -2267,18 +2267,30 @@ static bool generateReproducer(CompilerInstance &Instance,
   return false;
 }
 
-/// Performs the compile requested by the user.
-/// \param Instance Will be reset after performIRGeneration when the verifier
-///                 mode is NoVerify and there were no errors.
-/// \returns true on error
+namespace {
+/// Records whether any error is diagnosed while it is attached.
+struct ErrorObserver : public DiagnosticConsumer {
+  bool sawError = false;
+  void handleDiagnostic(SourceManager &, const DiagnosticInfo &info) override {
+    if (info.Kind == DiagnosticKind::Error)
+      sawError = true;
+  }
+};
+} // end anonymous namespace
+
 /// Runs the program by interpreting its SIL (-interpret-sil). SIL processing
 /// stopped before ownership lowering, so the module is canonical OSSA. The
 /// program's output goes to stdout; a trap is diagnosed as an error.
 ///
 /// \returns true if the interpreter could not run the program. Otherwise
-/// \p ReturnValue is the program's exit status: the value main returned, or
-/// 133 if it trapped, as a shell reports a program killed by SIGTRAP.
+/// \p ReturnValue is the program's exit status: the value main returned, or,
+/// if it trapped, the status a shell reports for a program killed by a trap
+/// on the target (133 for SIGTRAP, or 132 for SIGILL on x86).
 static bool interpretSIL(SILModule &SM, int &ReturnValue) {
+  // Only an error-free module is run, so that after the run an error can only
+  // be the pass's diagnostic of a trap (performCompile relies on this).
+  if (SM.getASTContext().hadError())
+    return true;
   SILPassPipelinePlan plan(SM.getOptions());
   plan.startPipeline("Interpret SIL");
   plan.addSILInterpreter();
@@ -2290,6 +2302,10 @@ static bool interpretSIL(SILModule &SM, int &ReturnValue) {
   return false;
 }
 
+/// Performs the compile requested by the user.
+/// \param Instance Will be reset after performIRGeneration when the verifier
+///                 mode is NoVerify and there were no errors.
+/// \returns true on error
 static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
                            FrontendObserver *observer,
                            ArrayRef<const char *> CommandLineArgs) {
@@ -2320,12 +2336,23 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
 
   bool hadError =
       performAction(Instance, ReturnValue, observer, CommandLineArgs);
-  auto canIgnoreErrorForExit = [&Instance, &opts, &ReturnValue, Action]() {
+
+  // A trap in a program run by -interpret-sil is diagnosed as an error, but
+  // the frontend's exit status is the program's. The run happens only on an
+  // error-free module and an ordinary return emits no error, so an error at
+  // this point is the trap's diagnostic. An error emitted afterwards, by the
+  // end-of-pipeline actions, still fails the frontend.
+  bool interpretedProgramTrapped =
+      Action == FrontendOptions::ActionType::InterpretSIL && !hadError &&
+      Instance.hasASTContext() && Instance.getASTContext().hadError();
+  ErrorObserver laterErrors;
+  if (interpretedProgramTrapped)
+    Instance.getDiags().addConsumer(laterErrors);
+
+  auto canIgnoreErrorForExit = [&]() {
     return opts.AllowModuleWithCompilerErrors ||
       (opts.isTypeCheckAction() && Instance.downgradeInterfaceVerificationErrors()) ||
-      // A trap in a program run by -interpret-sil is diagnosed as an error,
-      // but the frontend's exit status is the program's.
-      (Action == FrontendOptions::ActionType::InterpretSIL && ReturnValue != 0);
+      (interpretedProgramTrapped && !laterErrors.sawError);
   };
 
   // We might have freed the ASTContext already, but in that case we would
@@ -2336,6 +2363,8 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
     if (!canIgnoreErrorForExit())
       hadError |= Instance.getASTContext().hadError();
   }
+  if (interpretedProgramTrapped)
+    Instance.getDiags().removeConsumer(laterErrors);
   return hadError;
 }
 
