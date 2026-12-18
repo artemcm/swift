@@ -105,7 +105,10 @@ enum Shim {
       guard args.count == count, versions.count == count else {
         throw engine.limitation("OS version check called with \(args)")
       }
-      return .int(IntValue(engine.isAvailable(query, versions: versions) ?? false))
+      guard let available = engine.isAvailable(query, versions: versions) else {
+        throw engine.limitation("OS version check that does not apply to the target")
+      }
+      return .int(IntValue(available))
     case .assertionFailure:
       let prefix = try Shim.staticString(args[0], engine)
       let message = try Shim.staticString(args[1], engine)
@@ -125,8 +128,10 @@ enum Shim {
           let count = fields[1].unwrappedInt else {
       throw engine.limitation("StaticString that is not a literal: \(value)")
     }
+    // The count is the program's; check it before using it as an index.
     guard case .bytes(let bytes) = try Memory.read(pointer.address),
-          pointer.byteOffset + Int(count.unsigned) <= bytes.count else {
+          count.unsigned <= UInt64(bytes.count), pointer.byteOffset >= 0,
+          pointer.byteOffset <= bytes.count - Int(count.unsigned) else {
       throw engine.limitation("StaticString storage is not a string literal")
     }
     let text = bytes[pointer.byteOffset ..< pointer.byteOffset + Int(count.unsigned)]

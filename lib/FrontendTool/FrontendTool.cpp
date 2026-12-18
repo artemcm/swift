@@ -2270,10 +2270,11 @@ static bool generateReproducer(CompilerInstance &Instance,
 namespace {
 /// Records whether any error is diagnosed while it is attached.
 struct ErrorObserver : public DiagnosticConsumer {
-  bool sawError = false;
+  unsigned errors = 0;
+  bool sawError() const { return errors != 0; }
   void handleDiagnostic(SourceManager &, const DiagnosticInfo &info) override {
     if (info.Kind == DiagnosticKind::Error)
-      sawError = true;
+      ++errors;
   }
 };
 } // end anonymous namespace
@@ -2286,7 +2287,8 @@ struct ErrorObserver : public DiagnosticConsumer {
 /// \p ReturnValue is the program's exit status: the value main returned, or,
 /// if it trapped, the status a shell reports for a program killed by a trap
 /// on the target (133 for SIGTRAP, or 132 for SIGILL on x86).
-static bool interpretSIL(SILModule &SM, int &ReturnValue) {
+static bool interpretSIL(SILModule &SM, CompilerInstance &Instance,
+                         int &ReturnValue) {
   // Only an error-free module is run, so that after the run an error can only
   // be the pass's diagnostic of a trap (performCompile relies on this).
   if (SM.getASTContext().hadError())
@@ -2294,7 +2296,10 @@ static bool interpretSIL(SILModule &SM, int &ReturnValue) {
   SILPassPipelinePlan plan(SM.getOptions());
   plan.startPipeline("Interpret SIL");
   plan.addSILInterpreter();
+  ErrorObserver errorsDuringRun;
+  Instance.getDiags().addConsumer(errorsDuringRun);
   executePassPipelinePlan(&SM, plan);
+  Instance.getDiags().removeConsumer(errorsDuringRun);
   std::optional<int> status = SM.getInterpretedProgramExitStatus();
   if (!status) {
     // The pass diagnoses every way a run ends without a status; without a
@@ -2305,6 +2310,9 @@ static bool interpretSIL(SILModule &SM, int &ReturnValue) {
     return true;
   }
   ReturnValue = *status;
+  // A trap is diagnosed as one error; any other error fails the frontend.
+  Instance.setInterpretedProgramTrapped(SM.interpretedProgramTrapped() &&
+                                        errorsDuringRun.errors == 1);
   return false;
 }
 
@@ -2344,13 +2352,13 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
       performAction(Instance, ReturnValue, observer, CommandLineArgs);
 
   // A trap in a program run by -interpret-sil is diagnosed as an error, but
-  // the frontend's exit status is the program's. The run happens only on an
-  // error-free module and an ordinary return emits no error, so an error at
-  // this point is the trap's diagnostic. An error emitted afterwards, by the
-  // end-of-pipeline actions, still fails the frontend.
+  // the frontend's exit status is the program's. interpretSIL records the
+  // trap only if the module was error-free and the trap's diagnostic was the
+  // run's only error. An error emitted afterwards, by the end-of-pipeline
+  // actions, still fails the frontend.
   bool interpretedProgramTrapped =
       Action == FrontendOptions::ActionType::InterpretSIL && !hadError &&
-      Instance.hasASTContext() && Instance.getASTContext().hadError();
+      Instance.interpretedProgramTrapped();
   ErrorObserver laterErrors;
   if (interpretedProgramTrapped)
     Instance.getDiags().addConsumer(laterErrors);
@@ -2358,7 +2366,7 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
   auto canIgnoreErrorForExit = [&]() {
     return opts.AllowModuleWithCompilerErrors ||
       (opts.isTypeCheckAction() && Instance.downgradeInterfaceVerificationErrors()) ||
-      (interpretedProgramTrapped && !laterErrors.sawError);
+      (interpretedProgramTrapped && !laterErrors.sawError());
   };
 
   // We might have freed the ASTContext already, but in that case we would
@@ -2817,7 +2825,7 @@ static bool performCompileStepsPostSILGenImpl(
     return writeSIL(*SM, PSPs, Instance, Invocation.getSILOptions());
 
   if (Action == FrontendOptions::ActionType::InterpretSIL)
-    return interpretSIL(*SM, ReturnValue);
+    return interpretSIL(*SM, Instance, ReturnValue);
 
   // Write extra SIL output if requested
   if (!PSPs.SupplementaryOutputs.SILOutputPath.empty()) {

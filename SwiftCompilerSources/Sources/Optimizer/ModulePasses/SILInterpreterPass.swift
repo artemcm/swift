@@ -40,13 +40,17 @@ import OptimizerBridging
 let silInterpreter = ModulePass(name: "sil-interpreter") {
   (context: ModulePassContext) in
 
-  guard let main = context.lookupFunction(name: "main") else {
-    context.diagnosticEngine.diagnose(.sil_interpreter_no_main, at: nil)
+  // The entry point's SIL name: `main`, `__main_argc_argv` on WebAssembly,
+  // or the -entry-point-function-name.
+  let entryPoint = String(taking: context.bridgedPassContext.getEntryPointFunctionName())
+  guard let main = context.lookupFunction(name: entryPoint) else {
+    context.diagnosticEngine.diagnose(.sil_interpreter_no_main, entryPoint, at: nil)
     return
   }
   guard main.isDefinition else {
     context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
-                                      "@main is declared in this module but defined elsewhere", at: nil)
+                                      "@\(entryPoint) is declared in this module but defined elsewhere",
+                                      at: nil)
     return
   }
   let assertConfiguration: Int
@@ -107,8 +111,15 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
     }
   }
   if context.options.interpretSIL, let status {
-    context.bridgedPassContext.setInterpretedProgramExitStatus(status)
+    context.bridgedPassContext.setInterpretedProgramExitStatus(status, trapped(outcome))
   }
+}
+
+private func trapped(_ outcome: Outcome) -> Bool {
+  if case .stopped(let stop) = outcome {
+    return stop.isProgramTrap
+  }
+  return false
 }
 
 private func writeToStdout(_ bytes: [UInt8], _ context: ModulePassContext) {

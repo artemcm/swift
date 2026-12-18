@@ -439,9 +439,10 @@ SwiftInt BridgedPassContext::getInterpreterRecentEvents() const {
   return mod->getOptions().InterpreterRecentEvents;
 }
 
-void BridgedPassContext::setInterpretedProgramExitStatus(SwiftInt status) const {
+void BridgedPassContext::setInterpretedProgramExitStatus(SwiftInt status,
+                                                         bool trapped) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
-  mod->setInterpretedProgramExitStatus((int)status);
+  mod->setInterpretedProgramExitStatus((int)status, trapped);
 }
 
 bool BridgedPassContext::hasFeature(BridgedFeature feature) const {

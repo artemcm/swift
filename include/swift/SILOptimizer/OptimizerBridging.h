@@ -382,7 +382,11 @@ struct BridgedPassContext {
   BRIDGED_INLINE SwiftInt getInterpreterTraceFunctionCount() const;
   BRIDGED_INLINE BridgedStringRef getInterpreterTraceFunction(SwiftInt index) const;
   BRIDGED_INLINE SwiftInt getInterpreterRecentEvents() const;
-  BRIDGED_INLINE void setInterpretedProgramExitStatus(SwiftInt status) const;
+  BRIDGED_INLINE void setInterpretedProgramExitStatus(SwiftInt status,
+                                                      bool trapped) const;
+  /// The SIL name of the program's entry point
+  /// (ASTContext::getEntryPointFunctionName).
+  BridgedOwnedString getEntryPointFunctionName() const;
   BRIDGED_INLINE bool hasFeature(BridgedFeature feature) const;
   BRIDGED_INLINE bool shouldRemoveCondFail(BridgedStringRef message, BridgedStringRef function) const;
   BRIDGED_INLINE bool enableMoveInoutStackProtection() const;

@@ -454,6 +454,8 @@ private:
   /// The exit status of the program the sil-interpreter pass ran under
   /// -interpret-sil: the value main returned, or 133 if it trapped.
   std::optional<int> InterpretedProgramExitStatus;
+  /// Whether the interpreted program ended with a trap.
+  bool InterpretedProgramTrapped = false;
 
   BasicBlockNameMapType basicBlockNames;
 
@@ -594,12 +596,14 @@ public:
   ActionCallback getSerializeSILAction() const;
 
   /// Set by the sil-interpreter pass under -interpret-sil.
-  void setInterpretedProgramExitStatus(int status) {
+  void setInterpretedProgramExitStatus(int status, bool trapped) {
     InterpretedProgramExitStatus = status;
+    InterpretedProgramTrapped = trapped;
   }
   std::optional<int> getInterpretedProgramExitStatus() const {
     return InterpretedProgramExitStatus;
   }
+  bool interpretedProgramTrapped() const { return InterpretedProgramTrapped; }
 
   /// Set a flag indicating that this module is serialized already.
   void setSerialized() { serialized = true; }

@@ -205,274 +205,284 @@ public struct Engine {
           emit(frame.code.text(of: frame.currentInstruction), depth: frames.count - 1)
         }
       }
-      if try evaluateValue(op, &frame.slots, in: frame) {
-        if tracingInsts {
-          traceInstruction(in: frame)
-        }
-        frame.index += 1
-        continue
-      }
-      switch op {
-      case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract,
-           .enumValue, .uncheckedEnumData, .selectEnum, .builtin, .floatBuiltin, .forward:
-        preconditionFailure("evaluateValue handles it")
-
-      // Values in the frame's generic context
-      case .metatype(let dst, let type):
-        frame.slots[dst] = .metatype(frame.substitute(type))
-      case .witnessMethod(let dst, let conformance, let member):
-        frame.slots[dst] = try witness(of: member, in: conformance, frame)
-      case .enumTag(let dst, let source, let type):
-        frame.slots[dst] = try enumTag(of: frame.slots[source], type: type, frame)
-      case .layout(let dst, let query, let type, let width):
-        // Lowered maximally abstracted, as IRGen and SimplifyBuiltin lower the
-        // type of the `sizeof` builtins.
-        let concrete = frame.substitute(type)
-        let lowered = concrete.loweredType(in: frame.code.function, maximallyAbstracted: true)
-        guard let value = host.layout(query, of: lowered) else {
-          throw limitation("the layout of \(concrete.printedName) is not known statically")
-        }
-        frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: width))
-      case .osVersionAtLeast(let dst, let arguments, let query):
-        let versions = try arguments.map { Int(try integer(frame.slots[$0]).signed) }
-        guard versions.count == (query == .osVersionOrVariantVersion ? 6 : 3) else {
-          throw limitation("OS version query with \(versions.count) arguments")
-        }
-        let atLeast = host.isAvailable(query, versions: versions)
-        frame.slots[dst] = .int(IntValue(bits: atLeast == true ? 1 : 0, width: 32))
-      case .addressCast(let dst, let source, let from, let to):
-        let (concreteFrom, concreteTo) = (frame.substitute(from), frame.substitute(to))
-        guard concreteFrom == concreteTo else {
-          throw limitation("unchecked_addr_cast from \(concreteFrom.printedName) to \(concreteTo.printedName) "
-                           + "reinterprets memory, which the interpreter does not model yet")
-        }
-        frame.slots[dst] = frame.slots[source]
-      case .beginAccess(let dst, let source, let modify, let tracked):
-        let address = try toAddress(frame.slots[source])
-        if checksExclusivity {
-          try beginAccess(to: address, modify: modify, tracked: tracked, frame: frame, slot: dst)
-        }
-        frame.slots[dst] = frame.slots[source]
-      case .endAccess(let access):
-        if let index = openAccesses.lastIndex(where: { $0.frame === frame && $0.slot == access }) {
-          openAccesses.remove(at: index)
-        }
-
-      // Memory
-      case .allocStack(let dst):
-        let block = newBlock(kind: "stack allocation")
-        traceMemory("alloc #\(block.id) stack", in: frame)
-        frame.slots[dst] = .address(Address(block))
-      case .deallocStack(let address):
-        // An on-stack closure (partial_apply [on_stack]) is deallocated too;
-        // it holds no interpreter memory.
-        if case .address(let a) = frame.slots[address] {
-          a.block.isLive = false
-          traceMemory("dealloc #\(a.block.id)", in: frame)
-        }
-      case .allocGlobal(let global):
-        let block = newBlock(kind: "global @\(global.name)")
-        traceMemory("alloc #\(block.id) global @\(global.name)", in: frame)
-        globals[global] = block
-      case .globalAddr(let dst, let global):
-        frame.slots[dst] = .address(Address(try storage(of: global)))
-      case .project(let dst, let base, let component):
-        frame.slots[dst] = .address(try toAddress(frame.slots[base]).appending(component))
-      case .load(let dst, let address, let take):
-        let a = try toAddress(frame.slots[address])
-        frame.slots[dst] = try Memory.read(a)
-        traceMemory("read \(Tracer.format(a)) = \(Tracer.format(frame.slots[dst]))", in: frame)
-        if take {
-          try Memory.write(a, .uninitialized)
-          traceMemory("take \(Tracer.format(a))", in: frame)
-        }
-      case .store(let source, let address):
-        let a = try toAddress(frame.slots[address])
-        try Memory.write(a, frame.slots[source])
-        traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
-      case .copyAddr(let source, let destination, let take):
-        let from = try toAddress(frame.slots[source])
-        let to = try toAddress(frame.slots[destination])
-        let value = try Memory.read(from)
-        try Memory.write(to, value)
-        traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
-        traceMemory("write \(Tracer.format(to)) = \(Tracer.format(value))", in: frame)
-        if take {
-          try Memory.write(from, .uninitialized)
-          traceMemory("take \(Tracer.format(from))", in: frame)
-        }
-      case .destroyAddr(let address):
-        let a = try toAddress(frame.slots[address])
-        try Memory.write(a, .uninitialized)
-        traceMemory("destroy \(Tracer.format(a))", in: frame)
-      case .injectEnum(let address, let caseIndex):
-        // init_enum_data_addr may already have selected the case and written
-        // its payload; otherwise this is a case without a payload.
-        let a = try toAddress(frame.slots[address])
-        if case .enumCase(caseIndex, _)? = try? Memory.read(a) {
-        } else {
-          try Memory.write(a, .enumCase(caseIndex, nil))
-          traceMemory("write \(Tracer.format(a)) = case \(caseIndex)", in: frame)
-        }
-
-      // Calls and control flow
-      case .condFail(let condition, let message):
-        if try integer(frame.slots[condition]).isTrue {
-          throw programTrap(message.isEmpty ? "cond_fail" : message)
-        }
-      case .apply(let dst, let callee, let arguments, let site, let substitutions):
-        try countStep()
-        let values = arguments.map { frame.slots[$0] }
-        if let result = try call(frame.slots[callee], values, site: site, substitutions, frame,
-                                 continuation: .call(resultSlot: dst)) {
-          frame.slots[dst] = result
-        } else {
-          continue  // The callee's frame runs; the caller resumes after it returns.
-        }
-      case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
-        try countStep()
-        let values = arguments.map { frame.slots[$0] }
-        if let result = try call(frame.slots[callee], values, site: site, substitutions, frame,
-                                 continuation: .tryCall(normal: normal, error: error)) {
-          enter(block: normal, argument: result, in: frame)
-        }
-        continue
-      case .partialApply(let dst, let callee, let arguments, let site, let substitutions):
-        let captured = arguments.map { frame.slots[$0] }
-        let depth = 1 + (captured.map { $0.closureDepth }.max() ?? 0)
-        if depth > limits.closureDepth {
-          throw limitation("closures nested more than \(limits.closureDepth) deep")
-        }
-        frame.slots[dst] = .closure(InterpClosure(
-          callee: frame.slots[callee], captured: captured,
-          substitutions: frame.substitutions.isEmpty || substitutions.isEmpty
-            ? substitutions : substitutions.substitute(with: frame.substitutions),
-          site: site, depth: depth))
-      case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
-        try countStep()
-        let values = arguments.map { frame.slots[$0] }
-        if try call(frame.slots[callee], values, site: site, substitutions, frame,
-                    continuation: .coroutineStart(yieldSlots: yields, tokenSlot: token)) != nil {
-          throw limitation("a shim cannot be a coroutine")
-        }
-        continue
-      case .endApply(let dst, let token):
-        try countStep()
-        try resume(frame.slots[token], .coroutineResumed(resultSlot: dst), unwinding: false)
-        continue
-      case .abortApply(let token):
-        try countStep()
-        try resume(frame.slots[token], .coroutineAborted, unwinding: true)
-        continue
-      case .yield(let values, let resume, let unwind):
-        try countStep()
-        guard case .coroutineStart(let yieldSlots, let tokenSlot) = frame.continuation else {
-          throw limitation("a coroutine yielded twice")
-        }
-        traceEvent(.yielded, of: frame,
-                   "yield \(Tracer.name(of: frame.code.function)) (\(Engine.formatted(values, in: frame)))")
-        frames.removeLast()
-        let caller = frames.last!
-        for (slot, value) in zip(yieldSlots, values) {
-          caller.slots[slot] = frame.slots[value]
-        }
-        caller.slots[tokenSlot] = .coroutine(Coroutine(frame: frame, resumeBlock: resume, unwindBlock: unwind))
-        caller.index += 1
-        continue
-      case .unwind:
-        guard case .coroutineAborted = frame.continuation else {
-          throw limitation("unwind outside an aborted coroutine")
-        }
-        traceEvent(.unwound, of: frame, "unwind \(Tracer.name(of: frame.code.function))")
-        frames.removeLast()
-        frames.last!.index += 1
-        continue
-      case .branch(let edge):
-        try countStep()
-        enter(edge, in: frame)
-        continue
-      case .condBranch(let condition, let onTrue, let onFalse):
-        try countStep()
-        enter(try integer(frame.slots[condition]).isTrue ? onTrue : onFalse, in: frame)
-        continue
-      case .switchEnum(let source, let cases, let defaultBlock, let defaultTakesPayload):
-        try countStep()
-        guard case .enumCase(let caseIndex, let payload) = frame.slots[source] else {
-          throw limitation("switch_enum on \(frame.slots[source])")
-        }
-        guard let target = cases[caseIndex] ?? defaultBlock else {
-          throw limitation("switch_enum has no destination for case \(caseIndex)")
-        }
-        let arguments = frame.code.blockArguments[target]
-        if let payload, cases[caseIndex] != nil, arguments.count == 1 {
-          frame.slots[arguments[0]] = payload
-        } else if arguments.count == 1, cases[caseIndex] == nil {
-          if defaultTakesPayload {
-            guard let payload else {
-              throw limitation("switch_enum default takes a payload, but case \(caseIndex) has none")
-            }
-            frame.slots[arguments[0]] = payload
-          } else {
-            frame.slots[arguments[0]] = frame.slots[source]
+      do {
+        if try evaluateValue(op, &frame.slots, in: frame) {
+          if tracingInsts {
+            traceInstruction(in: frame)
           }
+          frame.index += 1
+          continue
         }
-        frame.block = target
-        frame.index = 0
-        traceBlockEntry(frame)
-        continue
-      case .switchEnumAddr(let address, let cases, let defaultBlock):
-        try countStep()
-        let value = try Memory.read(try toAddress(frame.slots[address]))
-        guard case .enumCase(let caseIndex, _) = value else {
-          throw limitation("switch_enum_addr on \(value)")
-        }
-        guard let target = cases[caseIndex] ?? defaultBlock else {
-          throw limitation("switch_enum_addr has no destination for case \(caseIndex)")
-        }
-        frame.block = target
-        frame.index = 0
-        traceBlockEntry(frame)
-        continue
-      case .return(let slot):
-        try countStep()
-        let value = frame.slots[slot]
-        traceEvent(.returned, of: frame,
-                   "return \(Tracer.name(of: frame.code.function)) = \(Tracer.format(value))")
-        frames.removeLast()
-        switch frame.continuation {
-        case .entry:
-          return value
-        case .call(let resultSlot), .coroutineResumed(let resultSlot):
+        switch op {
+        case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract,
+             .enumValue, .uncheckedEnumData, .selectEnum, .builtin, .floatBuiltin, .forward:
+          preconditionFailure("evaluateValue handles it")
+
+        // Values in the frame's generic context
+        case .metatype(let dst, let type):
+          frame.slots[dst] = .metatype(frame.substitute(type))
+        case .witnessMethod(let dst, let conformance, let member):
+          frame.slots[dst] = try witness(of: member, in: conformance, frame)
+        case .enumTag(let dst, let source, let type):
+          frame.slots[dst] = try enumTag(of: frame.slots[source], type: type, frame)
+        case .layout(let dst, let query, let type, let width):
+          // Lowered maximally abstracted, as IRGen and SimplifyBuiltin lower the
+          // type of the `sizeof` builtins.
+          let concrete = frame.substitute(type)
+          let lowered = concrete.loweredType(in: frame.code.function, maximallyAbstracted: true)
+          guard let value = host.layout(query, of: lowered) else {
+            throw limitation("the layout of \(concrete.printedName) is not known statically")
+          }
+          frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: width))
+        case .osVersionAtLeast(let dst, let arguments, let query):
+          let versions = try arguments.map { Int(try integer(frame.slots[$0]).signed) }
+          guard versions.count == (query == .osVersionOrVariantVersion ? 6 : 3) else {
+            throw limitation("OS version query with \(versions.count) arguments")
+          }
+          guard let atLeast = host.isAvailable(query, versions: versions) else {
+            throw limitation("OS version query that does not apply to the target")
+          }
+          frame.slots[dst] = .int(IntValue(bits: atLeast ? 1 : 0, width: 32))
+        case .addressCast(let dst, let source, let from, let to):
+          let (concreteFrom, concreteTo) = (frame.substitute(from), frame.substitute(to))
+          guard concreteFrom == concreteTo else {
+            throw limitation("unchecked_addr_cast from \(concreteFrom.printedName) to \(concreteTo.printedName) "
+                             + "reinterprets memory, which the interpreter does not model yet")
+          }
+          frame.slots[dst] = frame.slots[source]
+        case .beginAccess(let dst, let source, let modify, let tracked):
+          let address = try toAddress(frame.slots[source])
+          if checksExclusivity {
+            try beginAccess(to: address, modify: modify, tracked: tracked, frame: frame, slot: dst)
+          }
+          frame.slots[dst] = frame.slots[source]
+        case .endAccess(let access):
+          if let index = openAccesses.lastIndex(where: { $0.frame === frame && $0.slot == access }) {
+            openAccesses.remove(at: index)
+          }
+
+        // Memory
+        case .allocStack(let dst):
+          let block = newBlock(kind: "stack allocation")
+          traceMemory("alloc #\(block.id) stack", in: frame)
+          frame.slots[dst] = .address(Address(block))
+        case .deallocStack(let address):
+          // An on-stack closure (partial_apply [on_stack]) is deallocated too;
+          // it holds no interpreter memory.
+          if case .address(let a) = frame.slots[address] {
+            a.block.isLive = false
+            traceMemory("dealloc #\(a.block.id)", in: frame)
+          }
+        case .allocGlobal(let global):
+          let block = newBlock(kind: "global @\(global.name)")
+          traceMemory("alloc #\(block.id) global @\(global.name)", in: frame)
+          globals[global] = block
+        case .globalAddr(let dst, let global):
+          frame.slots[dst] = .address(Address(try storage(of: global)))
+        case .project(let dst, let base, let component):
+          frame.slots[dst] = .address(try toAddress(frame.slots[base]).appending(component))
+        case .load(let dst, let address, let take):
+          let a = try toAddress(frame.slots[address])
+          frame.slots[dst] = try Memory.read(a)
+          traceMemory("read \(Tracer.format(a)) = \(Tracer.format(frame.slots[dst]))", in: frame)
+          if take {
+            try Memory.write(a, .uninitialized)
+            traceMemory("take \(Tracer.format(a))", in: frame)
+          }
+        case .store(let source, let address):
+          let a = try toAddress(frame.slots[address])
+          try Memory.write(a, frame.slots[source])
+          traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
+        case .copyAddr(let source, let destination, let take):
+          let from = try toAddress(frame.slots[source])
+          let to = try toAddress(frame.slots[destination])
+          let value = try Memory.read(from)
+          try Memory.write(to, value)
+          traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
+          traceMemory("write \(Tracer.format(to)) = \(Tracer.format(value))", in: frame)
+          if take {
+            try Memory.write(from, .uninitialized)
+            traceMemory("take \(Tracer.format(from))", in: frame)
+          }
+        case .destroyAddr(let address):
+          let a = try toAddress(frame.slots[address])
+          try Memory.write(a, .uninitialized)
+          traceMemory("destroy \(Tracer.format(a))", in: frame)
+        case .injectEnum(let address, let caseIndex):
+          // init_enum_data_addr may already have selected the case and written
+          // its payload; otherwise this is a case without a payload.
+          let a = try toAddress(frame.slots[address])
+          if case .enumCase(caseIndex, _)? = try? Memory.read(a) {
+          } else {
+            try Memory.write(a, .enumCase(caseIndex, nil))
+            traceMemory("write \(Tracer.format(a)) = case \(caseIndex)", in: frame)
+          }
+
+        // Calls and control flow
+        case .condFail(let condition, let message):
+          if try integer(frame.slots[condition]).isTrue {
+            throw programTrap(message.isEmpty ? "cond_fail" : message)
+          }
+        case .apply(let dst, let callee, let arguments, let site, let substitutions):
+          try countStep()
+          let values = arguments.map { frame.slots[$0] }
+          if let result = try call(frame.slots[callee], values, site: site, substitutions, frame,
+                                   continuation: .call(resultSlot: dst)) {
+            frame.slots[dst] = result
+          } else {
+            continue  // The callee's frame runs; the caller resumes after it returns.
+          }
+        case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
+          try countStep()
+          let values = arguments.map { frame.slots[$0] }
+          if let result = try call(frame.slots[callee], values, site: site, substitutions, frame,
+                                   continuation: .tryCall(normal: normal, error: error)) {
+            enter(block: normal, argument: result, in: frame)
+          }
+          continue
+        case .partialApply(let dst, let callee, let arguments, let site, let substitutions):
+          let captured = arguments.map { frame.slots[$0] }
+          let depth = 1 + (captured.map { $0.closureDepth }.max() ?? 0)
+          if depth > limits.closureDepth {
+            throw limitation("closures nested more than \(limits.closureDepth) deep")
+          }
+          frame.slots[dst] = .closure(InterpClosure(
+            callee: frame.slots[callee], captured: captured,
+            substitutions: frame.substitutions.isEmpty || substitutions.isEmpty
+              ? substitutions : substitutions.substitute(with: frame.substitutions),
+            site: site, depth: depth))
+        case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
+          try countStep()
+          let values = arguments.map { frame.slots[$0] }
+          if try call(frame.slots[callee], values, site: site, substitutions, frame,
+                      continuation: .coroutineStart(yieldSlots: yields, tokenSlot: token)) != nil {
+            throw limitation("a shim cannot be a coroutine")
+          }
+          continue
+        case .endApply(let dst, let token):
+          try countStep()
+          try resume(frame.slots[token], .coroutineResumed(resultSlot: dst), unwinding: false)
+          continue
+        case .abortApply(let token):
+          try countStep()
+          try resume(frame.slots[token], .coroutineAborted, unwinding: true)
+          continue
+        case .yield(let values, let resume, let unwind):
+          try countStep()
+          guard case .coroutineStart(let yieldSlots, let tokenSlot) = frame.continuation else {
+            throw limitation("a coroutine yielded twice")
+          }
+          traceEvent(.yielded, of: frame,
+                     "yield \(Tracer.name(of: frame.code.function)) (\(Engine.formatted(values, in: frame)))")
+          frames.removeLast()
           let caller = frames.last!
-          caller.slots[resultSlot] = value
+          for (slot, value) in zip(yieldSlots, values) {
+            caller.slots[slot] = frame.slots[value]
+          }
+          caller.slots[tokenSlot] = .coroutine(Coroutine(frame: frame, resumeBlock: resume, unwindBlock: unwind))
           caller.index += 1
-        case .tryCall(let normal, _):
-          enter(block: normal, argument: value, in: frames.last!)
-        case .coroutineStart, .coroutineAborted:
-          throw limitation("a coroutine returned without yielding")
+          continue
+        case .unwind:
+          guard case .coroutineAborted = frame.continuation else {
+            throw limitation("unwind outside an aborted coroutine")
+          }
+          traceEvent(.unwound, of: frame, "unwind \(Tracer.name(of: frame.code.function))")
+          frames.removeLast()
+          frames.last!.index += 1
+          continue
+        case .branch(let edge):
+          try countStep()
+          enter(edge, in: frame)
+          continue
+        case .condBranch(let condition, let onTrue, let onFalse):
+          try countStep()
+          enter(try integer(frame.slots[condition]).isTrue ? onTrue : onFalse, in: frame)
+          continue
+        case .switchEnum(let source, let cases, let defaultBlock, let defaultTakesPayload):
+          try countStep()
+          guard case .enumCase(let caseIndex, let payload) = frame.slots[source] else {
+            throw limitation("switch_enum on \(frame.slots[source])")
+          }
+          guard let target = cases[caseIndex] ?? defaultBlock else {
+            throw limitation("switch_enum has no destination for case \(caseIndex)")
+          }
+          let arguments = frame.code.blockArguments[target]
+          if let payload, cases[caseIndex] != nil, arguments.count == 1 {
+            frame.slots[arguments[0]] = payload
+          } else if arguments.count == 1, cases[caseIndex] == nil {
+            if defaultTakesPayload {
+              guard let payload else {
+                throw limitation("switch_enum default takes a payload, but case \(caseIndex) has none")
+              }
+              frame.slots[arguments[0]] = payload
+            } else {
+              frame.slots[arguments[0]] = frame.slots[source]
+            }
+          }
+          frame.block = target
+          frame.index = 0
+          traceBlockEntry(frame)
+          continue
+        case .switchEnumAddr(let address, let cases, let defaultBlock):
+          try countStep()
+          let value = try Memory.read(try toAddress(frame.slots[address]))
+          guard case .enumCase(let caseIndex, _) = value else {
+            throw limitation("switch_enum_addr on \(value)")
+          }
+          guard let target = cases[caseIndex] ?? defaultBlock else {
+            throw limitation("switch_enum_addr has no destination for case \(caseIndex)")
+          }
+          frame.block = target
+          frame.index = 0
+          traceBlockEntry(frame)
+          continue
+        case .return(let slot):
+          try countStep()
+          let value = frame.slots[slot]
+          traceEvent(.returned, of: frame,
+                     "return \(Tracer.name(of: frame.code.function)) = \(Tracer.format(value))")
+          frames.removeLast()
+          switch frame.continuation {
+          case .entry:
+            return value
+          case .call(let resultSlot), .coroutineResumed(let resultSlot):
+            let caller = frames.last!
+            caller.slots[resultSlot] = value
+            caller.index += 1
+          case .tryCall(let normal, _):
+            enter(block: normal, argument: value, in: frames.last!)
+          case .coroutineStart, .coroutineAborted:
+            throw limitation("a coroutine returned without yielding")
+          }
+          continue
+        case .throw(let slot):
+          try countStep()
+          let error = slot.map { frame.slots[$0] }
+          traceEvent(.threw, of: frame,
+                     "throw \(Tracer.name(of: frame.code.function))" + (error.map { " = \(Tracer.format($0))" } ?? ""))
+          guard case .tryCall(_, let errorBlock) = frame.continuation else {
+            // Only try_apply calls a function that can throw: a throw elsewhere
+            // means the program let an error escape main.
+            throw programTrap("an error was thrown and not caught")
+          }
+          frames.removeLast()
+          enter(block: errorBlock, argument: error, in: frames.last!)
+          continue
+        case .unreachable:
+          throw programTrap("unreachable executed")
+        case .trap(let message):
+          throw programTrap(message)
+        case .nop:
+          break
+        case .unsupported(let what):
+          throw limitation("\(what): `\(frame.code.text(of: frame.currentInstruction))`")
         }
-        continue
-      case .throw(let slot):
-        try countStep()
-        let error = slot.map { frame.slots[$0] }
-        traceEvent(.threw, of: frame,
-                   "throw \(Tracer.name(of: frame.code.function))" + (error.map { " = \(Tracer.format($0))" } ?? ""))
-        guard case .tryCall(_, let errorBlock) = frame.continuation else {
-          // Only try_apply calls a function that can throw: a throw elsewhere
-          // means the program let an error escape main.
-          throw programTrap("an error was thrown and not caught")
+      } catch {
+        // An op traced after it runs did not get there; show where it stopped.
+        if tracingInsts && !op.leavesInstruction {
+          emit(frame.code.text(of: frame.currentInstruction) + "  // stopped", depth: frames.count - 1)
         }
-        frames.removeLast()
-        enter(block: errorBlock, argument: error, in: frames.last!)
-        continue
-      case .unreachable:
-        throw programTrap("unreachable executed")
-      case .trap(let message):
-        throw programTrap(message)
-      case .nop:
-        break
-      case .unsupported(let what):
-        throw limitation("\(what): `\(frame.code.text(of: frame.currentInstruction))`")
+        throw error
       }
       if tracingInsts && !op.leavesInstruction {
         traceInstruction(in: frame)
@@ -839,12 +849,22 @@ public struct Engine {
   }
 
   /// An instruction as SIL text: its first line, without the trailing
-  /// `// user:` comment.
+  /// `// user:` comment. A ` //` inside a string literal is not a comment.
   static func text(of inst: Instruction) -> String {
     let line = inst.description.split(separator: "\n").first.map(String.init) ?? ""
     var end = line.endIndex
-    if let comment = line.indices.first(where: { line[$0...].hasPrefix(" //") }) {
-      end = comment
+    var inString = false
+    var escaped = false
+    for index in line.indices {
+      let c = line[index]
+      if inString {
+        if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+      } else if c == "\"" {
+        inString = true
+      } else if line[index...].hasPrefix(" //") {
+        end = index
+        break
+      }
     }
     let body = line[..<end]
     let start = body.firstIndex(where: { $0 != " " }) ?? body.endIndex

@@ -621,6 +621,10 @@ class CompilerInstance {
   /// instance has completed its setup, this will be null.
   std::unique_ptr<UnifiedStatsReporter> Stats;
 
+  /// Set by -interpret-sil when the interpreted program trapped and the
+  /// trap's diagnostic was the run's only error.
+  bool InterpretedProgramTrapped = false;
+
   /// Virtual OutputBackend.
   llvm::IntrusiveRefCntPtr<llvm::vfs::OutputBackend> OutputBackend = nullptr;
 
@@ -727,6 +731,14 @@ public:
   const ASTContext &getASTContext() const { return *Context; }
 
   bool hasASTContext() const { return Context != nullptr; }
+
+  /// Whether a program run by -interpret-sil trapped, with the trap's
+  /// diagnostic as the run's only error: the frontend's exit status is then
+  /// the program's, despite that error.
+  bool interpretedProgramTrapped() const { return InterpretedProgramTrapped; }
+  void setInterpretedProgramTrapped(bool trapped) {
+    InterpretedProgramTrapped = trapped;
+  }
 
   const SILOptions &getSILOptions() const { return Invocation.getSILOptions(); }
 
