@@ -100,9 +100,9 @@ set(SWIFT_COMPILER_SOURCES_SDK_FLAGS ${SWIFT_COMPILER_SOURCES_SDK_FLAGS_default}
 # group `group`. A compiler built in this tree (bootstrapping) does not exist
 # yet at configure time; it defines exactly the groups of DiagnosticGroups.def.
 # A host compiler is asked: `-Werror <group>` with -warnings-as-errors fails on
-# an unknown group.
+# an unknown group. The probe uses -parse-stdlib so that it needs no SDK or
+# standard library, and the answer is cached per compiler binary.
 function(swift_compiler_knows_warning_group result swift_exec group)
-  set(cache_var "SWIFT_COMPILER_KNOWS_WARNING_GROUP_${group}")
   if(BOOTSTRAPPING_MODE MATCHES "BOOTSTRAPPING.*")
     file(STRINGS "${SWIFT_MAIN_INCLUDE_DIR}/swift/AST/DiagnosticGroups.def"
          definitions REGEX "GROUP\\(${group},")
@@ -113,11 +113,14 @@ function(swift_compiler_knows_warning_group result swift_exec group)
     endif()
     return()
   endif()
+  file(TIMESTAMP "${swift_exec}" compiler_time "%s")
+  string(MD5 compiler_id "${swift_exec}:${compiler_time}")
+  set(cache_var "SWIFT_COMPILER_KNOWS_WARNING_GROUP_${group}_${compiler_id}")
   if(NOT DEFINED ${cache_var})
     set(probe "${CMAKE_CURRENT_BINARY_DIR}/warning-group-probe.swift")
     file(WRITE "${probe}" "")
     execute_process(
-      COMMAND "${swift_exec}" -frontend -typecheck "${probe}"
+      COMMAND "${swift_exec}" -frontend -typecheck -parse-stdlib "${probe}"
               -warnings-as-errors -Werror "${group}"
       RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
     if(status EQUAL 0)
