@@ -1,0 +1,19 @@
+// RUN: %target-sil-opt -verify %s
+
+// A formal function type written inside a lowered SIL type (`$...`) must
+// still give a noncopyable parameter its ownership. Only formal types that
+// name a declaration, such as a witness-table requirement's, are exempt
+// (witness_table_suppressed_copyable_requirement.swift).
+
+sil_stage canonical
+import Swift
+
+struct NC: ~Copyable {}
+
+sil @takesMetatype : $@convention(thin) (@thin ((NC) -> ()).Type) -> ()
+// expected-error@-1 {{parameter of non-'Copyable' type 'NC' must specify ownership}}
+// expected-note@-2 {{add 'borrowing' for an immutable reference}}
+// expected-note@-3 {{add 'inout' for a mutable reference}}
+// expected-note@-4 {{add 'consuming' to take the value from the caller}}
+
+sil @takesBorrowingMetatype : $@convention(thin) (@thin ((borrowing NC) -> ()).Type) -> ()

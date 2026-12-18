@@ -2938,9 +2938,11 @@ bool swift::diagnoseMissingOwnership(ParamSpecifier ownership,
 
   // SIL text spells the formal type of a declaration it refers to, such as a
   // witness-table entry's requirement, only to identify the declaration. The
-  // printer writes no ownership for a parameter whose ownership is the default,
-  // so requiring one would reject printed SIL.
-  if (options.contains(TypeResolutionFlags::SILMode))
+  // printer writes no ownership for a parameter whose ownership is the default
+  // (an accessor's `self`), so requiring one would reject printed SIL. Lowered
+  // SIL types (`$...`) are still checked.
+  if (options.contains(TypeResolutionFlags::SILMode) &&
+      !options.contains(TypeResolutionFlags::SILType))
     return false;
 
   // The parameter type is written with respect to the surrounding
