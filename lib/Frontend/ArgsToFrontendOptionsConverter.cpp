@@ -317,6 +317,19 @@ bool ArgsToFrontendOptionsConverter::convert(
     Diags.diagnose(SourceLoc(), diag::error_interpret_sil_primary_file);
     return true;
   }
+  if (Opts.RequestedAction == FrontendOptions::ActionType::InterpretSIL) {
+    // The interpreter needs OSSA, which -disable-diagnostic-passes lowers
+    // right after SILGen; and the deterministic check would run the program
+    // twice, writing its output twice.
+    for (auto option : {OPT_disable_diagnostic_passes,
+                        OPT_enable_deterministic_check}) {
+      if (const Arg *A = Args.getLastArg(option)) {
+        Diags.diagnose(SourceLoc(), diag::error_argument_not_allowed_with,
+                       A->getAsString(Args), "-interpret-sil");
+        return true;
+      }
+    }
+  }
 
   if (setUpImmediateArgs())
     return true;
