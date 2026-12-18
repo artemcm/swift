@@ -1,0 +1,18 @@
+// RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=memory %s -o /dev/null 2>&1 | %FileCheck %s
+
+// A string literal's bytes are used as they are: a `bytes` literal may hold
+// bytes that are not valid UTF-8. (The memory trace shows each byte.)
+
+sil_stage canonical
+import Builtin
+import Swift
+
+// CHECK: alloc #{{[0-9]+}} string literal "\u{ff}\u{0}A"
+// CHECK: sil-interpreter: main returned 0
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = string_literal bytes "FF0041"
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = struct $Int32 (%1)
+  return %2
+}

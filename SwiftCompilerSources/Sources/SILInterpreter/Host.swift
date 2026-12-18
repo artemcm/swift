@@ -41,6 +41,11 @@ public protocol InterpreterHost {
   /// variant. False for a target OS without versioning. The interpreter
   /// answers availability for the oldest OS the program can run on.
   func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool?
+
+  /// The runtime tag of case `caseIndex` (in declaration order) of the
+  /// concrete enum type `type`, as IRGen numbers the cases for `getEnumTag`;
+  /// nil if not known.
+  func enumTag(ofCase caseIndex: Int, in type: SIL.`Type`) -> Int?
 }
 
 /// A question about a type's layout.

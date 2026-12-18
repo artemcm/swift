@@ -169,6 +169,11 @@ private struct PassHost: InterpreterHost {
     }
   }
 
+  func enumTag(ofCase caseIndex: Int, in type: Type) -> Int? {
+    let tag = context.bridgedPassContext.getEnumTagIndex(type.bridged, caseIndex)
+    return tag < 0 ? nil : tag
+  }
+
   func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool? {
     let answer = context.bridgedPassContext.isDeploymentTargetAtLeast(version.0, version.1, version.2, variant)
     return answer < 0 ? nil : answer != 0

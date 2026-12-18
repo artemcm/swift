@@ -45,8 +45,10 @@ enum Shim {
   case assertionFailure
   /// Functions that report an error and trap, whose messages need the
   /// error's description, which the interpreter cannot print yet:
-  /// `swift_unexpectedError` (a failed `try!`), `swift_errorInMain` and
-  /// `_errorInMainTyped` (an error thrown out of top-level code).
+  /// `swift_unexpectedError` and `swift_unexpectedErrorTyped` (a failed
+  /// `try!`), `swift_errorInMain` and `_errorInMainTyped` (an error thrown
+  /// out of top-level code). The typed ones are emitted into the client, so
+  /// shims are consulted before bodies.
   case fatalError(String)
 
   init?(_ function: Function) {
@@ -67,7 +69,7 @@ enum Shim {
       self = .isOSVersionAtLeastOrVariant
     case "$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF":
       self = .assertionFailure
-    case "swift_unexpectedError":
+    case "swift_unexpectedError", "swift_unexpectedErrorTyped":
       self = .fatalError("Fatal error: 'try!' expression unexpectedly raised an error")
     case "swift_errorInMain":
       self = .fatalError("Fatal error: Error raised at top level")

@@ -12,11 +12,13 @@
 
 #include "swift/SILOptimizer/OptimizerBridging.h"
 #include "../../IRGen/GenClass.h"
+#include "../../IRGen/GenEnum.h"
 #include "../../IRGen/IRGenModule.h"
 #include "swift/AST/AvailabilityRange.h"
 #include "swift/AST/ConformanceLookup.h"
 #include "swift/AST/SemanticAttrs.h"
 #include "swift/Basic/CodeGenerationModel.h"
+#include "swift/Basic/Platform.h"
 #include "swift/Demangling/ManglingMacros.h"
 #include "swift/SIL/DynamicCasts.h"
 #include "swift/SIL/OSSACompleteLifetime.h"
@@ -216,7 +218,23 @@ SwiftInt BridgedPassContext::isDeploymentTargetAtLeast(SwiftInt major,
   }
   if (!ctx.LangOpts.TargetVariant)
     return -1;
-  return ctx.LangOpts.TargetVariant->getOSVersion() >= asked;
+  // Normalized as availability checking normalizes the variant's version.
+  return swift::getVersionForTriple(*ctx.LangOpts.TargetVariant) >= asked;
+}
+
+SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
+                                             SwiftInt caseIndex) const {
+  irgen::IRGenModule *IGM = invocation->getIRGenModule();
+  swift::SILType type = enumType.unbridged();
+  auto *decl = type.getEnumDecl();
+  if (!IGM || !decl || caseIndex < 0)
+    return -1;
+  auto elements = decl->getAllElements();
+  if (caseIndex >= (SwiftInt)std::distance(elements.begin(), elements.end()))
+    return -1;
+  swift::EnumElementDecl *element = type.getEnumElement(caseIndex);
+  return irgen::getEnumImplStrategy(*IGM, type.getObjectType())
+      .getTagIndex(element);
 }
 
 SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {

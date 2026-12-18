@@ -114,12 +114,15 @@ public enum Outcome {
 struct Limits {
   /// Terminators plus calls, as rustc counts terminators.
   var steps = 100_000_000
-  var frames = 10_000
+  /// Interpreted frames live on the engine's own stack, not the host's, so
+  /// this only has to be deeper than recursion compiled code finishes on a
+  /// default 8 MB stack: about 150,000 calls of a small function at -Onone.
+  var frames = 500_000
 }
 
-/// Interprets SIL functions. A function without a body is answered by the
-/// shims (`Shims.swift`), or deserialized from its module; if neither
-/// works, the call stops the run.
+/// Interprets SIL functions. A call is answered by a shim (`Shims.swift`)
+/// if there is one; otherwise a function without a body is deserialized from
+/// its module, and if that fails the call stops the run.
 public struct Engine {
   private let host: any InterpreterHost
   private var decoded: [Function: DecodedFunction] = [:]
@@ -521,28 +524,20 @@ public struct Engine {
   }
 
   /// The runtime tag of an enum value, which compiled code's `getEnumTag`
-  /// returns: the cases with a payload are numbered first, in declaration
-  /// order, then the cases without one. (A SIL case index counts all cases in
-  /// declaration order.)
+  /// returns. IRGen numbers the cases (payload cases first, where an empty
+  /// trivial payload or an unavailable case counts as no payload), so the
+  /// host asks it rather than repeating its rules. (A SIL case index counts
+  /// all cases in declaration order.)
   private func enumTag(of source: InterpValue, type: CanonicalType, _ frame: Frame) throws -> InterpValue {
     var value = source
     if case .address(let a) = value { value = try Memory.read(a) }
     guard case .enumCase(let caseIndex, _) = value else {
       throw limitation("getEnumTag of \(value)")
     }
-    let function = frame.code.function
     let concrete = frame.substitute(type)
-    guard let cases = concrete.loweredType(in: function).getEnumCases(in: function) else {
-      throw limitation("getEnumTag of a value of type \(concrete.printedName), which is not a known enum")
+    guard let tag = host.enumTag(ofCase: caseIndex, in: concrete.loweredType(in: frame.code.function)) else {
+      throw limitation("the runtime tag of case \(caseIndex) of \(concrete.printedName) is not known")
     }
-    let hasPayload = cases.map { $0.payload != nil }
-    guard caseIndex < hasPayload.count else {
-      throw limitation("getEnumTag of case \(caseIndex) of \(concrete.printedName)")
-    }
-    let payloadCases = hasPayload.filter { $0 }.count
-    let before = hasPayload[..<caseIndex]
-    let tag = hasPayload[caseIndex] ? before.filter { $0 }.count
-                                    : payloadCases + before.filter { !$0 }.count
     return .int(IntValue(bits: UInt64(tag), width: 32))
   }
 
@@ -630,16 +625,19 @@ public struct Engine {
     default:
       throw limitation("call of a callee that is not a function: \(callee)")
     }
-    if !function.isDefinition {
-      if let shim = Shim(function) {
-        resolution.body = .shim
-        traceCall(function, arguments, resolution)
-        let result = try shim.call(&self, arguments)
-        if tracer.level >= .calls {
-          emit("return \(Tracer.name(of: function)) = \(Tracer.format(result))", depth: frames.count - 1)
-        }
-        return result
+    // A shim answers before a body: some shimmed functions are emitted into
+    // the client (`@export(implementation)`), and their bodies need what the
+    // interpreter does not have yet, such as printing an error.
+    if let shim = Shim(function) {
+      resolution.body = .shim
+      traceCall(function, arguments, resolution)
+      let result = try shim.call(&self, arguments)
+      if tracer.level >= .calls {
+        emit("return \(Tracer.name(of: function)) = \(Tracer.format(result))", depth: frames.count - 1)
       }
+      return result
+    }
+    if !function.isDefinition {
       if !host.loadBody(of: function) {
         if function.isProgramTerminationPoint {
           throw programTrap("call to @\(function.name), which ends the program")

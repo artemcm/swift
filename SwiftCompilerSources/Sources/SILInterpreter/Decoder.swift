@@ -370,7 +370,15 @@ struct Decoder {
       }
       return .floatLiteral(dst: try slot(i), value: FloatValue(bits: i.bitPattern, width: width))
     case let i as StringLiteralInst:
-      return .stringLiteral(dst: try slot(i), bytes: Array(i.value.string.utf8))
+      switch i.encoding {
+      case .Bytes, .UTF8, .UTF8_OSLOG:
+        // The literal's bytes as they are; going through String would
+        // replace invalid UTF-8 in a `bytes` literal.
+        let value = i.value
+        return .stringLiteral(dst: try slot(i), bytes: (0..<value.count).map { value[$0] })
+      case .ObjCSelector:
+        return .unsupported("Objective-C selector literal")
+      }
     case let i as FunctionRefInst:
       return .functionRef(dst: try slot(i), function: i.referencedFunction)
     case let i as StructInst:

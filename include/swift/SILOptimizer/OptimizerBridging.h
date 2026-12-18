@@ -294,16 +294,21 @@ struct BridgedPassContext {
   // IRGen
 
   SwiftInt getStaticSize(BridgedType type) const;
-  /// Component `index` (0 major, 1 minor, 2 patch) of the minimum platform
-  /// version the module is compiled for; 0 if there is none.
   /// Whether the deployment target (or, for \p variant, the target variant)
   /// is at least the given OS version: 1 or 0, or -1 if there is no such
   /// target. For a target whose OS has no versioning (neither an Apple OS
   /// nor Android), 0, as the standard library answers there.
   SwiftInt isDeploymentTargetAtLeast(SwiftInt major, SwiftInt minor,
                                      SwiftInt patch, bool variant) const;
-  /// The exit status a shell reports for a program killed by a Swift trap
-  /// on the target: 128 plus SIGILL (`ud2`) on x86, plus SIGTRAP elsewhere.
+  /// The runtime tag of case \p caseIndex (in declaration order) of the
+  /// enum type \p enumType, as IRGen numbers the cases for getEnumTag: cases
+  /// with a payload first, then the others, where a case whose payload is
+  /// empty and trivial, or which is unavailable, counts as one without a
+  /// payload. -1 if not known (no IRGen module, or not an enum).
+  SwiftInt getEnumTagIndex(BridgedType enumType, SwiftInt caseIndex) const;
+  /// The exit status a POSIX shell reports for a program killed by a Swift
+  /// trap on the target: 128 plus SIGILL (`ud2`) on x86, plus SIGTRAP
+  /// elsewhere. (A Windows process ends with an exception code instead.)
   SwiftInt getNativeTrapExitStatus() const;
   /// Writes \p bytes to stdout unchanged and flushes it.
   void writeToStdout(BridgedStringRef bytes) const;

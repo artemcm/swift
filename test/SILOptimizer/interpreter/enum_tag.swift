@@ -17,6 +17,16 @@ enum E {
   case d(Int8)
 }
 
+// IRGen counts a case with an empty, trivial payload, or an unavailable
+// case, as one without a payload.
+struct Empty {}
+enum F {
+  case e(())
+  case x(Int)
+  case y
+  case z(Empty)
+}
+
 func tag<T>(_ value: T) -> Int32 {
   Int32(Builtin.getEnumTag(value))
 }
@@ -31,7 +41,12 @@ show(tag(E.a))
 show(tag(E.b(1)))
 show(tag(E.c))
 show(tag(E.d(2)))
+_ = putchar(32)
+show(tag(F.e(())))
+show(tag(F.x(1)))
+show(tag(F.y))
+show(tag(F.z(Empty())))
 _ = putchar(10)
 
 // The native program prints the same.
-// CHECK: 012031
+// CHECK: 012031 1023

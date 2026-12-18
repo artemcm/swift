@@ -109,9 +109,9 @@ import Swift
 
 // Unbounded recursion stops at the frame limit, on the interpreter's own
 // stack, without exhausting the host stack.
-// RECURSION:     error: cannot interpret program: frame limit of 10000 reached
+// RECURSION:     error: cannot interpret program: frame limit of 500000 reached
 // RECURSION-COUNT-8: note: in @forever
-// RECURSION:     note: ... 9990 more frames
+// RECURSION:     note: ... 499990 more frames
 // RECURSION:     note: in @forever
 // RECURSION:     note: in @main
 // RECURSION-NOT: note:
