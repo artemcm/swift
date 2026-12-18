@@ -14,6 +14,7 @@
 #include "../../IRGen/GenClass.h"
 #include "../../IRGen/GenEnum.h"
 #include "../../IRGen/IRGenModule.h"
+#include "swift/AST/AvailabilityQuery.h"
 #include "swift/AST/AvailabilityRange.h"
 #include "swift/AST/ConformanceLookup.h"
 #include "swift/AST/SemanticAttrs.h"
@@ -200,26 +201,39 @@ BridgedSubstitutionMap BridgedPassContext::getWitnessMethodSubstitutions(
       conformance.unbridged(), origSubs.unbridged());
 }
 
-SwiftInt BridgedPassContext::isDeploymentTargetAtLeast(SwiftInt major,
-                                                       SwiftInt minor,
-                                                       SwiftInt patch,
-                                                       bool variant) const {
+SwiftInt
+BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
+                                         BridgedArrayRef versions) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
   swift::ASTContext &ctx = mod->getASTContext();
   const llvm::Triple &target = ctx.LangOpts.Target;
   if (!target.isOSDarwin() && !target.isAndroid())
     return 0;
-  llvm::VersionTuple asked(major, minor, patch);
-  if (!variant) {
-    // The deployment target as availability checking sees it, so that the
-    // answer agrees with what the mandatory pipeline folds.
-    return swift::AvailabilityRange::forDeploymentTarget(ctx).isContainedIn(
-        swift::AvailabilityRange(asked));
-  }
-  if (!ctx.LangOpts.TargetVariant)
+  if (queryKind < 0 || queryKind > 2)
     return -1;
-  // Normalized as availability checking normalizes the variant's version.
-  return swift::getVersionForTriple(*ctx.LangOpts.TargetVariant) >= asked;
+  llvm::SmallVector<unsigned, 6> components;
+  for (SwiftInt c : versions.unbridged<SwiftInt>()) {
+    if (c < 0)
+      return -1;
+    components.push_back(c);
+  }
+  auto query = swift::AvailabilityQuery::forOSVersionQueryCall(
+      swift::OSVersionQueryKind(queryKind), components, ctx);
+  if (!query)
+    return -1;
+  // The process runs as the -target platform, so a query with a version for
+  // that platform answers from it alone, as compiler-rt's check does.
+  if (auto primary = query->getPrimaryRange())
+    return swift::AvailabilityRange::forDeploymentTarget(ctx).isContainedIn(
+        *primary);
+  if (auto variant = query->getVariantRange()) {
+    if (!ctx.LangOpts.TargetVariant)
+      return -1;
+    return swift::AvailabilityRange(
+               swift::getVersionForTriple(*ctx.LangOpts.TargetVariant))
+        .isContainedIn(*variant);
+  }
+  return -1;
 }
 
 SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
@@ -233,15 +247,24 @@ SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
   if (caseIndex >= (SwiftInt)std::distance(elements.begin(), elements.end()))
     return -1;
   swift::EnumElementDecl *element = type.getEnumElement(caseIndex);
+  // Compiled code has no consistent getEnumTag for a C-compatible enum
+  // (IRGen's CCompatibleEnumImplStrategy): the value witness and a direct
+  // call disagree, so there is nothing to match.
+  if (decl->hasClangNode() || decl->isCCompatibleEnum())
+    return -1;
   return irgen::getEnumImplStrategy(*IGM, type.getObjectType())
       .getTagIndex(element);
 }
 
 SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
-  // llvm.trap lowers to ud2 (SIGILL, 4) on x86 and to a breakpoint
-  // instruction (SIGTRAP, 5) on the other targets Swift supports.
-  return mod->getASTContext().LangOpts.Target.isX86() ? 128 + 4 : 128 + 5;
+  // llvm.trap lowers to an undefined instruction (SIGILL, 4) on x86, 32-bit
+  // ARM, RISC-V and SystemZ, and to a breakpoint (SIGTRAP, 5) elsewhere.
+  const llvm::Triple &target = mod->getASTContext().LangOpts.Target;
+  bool illegalInstruction = target.isX86() || target.isARM() ||
+                            target.isThumb() || target.isRISCV() ||
+                            target.getArch() == llvm::Triple::systemz;
+  return illegalInstruction ? 128 + 4 : 128 + 5;
 }
 
 void BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {

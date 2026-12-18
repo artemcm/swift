@@ -1,4 +1,6 @@
 // RUN: %target-swift-frontend -interpret-sil -parse-stdlib %s -module-name M | %FileCheck %s
+// RUN: not %target-swift-frontend -interpret-sil -parse-stdlib %s -module-name M -D OBJC 2>&1 | %FileCheck %s --check-prefix=OBJC
+// REQUIRES: objc_interop
 
 // Builtin.getEnumTag returns the runtime tag, as compiled code does: the
 // cases with a payload are numbered first, then those without one. So
@@ -47,6 +49,14 @@ show(tag(F.x(1)))
 show(tag(F.y))
 show(tag(F.z(Empty())))
 _ = putchar(10)
+
+// A C-compatible enum's tag differs between a generic and a direct
+// getEnumTag in compiled code, so the interpreter stops.
+#if OBJC
+@objc enum C: Int32 { case a = 5, b = 3 }
+show(tag(C.a))
+#endif
+// OBJC: error: cannot interpret program: the runtime tag of case 0 of C is not known
 
 // The native program prints the same.
 // CHECK: 012031 1023

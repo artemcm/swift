@@ -36,11 +36,15 @@ public protocol InterpreterHost {
   /// not known statically.
   func layout(_ query: LayoutQuery, of type: SIL.`Type`) -> Int?
 
-  /// Whether the deployment target (or, for `variant`, the target variant)
-  /// is at least `version` (major, minor, patch); nil if there is no target
-  /// variant. False for a target OS without versioning. The interpreter
-  /// answers availability for the oldest OS the program can run on.
-  func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool?
+  /// The answer of an OS version query (the stdlib's
+  /// `_stdlib_is*OSVersionAtLeast*`, or the builtins they call) for a
+  /// process that runs as the `-target` platform at its deployment target,
+  /// the oldest OS the program can run on. `versions` holds one version
+  /// (major, minor, patch), or two for `osVersionOrVariantVersion`; a
+  /// "variant" version is the macCatalyst (iOS) one, as the compiler passes
+  /// it. Nil if the query does not apply to the target. False for a target
+  /// OS without versioning.
+  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> Bool?
 
   /// The runtime tag of case `caseIndex` (in declaration order) of the
   /// concrete enum type `type`, as IRGen numbers the cases for `getEnumTag`;
@@ -51,4 +55,12 @@ public protocol InterpreterHost {
 /// A question about a type's layout.
 public enum LayoutQuery {
   case size, stride, alignment
+}
+
+/// The kinds of OS version query, in the order of the compiler's
+/// OSVersionQueryKind.
+public enum OSVersionQuery: Int {
+  case osVersion = 0
+  case variantVersion = 1
+  case osVersionOrVariantVersion = 2
 }

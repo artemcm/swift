@@ -118,6 +118,10 @@ struct Limits {
   /// this only has to be deeper than recursion compiled code finishes on a
   /// default 8 MB stack: about 150,000 calls of a small function at -Onone.
   var frames = 500_000
+  /// A closure that captures a closure is a chain of values; releasing one
+  /// recurses on the compiler's own stack once per link, so a chain must stay
+  /// well within it.
+  var closureDepth = 10_000
 }
 
 /// Interprets SIL functions. A call is answered by a shim (`Shims.swift`)
@@ -220,7 +224,7 @@ public struct Engine {
         frame.slots[dst] = try witness(of: member, in: conformance, frame)
       case .enumTag(let dst, let source, let type):
         frame.slots[dst] = try enumTag(of: frame.slots[source], type: type, frame)
-      case .layout(let dst, let query, let type):
+      case .layout(let dst, let query, let type, let width):
         // Lowered maximally abstracted, as IRGen and SimplifyBuiltin lower the
         // type of the `sizeof` builtins.
         let concrete = frame.substitute(type)
@@ -228,13 +232,13 @@ public struct Engine {
         guard let value = host.layout(query, of: lowered) else {
           throw limitation("the layout of \(concrete.printedName) is not known statically")
         }
-        frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: 64))
-      case .osVersionAtLeast(let dst, let arguments, let variant):
-        let version = try arguments.map { Int(try integer(frame.slots[$0]).signed) }
-        guard version.count == 3 else {
-          throw limitation("OS version query with \(version.count) arguments")
+        frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: width))
+      case .osVersionAtLeast(let dst, let arguments, let query):
+        let versions = try arguments.map { Int(try integer(frame.slots[$0]).signed) }
+        guard versions.count == (query == .osVersionOrVariantVersion ? 6 : 3) else {
+          throw limitation("OS version query with \(versions.count) arguments")
         }
-        let atLeast = host.isDeploymentTarget(atLeast: (version[0], version[1], version[2]), variant: variant)
+        let atLeast = host.isAvailable(query, versions: versions)
         frame.slots[dst] = .int(IntValue(bits: atLeast == true ? 1 : 0, width: 32))
       case .addressCast(let dst, let source, let from, let to):
         let (concreteFrom, concreteTo) = (frame.substitute(from), frame.substitute(to))
@@ -334,11 +338,16 @@ public struct Engine {
         }
         continue
       case .partialApply(let dst, let callee, let arguments, let site, let substitutions):
+        let captured = arguments.map { frame.slots[$0] }
+        let depth = 1 + (captured.map { $0.closureDepth }.max() ?? 0)
+        if depth > limits.closureDepth {
+          throw limitation("closures nested more than \(limits.closureDepth) deep")
+        }
         frame.slots[dst] = .closure(InterpClosure(
-          callee: frame.slots[callee], captured: arguments.map { frame.slots[$0] },
+          callee: frame.slots[callee], captured: captured,
           substitutions: frame.substitutions.isEmpty || substitutions.isEmpty
             ? substitutions : substitutions.substitute(with: frame.substitutions),
-          site: site))
+          site: site, depth: depth))
       case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
         try countStep()
         let values = arguments.map { frame.slots[$0] }
@@ -386,7 +395,7 @@ public struct Engine {
         try countStep()
         enter(try integer(frame.slots[condition]).isTrue ? onTrue : onFalse, in: frame)
         continue
-      case .switchEnum(let source, let cases, let defaultBlock):
+      case .switchEnum(let source, let cases, let defaultBlock, let defaultTakesPayload):
         try countStep()
         guard case .enumCase(let caseIndex, let payload) = frame.slots[source] else {
           throw limitation("switch_enum on \(frame.slots[source])")
@@ -398,7 +407,14 @@ public struct Engine {
         if let payload, cases[caseIndex] != nil, arguments.count == 1 {
           frame.slots[arguments[0]] = payload
         } else if arguments.count == 1, cases[caseIndex] == nil {
-          frame.slots[arguments[0]] = frame.slots[source]
+          if defaultTakesPayload {
+            guard let payload else {
+              throw limitation("switch_enum default takes a payload, but case \(caseIndex) has none")
+            }
+            frame.slots[arguments[0]] = payload
+          } else {
+            frame.slots[arguments[0]] = frame.slots[source]
+          }
         }
         frame.block = target
         frame.index = 0
@@ -545,7 +561,8 @@ public struct Engine {
   /// does: two accesses to the same address conflict unless both read.
   private mutating func beginAccess(to address: Address, modify: Bool, tracked: Bool, frame: Frame,
                                     slot: Slot) throws {
-    for open in openAccesses where open.address == address && (open.modify || modify) {
+    let start = address.start
+    for open in openAccesses where open.address.start == start && (open.modify || modify) {
       // The runtime's message, with the interpreter's name for the address.
       // The runtime then calls abort().
       var trap = programTrap("Simultaneous accesses to \(Tracer.format(address)), but modification requires "
@@ -625,10 +642,14 @@ public struct Engine {
     default:
       throw limitation("call of a callee that is not a function: \(callee)")
     }
-    // A shim answers before a body: some shimmed functions are emitted into
-    // the client (`@export(implementation)`), and their bodies need what the
-    // interpreter does not have yet, such as printing an error.
-    if let shim = Shim(function) {
+    // A shim answers for a function the module does not define itself, even
+    // one with a body: some shimmed functions are emitted into the client
+    // (`@export(implementation)`, linked with shared linkage), and their
+    // bodies need what the interpreter does not have yet, such as printing
+    // an error. A body the module defines runs, as a native build links it.
+    let definedHere = function.isDefinition && !function.wasDeserializedCanonical
+                      && function.linkage != .shared
+    if !definedHere, let shim = Shim(function) {
       resolution.body = .shim
       traceCall(function, arguments, resolution)
       let result = try shim.call(&self, arguments)
@@ -831,10 +852,9 @@ public struct Engine {
     return String(body[start..<max(start, last)])
   }
 
-  /// Whether the deployment target is at least `version`; see
-  /// `InterpreterHost.isDeploymentTarget(atLeast:variant:)`.
-  func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool? {
-    host.isDeploymentTarget(atLeast: version, variant: variant)
+  /// See `InterpreterHost.isAvailable(_:versions:)`.
+  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> Bool? {
+    host.isAvailable(query, versions: versions)
   }
 
   mutating func write(byte: UInt8) {

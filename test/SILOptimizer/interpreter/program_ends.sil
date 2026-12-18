@@ -1,0 +1,68 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/int_trap.sil > %t/int_trap.out 2> %t/int_trap.err
+// RUN: %FileCheck %s --check-prefix=INT-TRAP < %t/int_trap.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/int_trap.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/argc.sil > %t/argc.out 2> %t/argc.err
+// RUN: %FileCheck %s --check-prefix=ARGC < %t/argc.err
+// RUN: %FileCheck %s --check-prefix=FAILED < %t/argc.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/int_trap.sil -Xllvm -sil-disable-pass=sil-interpreter > %t/disabled.out 2> %t/disabled.err
+// RUN: %FileCheck %s --check-prefix=DISABLED < %t/disabled.err
+// RUN: %FileCheck %s --check-prefix=FAILED < %t/disabled.out
+// RUN: %target-sil-opt -sil-interpreter %t/own_putchar.sil -o /dev/null | %FileCheck %s --check-prefix=OWN-PUTCHAR
+
+// How a run ends: Builtin.int_trap is a trap of the program; returning a
+// value the interpreter cannot know (main's opaque argc) is a limitation,
+// not success; a skipped interpreter pass is diagnosed. A shim stands in
+// only for a function the module does not define itself.
+
+// STATUS: exit status: [[TRAP_STATUS]]
+// FAILED: exit status: 1
+
+//--- int_trap.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// INT-TRAP: error: interpreted program trapped: trap
+// DISABLED: error: the SIL interpreter did not run (is its pass disabled?)
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = builtin "int_trap"() : $Never
+  unreachable
+}
+
+//--- argc.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// ARGC: error: cannot interpret program: main returned <argument 0 of main>, which is not an integer
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  return %0
+}
+
+//--- own_putchar.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The module's own putchar writes nothing and returns 7.
+// OWN-PUTCHAR-NOT: A
+// OWN-PUTCHAR: sil-interpreter: main returned 7
+sil [ossa] @putchar : $@convention(c) (Int32) -> Int32 {
+bb0(%0 : $Int32):
+  %1 = integer_literal $Builtin.Int32, 7
+  %2 = struct $Int32 (%1)
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 65
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  return %3
+}

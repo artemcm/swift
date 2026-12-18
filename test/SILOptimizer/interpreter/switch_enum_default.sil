@@ -1,0 +1,32 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// In OSSA, a switch_enum's default block that stands for the one case not
+// listed takes that case's payload.
+
+sil_stage canonical
+import Builtin
+import Swift
+
+enum E {
+  case a
+  case b(Builtin.Int32)
+}
+
+// CHECK: sil-interpreter: main returned 42
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 42
+  %1 = enum $E, #E.b!enumelt, %0
+  switch_enum %1, case #E.a!enumelt: bb1, default bb2
+
+bb1:
+  %3 = integer_literal $Builtin.Int32, 0
+  br bb3(%3)
+
+bb2(%5 : $Builtin.Int32):
+  br bb3(%5)
+
+bb3(%7 : $Builtin.Int32):
+  %8 = struct $Int32 (%7)
+  return %8
+}

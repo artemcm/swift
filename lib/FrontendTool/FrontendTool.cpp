@@ -2296,8 +2296,14 @@ static bool interpretSIL(SILModule &SM, int &ReturnValue) {
   plan.addSILInterpreter();
   executePassPipelinePlan(&SM, plan);
   std::optional<int> status = SM.getInterpretedProgramExitStatus();
-  if (!status)
+  if (!status) {
+    // The pass diagnoses every way a run ends without a status; without a
+    // diagnostic, the pass was skipped (-sil-disable-pass, bisection).
+    if (!SM.getASTContext().hadError())
+      SM.getASTContext().Diags.diagnose(SourceLoc(),
+                                        diag::error_interpret_sil_did_not_run);
     return true;
+  }
   ReturnValue = *status;
   return false;
 }

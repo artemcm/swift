@@ -107,6 +107,25 @@ struct Address: CustomStringConvertible, Equatable {
   static func == (lhs: Address, rhs: Address) -> Bool {
     lhs.block === rhs.block && lhs.path == rhs.path
   }
+
+  /// The address with trailing projections at offset 0 removed: the first
+  /// field of a struct or tuple, and an enum payload, start where their
+  /// container starts. Two addresses with the same start are the same
+  /// pointer in compiled code, which is what the runtime's exclusivity check
+  /// compares. (A field after empty fields can also start at 0; that is not
+  /// modeled.)
+  var start: Address {
+    var path = self.path
+    while let last = path.last {
+      switch last {
+      case .field(0, _), .payload:
+        path.removeLast()
+      default:
+        return Address(block, path: path)
+      }
+    }
+    return Address(block, path: path)
+  }
 }
 
 /// A `Builtin.RawPointer`: an address plus a byte offset into the value
@@ -144,11 +163,24 @@ struct InterpClosure {
   let substitutions: SubstitutionMap
   /// The `partial_apply`, for computing a witness's substitutions.
   let site: Instruction
+  /// 1 plus the depth of the deepest closure among the captured values.
+  let depth: Int
 }
 
 /// A value held in an interpreter slot or in memory. Only the cases that
 /// contain an `InterpValue` directly are boxed; scalars stay inline.
 enum InterpValue: CustomStringConvertible {
+  /// The depth of the deepest closure in the value: 0 if it holds none.
+  /// Aggregates and enum payloads nest only as deep as their types do.
+  var closureDepth: Int {
+    switch self {
+    case .closure(let c): return c.depth
+    case .aggregate(let fields): return fields.map { $0.closureDepth }.max() ?? 0
+    case .enumCase(_, let payload?): return payload.closureDepth
+    default: return 0
+    }
+  }
+
   case int(IntValue)
   case float(FloatValue)
   /// A struct or tuple, fields in declaration order.

@@ -53,12 +53,14 @@ enum Op {
   /// address, which numbers the cases with a payload first. `type` is the
   /// enum type in the frame's generic context.
   case enumTag(dst: Slot, source: Slot, type: CanonicalType)
-  /// `targetOSVersionAtLeast` and `targetVariantOSVersionAtLeast`, answered
-  /// for the deployment target.
-  case osVersionAtLeast(dst: Slot, arguments: [Slot], variant: Bool)
+  /// `targetOSVersionAtLeast`, `targetVariantOSVersionAtLeast` and
+  /// `targetOSVersionOrVariantOSVersionAtLeast`, answered for the deployment
+  /// target.
+  case osVersionAtLeast(dst: Slot, arguments: [Slot], query: OSVersionQuery)
   /// `sizeof`, `strideof` and `alignof` of a type in the frame's generic
   /// context, from IRGen's type layout.
-  case layout(dst: Slot, query: LayoutQuery, type: CanonicalType)
+  /// `width`: the bits of the result, `Builtin.Word`.
+  case layout(dst: Slot, query: LayoutQuery, type: CanonicalType, width: Int)
   /// Instructions that pass their operand on unchanged here: ownership
   /// (`copy_value`, `begin_borrow`, `move_value`), statically enforced
   /// `begin_access`, `init_existential_metatype`, function conversions
@@ -106,7 +108,9 @@ enum Op {
   case unwind
   case branch(Edge)
   case condBranch(condition: Slot, onTrue: Edge, onFalse: Edge)
-  case switchEnum(source: Slot, cases: [Int: Int], defaultBlock: Int?)
+  /// `defaultTakesPayload`: the default block stands for the one case not
+  /// listed and, in OSSA, takes that case's payload rather than the enum.
+  case switchEnum(source: Slot, cases: [Int: Int], defaultBlock: Int?, defaultTakesPayload: Bool)
   /// `switch_enum_addr`: like `switch_enum` on the value at an address; its
   /// destination blocks take no arguments.
   case switchEnumAddr(address: Slot, cases: [Int: Int], defaultBlock: Int?)
@@ -420,19 +424,27 @@ struct Decoder {
         return .enumTag(dst: try slot(i), source: try slot(source), type: type)
       case .TargetOSVersionAtLeast, .TargetVariantOSVersionAtLeast:
         return .osVersionAtLeast(dst: try slot(i), arguments: try slots(i.arguments),
-                                 variant: i.id == .TargetVariantOSVersionAtLeast)
+                                 query: i.id == .TargetVariantOSVersionAtLeast ? .variantVersion : .osVersion)
       case .ErrorInMain:
         // What swift_errorInMain reports before it traps.
         return .trap("Fatal error: Error raised at top level")
       case .UnexpectedError:
         return .trap("Fatal error: 'try!' expression unexpectedly raised an error")
+      case .TargetOSVersionOrVariantOSVersionAtLeast:
+        return .osVersionAtLeast(dst: try slot(i), arguments: try slots(i.arguments),
+                                 query: .osVersionOrVariantVersion)
       default:
         break
+      }
+      // An LLVM intrinsic, so it has no builtin kind.
+      if i.name.string == "int_trap" {
+        return .trap("trap")
       }
       if i.id == .Sizeof || i.id == .Strideof || i.id == .Alignof,
          let type = i.substitutionMap.replacementTypes.first {
         let query: LayoutQuery = i.id == .Sizeof ? .size : i.id == .Strideof ? .stride : .alignment
-        return .layout(dst: try slot(i), query: query, type: type.canonical)
+        return .layout(dst: try slot(i), query: query, type: type.canonical,
+                       width: i.type.canonicalType.builtinIntegerWidth)
       }
       if let op = floatBuiltinOp(i) {
         return .floatBuiltin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
@@ -544,7 +556,15 @@ struct Decoder {
       if i is SwitchEnumAddrInst {
         return .switchEnumAddr(address: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
       }
-      return .switchEnum(source: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
+      var defaultTakesPayload = false
+      if defaultBlock != nil, let block = i.successors.dropFirst(i.numCases).first, block.arguments.count == 1 {
+        // The verifier allows the enum itself, or the unique remaining
+        // case's payload.
+        defaultTakesPayload = i.getUniqueCaseForDefault() != nil
+                              && block.arguments[0].type != i.enumOp.type
+      }
+      return .switchEnum(source: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock,
+                         defaultTakesPayload: defaultTakesPayload)
     case let i as ReturnInst:
       return .return(try slot(i.returnedValue))
     case let i as ThrowInst:

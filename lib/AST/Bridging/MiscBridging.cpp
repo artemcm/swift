@@ -131,7 +131,7 @@ SwiftInt BridgedASTType::getBuiltinIntegerWidth() const {
   if (width.isFixedWidth())
     return width.getFixedWidth();
   if (width.isPointerWidth())
-    return intTy->getASTContext().LangOpts.Target.isArch64Bit() ? 64 : 32;
+    return intTy->getASTContext().LangOpts.Target.getArchPointerBitWidth();
   return 0;
 }
 

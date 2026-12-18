@@ -1,9 +1,13 @@
 // RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %s -parse-stdlib -target x86_64-apple-macosx14.0 2>/dev/null | %FileCheck %s --check-prefix=X86
 // RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %s -parse-stdlib -target arm64-apple-macosx14.0 2>/dev/null | %FileCheck %s --check-prefix=ARM64
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %s -parse-stdlib -target armv7-unknown-linux-gnueabihf 2>/dev/null | %FileCheck %s --check-prefix=X86
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %s -parse-stdlib -target riscv64-unknown-linux-gnu 2>/dev/null | %FileCheck %s --check-prefix=X86
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %s -parse-stdlib -target aarch64-unknown-linux-gnu 2>/dev/null | %FileCheck %s --check-prefix=ARM64
 // REQUIRES: OS=macosx
 
 // A trapping program's exit status is the one a shell reports for a native
-// trap on the target: llvm.trap is `ud2` on x86 (SIGILL, 132) and `brk` on
+// trap on the target: llvm.trap is an undefined instruction on x86 (`ud2`),
+// 32-bit ARM (`udf`) and RISC-V (`unimp`), giving SIGILL (132), and `brk` on
 // arm64 (SIGTRAP, 133). Only the target matters, not the host.
 
 // X86:   exit status: 132

@@ -28,16 +28,16 @@ enum Shim {
   /// `_stdlib_isOSVersionAtLeast` (major, minor, patch),
   /// `_stdlib_isVariantOSVersionAtLeast`, and
   /// `_stdlib_isOSVersionAtLeastOrVariantVersionAtLeast` (both versions).
-  /// The interpreter answers for the deployment target, the oldest OS the
-  /// program can run on, so the answer does not depend on the machine running
-  /// the compiler. The mandatory pipeline already folds checks the deployment
+  /// The interpreter answers for a process that runs as the `-target`
+  /// platform at its deployment target, the oldest OS the program can run
+  /// on, so the answer does not depend on the machine running the compiler
+  /// (`InterpreterHost.isAvailable`). The mandatory pipeline already folds checks the deployment
   /// target passes; a check left in the SIL answers false here, where a
   /// native run on a newer OS can answer true. (The standard library's source
   /// answers true for a major version of 9999 when it is built with
   /// SWIFT_RUNTIME_OS_VERSIONING, but the OS's library that a native program
   /// calls need not: macOS 27.4's answers false, as the interpreter does.)
-  case isOSVersionAtLeast(variant: Bool)
-  case isOSVersionAtLeastOrVariant
+  case isOSVersionAtLeast(OSVersionQuery)
   /// _assertionFailure(_ prefix: StaticString, _ message: StaticString,
   ///                   file: StaticString, line: UInt, flags: UInt32) -> Never.
   /// The runtime prints "<file>:<line>: <prefix>: <message>" and traps; the
@@ -62,11 +62,11 @@ enum Shim {
     case "swift_willThrowTypedImpl":
       self = .willThrowTyped
     case "$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF":
-      self = .isOSVersionAtLeast(variant: false)
+      self = .isOSVersionAtLeast(.osVersion)
     case "$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF":
-      self = .isOSVersionAtLeast(variant: true)
+      self = .isOSVersionAtLeast(.variantVersion)
     case "$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF":
-      self = .isOSVersionAtLeastOrVariant
+      self = .isOSVersionAtLeast(.osVersionOrVariantVersion)
     case "$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF":
       self = .assertionFailure
     case "swift_unexpectedError", "swift_unexpectedErrorTyped":
@@ -99,14 +99,13 @@ enum Shim {
       return result
     case .willThrowTyped:
       return .aggregate([])
-    case .isOSVersionAtLeast(let variant):
-      let version = try Shim.version(args, from: 0, engine)
-      return .int(IntValue(Shim.isAvailable(version, variant: variant, engine)))
-    case .isOSVersionAtLeastOrVariant:
-      let version = try Shim.version(args, from: 0, engine)
-      let variantVersion = try Shim.version(args, from: 3, engine)
-      return .int(IntValue(Shim.isAvailable(version, variant: false, engine)
-                           || Shim.isAvailable(variantVersion, variant: true, engine)))
+    case .isOSVersionAtLeast(let query):
+      let count = query == .osVersionOrVariantVersion ? 6 : 3
+      let versions = args.compactMap { $0.unwrappedInt }.map { Int($0.signed) }
+      guard args.count == count, versions.count == count else {
+        throw engine.limitation("OS version check called with \(args)")
+      }
+      return .int(IntValue(engine.isAvailable(query, versions: versions) ?? false))
     case .assertionFailure:
       let prefix = try Shim.staticString(args[0], engine)
       let message = try Shim.staticString(args[1], engine)
@@ -114,18 +113,6 @@ enum Shim {
     case .fatalError(let message):
       throw engine.programTrap(message)
     }
-  }
-
-  private static func version(_ args: [InterpValue], from start: Int, _ engine: Engine) throws -> (Int, Int, Int) {
-    guard args.count >= start + 3, let major = args[start].unwrappedInt, let minor = args[start + 1].unwrappedInt,
-          let patch = args[start + 2].unwrappedInt else {
-      throw engine.limitation("OS version check called with \(args)")
-    }
-    return (Int(major.signed), Int(minor.signed), Int(patch.signed))
-  }
-
-  private static func isAvailable(_ version: (Int, Int, Int), variant: Bool, _ engine: Engine) -> Bool {
-    engine.isDeploymentTarget(atLeast: version, variant: variant) ?? false
   }
 
   /// The text of a `StaticString` whose storage is a pointer: the struct

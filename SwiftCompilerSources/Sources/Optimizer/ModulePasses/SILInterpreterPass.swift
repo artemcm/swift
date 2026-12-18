@@ -73,7 +73,17 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   let status: Int?
   switch outcome {
   case .returned(let integer, let description):
-    status = integer ?? 0
+    if let integer {
+      status = integer
+    } else if context.options.interpretSIL {
+      // An exit status the interpreter cannot know, such as main's opaque
+      // argc returned as is.
+      status = nil
+      context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
+                                        "main returned \(description), which is not an integer", at: nil)
+    } else {
+      status = 0
+    }
     if !context.options.interpretSIL {
       let shown = integer.map { String($0) } ?? description
       let separator = engine.output.isEmpty || engine.output.last == UInt8(ascii: "\n") ? "" : "\n"
@@ -174,8 +184,10 @@ private struct PassHost: InterpreterHost {
     return tag < 0 ? nil : tag
   }
 
-  func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool? {
-    let answer = context.bridgedPassContext.isDeploymentTargetAtLeast(version.0, version.1, version.2, variant)
+  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> Bool? {
+    let answer = versions.withBridgedArrayRef {
+      context.bridgedPassContext.isOSVersionQueryTrue(query.rawValue, $0)
+    }
     return answer < 0 ? nil : answer != 0
   }
 }
