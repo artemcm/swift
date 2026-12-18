@@ -13,6 +13,7 @@
 #include "swift/SILOptimizer/OptimizerBridging.h"
 #include "../../IRGen/GenClass.h"
 #include "../../IRGen/IRGenModule.h"
+#include "swift/AST/AvailabilityRange.h"
 #include "swift/AST/ConformanceLookup.h"
 #include "swift/AST/SemanticAttrs.h"
 #include "swift/Basic/CodeGenerationModel.h"
@@ -197,16 +198,37 @@ BridgedSubstitutionMap BridgedPassContext::getWitnessMethodSubstitutions(
       conformance.unbridged(), origSubs.unbridged());
 }
 
-SwiftInt BridgedPassContext::getMinPlatformVersionComponent(SwiftInt index) const {
+SwiftInt BridgedPassContext::isDeploymentTargetAtLeast(SwiftInt major,
+                                                       SwiftInt minor,
+                                                       SwiftInt patch,
+                                                       bool variant) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
-  llvm::VersionTuple version =
-      mod->getASTContext().LangOpts.getMinPlatformVersion();
-  switch (index) {
-  case 0: return version.getMajor();
-  case 1: return version.getMinor().value_or(0);
-  case 2: return version.getSubminor().value_or(0);
-  default: return 0;
+  swift::ASTContext &ctx = mod->getASTContext();
+  const llvm::Triple &target = ctx.LangOpts.Target;
+  if (!target.isOSDarwin() && !target.isAndroid())
+    return 0;
+  llvm::VersionTuple asked(major, minor, patch);
+  if (!variant) {
+    // The deployment target as availability checking sees it, so that the
+    // answer agrees with what the mandatory pipeline folds.
+    return swift::AvailabilityRange::forDeploymentTarget(ctx).isContainedIn(
+        swift::AvailabilityRange(asked));
   }
+  if (!ctx.LangOpts.TargetVariant)
+    return -1;
+  return ctx.LangOpts.TargetVariant->getOSVersion() >= asked;
+}
+
+SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  // llvm.trap lowers to ud2 (SIGILL, 4) on x86 and to a breakpoint
+  // instruction (SIGTRAP, 5) on the other targets Swift supports.
+  return mod->getASTContext().LangOpts.Target.isX86() ? 128 + 4 : 128 + 5;
+}
+
+void BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {
+  llvm::outs() << bytes.unbridged();
+  llvm::outs().flush();
 }
 
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {

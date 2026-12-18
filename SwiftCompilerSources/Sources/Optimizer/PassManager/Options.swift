@@ -25,6 +25,12 @@ struct Options {
     _bridged.interpretSIL()
   }
 
+  /// Whether accesses marked `[dynamic]` are checked at run time
+  /// (-enforce-exclusivity=checked, the default).
+  var enforceExclusivityDynamic: Bool {
+    _bridged.enforceExclusivityDynamic()
+  }
+
   /// -interpret-sil-trace: 0 none, 1 calls, 2 blocks, 3 insts, 4 memory.
   var interpreterTraceLevel: Int {
     _bridged.getInterpreterTraceLevel()

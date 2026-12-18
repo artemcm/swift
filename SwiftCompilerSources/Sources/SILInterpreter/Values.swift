@@ -87,8 +87,9 @@ enum PathComponent: Equatable, CustomStringConvertible {
   }
 }
 
-/// The address of a value in interpreter memory.
-struct Address: CustomStringConvertible {
+/// The address of a value in interpreter memory. Two addresses are equal if
+/// they name the same node of the same block.
+struct Address: CustomStringConvertible, Equatable {
   let block: MemoryBlock
   let path: [PathComponent]
 
@@ -102,6 +103,10 @@ struct Address: CustomStringConvertible {
   }
 
   var description: String { "<\(block.kind)>" + path.map { $0.description }.joined() }
+
+  static func == (lhs: Address, rhs: Address) -> Bool {
+    lhs.block === rhs.block && lhs.path == rhs.path
+  }
 }
 
 /// A `Builtin.RawPointer`: an address plus a byte offset into the value
@@ -141,16 +146,17 @@ struct InterpClosure {
   let site: Instruction
 }
 
-/// A value held in an interpreter slot or in memory.
-indirect enum InterpValue: CustomStringConvertible {
+/// A value held in an interpreter slot or in memory. Only the cases that
+/// contain an `InterpValue` directly are boxed; scalars stay inline.
+enum InterpValue: CustomStringConvertible {
   case int(IntValue)
   case float(FloatValue)
   /// A struct or tuple, fields in declaration order.
   case aggregate([InterpValue])
   /// An enum case with its payload, or nil for a case without one.
-  case enumCase(Int, InterpValue?)
+  indirect case enumCase(Int, InterpValue?)
   case function(Function)
-  case closure(InterpClosure)
+  indirect case closure(InterpClosure)
   /// A `witness_method` result: the witness and the concrete conformance it
   /// was found in, for computing the witness's substitutions at the call.
   case witness(Function, Conformance)
@@ -221,7 +227,12 @@ enum Memory {
     guard address.block.isLive else {
       throw MemoryError(message: "access to deallocated \(address.block.kind)")
     }
-    address.block.value = try set(address.block.value, address.path[...], value, address)
+    // Take the value out of the block while changing it, so that the arrays
+    // along the path are uniquely referenced and change in place.
+    var root = address.block.value
+    address.block.value = .uninitialized
+    defer { address.block.value = root }
+    try set(&root, address.path[...], value, address)
   }
 
   private static func get(_ value: InterpValue, _ path: ArraySlice<PathComponent>,
@@ -242,9 +253,15 @@ enum Memory {
     }
   }
 
-  private static func set(_ value: InterpValue, _ path: ArraySlice<PathComponent>,
-                          _ new: InterpValue, _ address: Address) throws -> InterpValue {
-    guard let component = path.first else { return new }
+  /// Writes `new` at `path` inside `value`. A projection error stops the
+  /// run; `value` then still holds what it held, though an uninitialized
+  /// aggregate may have been given its fields.
+  private static func set(_ value: inout InterpValue, _ path: ArraySlice<PathComponent>,
+                          _ new: InterpValue, _ address: Address) throws {
+    guard let component = path.first else {
+      value = new
+      return
+    }
     switch component {
     case .field(let i, let count):
       var fields: [InterpValue]
@@ -253,14 +270,23 @@ enum Memory {
       case .uninitialized: fields = Array(repeating: .uninitialized, count: count)
       default: throw MemoryError(message: "projection \(component) of \(value) at \(address)")
       }
-      fields[i] = try set(fields[i], path.dropFirst(), new, address)
-      return .aggregate(fields)
+      value = .uninitialized
+      defer { value = .aggregate(fields) }
+      try set(&fields[i], path.dropFirst(), new, address)
     case .payload(let c):
       // Writing a payload (init_enum_data_addr) selects the case; a later
       // inject_enum_addr of the same case keeps it.
       var payload = InterpValue.uninitialized
       if case .enumCase(c, let existing?) = value { payload = existing }
-      return .enumCase(c, try set(payload, path.dropFirst(), new, address))
+      let previous = value
+      value = .uninitialized
+      do {
+        try set(&payload, path.dropFirst(), new, address)
+      } catch {
+        value = previous
+        throw error
+      }
+      value = .enumCase(c, payload)
     }
   }
 }

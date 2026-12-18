@@ -49,18 +49,33 @@ enum Op {
   case witnessMethod(dst: Slot, conformance: Conformance, member: DeclRef)
   case builtin(dst: Slot, op: BuiltinOp, arguments: [Slot])
   case floatBuiltin(dst: Slot, op: FloatBuiltinOp, arguments: [Slot])
-  /// `getEnumTag`: the case index of an enum value, or of the enum at an
-  /// address.
-  case enumTag(dst: Slot, source: Slot)
+  /// `getEnumTag`: the runtime tag of an enum value, or of the enum at an
+  /// address, which numbers the cases with a payload first. `type` is the
+  /// enum type in the frame's generic context.
+  case enumTag(dst: Slot, source: Slot, type: CanonicalType)
+  /// `targetOSVersionAtLeast` and `targetVariantOSVersionAtLeast`, answered
+  /// for the deployment target.
+  case osVersionAtLeast(dst: Slot, arguments: [Slot], variant: Bool)
   /// `sizeof`, `strideof` and `alignof` of a type in the frame's generic
   /// context, from IRGen's type layout.
   case layout(dst: Slot, query: LayoutQuery, type: CanonicalType)
   /// Instructions that pass their operand on unchanged here: ownership
-  /// (`copy_value`, `begin_borrow`, `move_value`), `begin_access`,
-  /// `init_existential_metatype`, address casts, function conversions
+  /// (`copy_value`, `begin_borrow`, `move_value`), statically enforced
+  /// `begin_access`, `init_existential_metatype`, function conversions
   /// (`thin_to_thick_function`, `convert_function`), and ownership-only
   /// conversions (`unchecked_ownership`, `unchecked_ownership_conversion`).
   case forward(dst: Slot, source: Slot)
+  /// `unchecked_addr_cast`: forwards the address if the two types are the
+  /// same in the frame's generic context. Reinterpreting memory as another
+  /// type needs byte views, which the interpreter does not have yet.
+  case addressCast(dst: Slot, source: Slot, from: CanonicalType, to: CanonicalType)
+  /// A `begin_access [dynamic]`: checked against the open dynamic accesses,
+  /// as the runtime's exclusivity checking does, then forwards the address.
+  /// An access that is not `tracked` (`[no_nested_conflict]`) is checked
+  /// but not recorded.
+  case beginAccess(dst: Slot, source: Slot, modify: Bool, tracked: Bool)
+  /// The `end_access` of a `begin_access [dynamic]`.
+  case endAccess(access: Slot)
 
   // Memory
   case allocStack(dst: Slot)
@@ -100,11 +115,17 @@ enum Op {
   /// written to the indirect error result.
   case `throw`(Slot?)
   case unreachable
+  /// A builtin that ends the program, such as `errorInMain` (an error thrown
+  /// out of top-level code).
+  case trap(String)
   /// Instructions without run-time effect here: debug info, the ends of
-  /// accesses, borrows and lifetimes, and destroys of values (no classes yet).
+  /// static accesses, borrows and lifetimes, and destroys of values (no
+  /// classes yet).
   case nop
-  /// An instruction the interpreter does not implement yet. Stops the run
-  /// as a limitation of the interpreter when reached.
+  /// An instruction the interpreter does not implement yet, or one whose
+  /// operands it does not model (such as 128-bit integers). Stops the run as
+  /// a limitation of the interpreter when reached; the stop's message adds
+  /// the instruction's text.
   case unsupported(String)
 }
 
@@ -142,7 +163,6 @@ enum BuiltinOp {
   }
 }
 
-/// A function decoded for the interpreter.
 extension Op {
   /// Whether executing the op can leave the instruction without reaching the
   /// end of the loop body: a transfer of control, a call that pushes a frame,
@@ -151,7 +171,7 @@ extension Op {
     switch self {
     case .apply, .tryApply, .beginApply, .endApply, .abortApply, .yield, .unwind,
          .branch, .condBranch, .switchEnum, .switchEnumAddr, .return, .throw,
-         .unreachable, .condFail, .unsupported:
+         .unreachable, .trap, .condFail, .unsupported, .beginAccess:
       return true
     default:
       return false
@@ -159,6 +179,7 @@ extension Op {
   }
 }
 
+/// A function decoded for the interpreter.
 final class DecodedFunction {
   let function: Function
   let slotCount: Int
@@ -172,6 +193,11 @@ final class DecodedFunction {
   /// traces.
   let results: [[[Slot]]]
 
+  /// Each instruction's SIL text, made when first needed. Printing an
+  /// instruction numbers the values of its whole function, so the text is
+  /// made once per instruction, not once per step.
+  private var texts: [ObjectIdentifier: String] = [:]
+
   init(function: Function, slotCount: Int, blockArguments: [[Slot]],
        code: [[Op]], instructions: [[Instruction]], results: [[[Slot]]]) {
     self.function = function
@@ -181,6 +207,22 @@ final class DecodedFunction {
     self.instructions = instructions
     self.results = results
   }
+
+  func text(of inst: Instruction) -> String {
+    let id = ObjectIdentifier(inst)
+    if let text = texts[id] { return text }
+    let text = Engine.text(of: inst)
+    texts[id] = text
+    return text
+  }
+}
+
+/// A global's static initializer, decoded: its ops in order, and the slot of
+/// its value.
+struct DecodedInitializer {
+  let slotCount: Int
+  let ops: [Op]
+  let result: Slot
 }
 
 /// Why a function cannot be interpreted at all.
@@ -192,21 +234,39 @@ struct DecodeError: Error {
 /// instruction's operands into slot indices.
 struct Decoder {
   private var slots: [ObjectIdentifier: Slot] = [:]
+  private var blockIndices: [ObjectIdentifier: Int] = [:]
   private var nextSlot = 0
-  private let function: Function
+  /// The function being decoded; nil for a static initializer.
+  private let function: Function?
   private let assertConfiguration: Int
 
-  private init(function: Function, assertConfiguration: Int) {
+  private init(function: Function?, assertConfiguration: Int) {
     self.function = function
     self.assertConfiguration = assertConfiguration
   }
 
   static func decode(_ function: Function, assertConfiguration: Int) throws -> DecodedFunction {
     var decoder = Decoder(function: function, assertConfiguration: assertConfiguration)
-    return try decoder.run()
+    return try decoder.run(function)
   }
 
-  private mutating func run() throws -> DecodedFunction {
+  /// Decodes `global`'s static initializer with the same decoder as function
+  /// bodies, so that both give each instruction the same meaning.
+  static func decodeInitializer(of global: GlobalVariable, assertConfiguration: Int) -> DecodedInitializer? {
+    guard let instructions = global.staticInitializerInstructions else { return nil }
+    var decoder = Decoder(function: nil, assertConfiguration: assertConfiguration)
+    var last: Slot? = nil
+    for inst in instructions {
+      for result in inst.results {
+        last = decoder.number(result)
+      }
+    }
+    guard let result = last else { return nil }
+    let ops = instructions.map { decoder.decodeOrUnsupported($0) }
+    return DecodedInitializer(slotCount: decoder.nextSlot, ops: ops, result: result)
+  }
+
+  private mutating func run(_ function: Function) throws -> DecodedFunction {
     // The interpreter runs canonical OSSA (the plan's stage choice). Anything
     // else is a stage error, not a missing handler.
     if function.silStage == .raw {
@@ -221,7 +281,8 @@ struct Decoder {
     // instruction's results, block by block, where an instruction without
     // results takes a number of its own (`// id: %N`), left unused here.
     var blockArguments: [[Slot]] = []
-    for block in function.blocks {
+    for (index, block) in function.blocks.enumerated() {
+      blockIndices[ObjectIdentifier(block)] = index
       blockArguments.append(block.arguments.map { number($0) })
       for inst in block.instructions {
         if inst.results.isEmpty {
@@ -274,15 +335,23 @@ struct Decoder {
     try values.map { try slot($0) }
   }
 
+  /// The block's index in the function, from a map built once (the
+  /// `BasicBlock.index` property scans the function's blocks).
+  private func index(of block: BasicBlock) -> Int {
+    blockIndices[ObjectIdentifier(block)] ?? block.index
+  }
+
   private func edge(_ block: BasicBlock, _ operands: some Sequence<any Value>) throws -> Edge {
-    Edge(block: block.index, arguments: try slots(operands))
+    Edge(block: index(of: block), arguments: try slots(operands))
   }
 
   private func decodeOrUnsupported(_ inst: Instruction) -> Op {
     do {
-      return try decode(inst) ?? .unsupported("instruction not implemented: `\(Engine.text(of: inst))`")
+      return try decode(inst) ?? .unsupported("instruction not implemented")
+    } catch let error as DecodeError {
+      return .unsupported(error.message)
     } catch {
-      return .unsupported("operand defined outside the function in `\(Engine.text(of: inst))`")
+      return .unsupported("operand defined outside the function")
     }
   }
 
@@ -291,13 +360,13 @@ struct Decoder {
     // Values
     case let i as IntegerLiteralInst:
       guard let value = Decoder.integerValue(i) else {
-        return .unsupported("integer literal wider than 64 bits: `\(Engine.text(of: inst))`")
+        return .unsupported("integer literal wider than 64 bits")
       }
       return .integerLiteral(dst: try slot(i), value: value)
     case let i as FloatLiteralInst:
       let width = i.type.canonicalType.builtinFloatWidth
       guard width == 32 || width == 64 else {
-        return .unsupported("float literal of \(width) bits: `\(Engine.text(of: inst))`")
+        return .unsupported("\(width)-bit floating point")
       }
       return .floatLiteral(dst: try slot(i), value: FloatValue(bits: i.bitPattern, width: width))
     case let i as StringLiteralInst:
@@ -328,8 +397,29 @@ struct Decoder {
     case let i as WitnessMethodInst:
       return .witnessMethod(dst: try slot(i), conformance: i.conformance, member: i.member)
     case let i as BuiltinInst:
-      if i.id == .GetEnumTag {
-        return .enumTag(dst: try slot(i), source: try slot(i.arguments.first!))
+      // A builtin's kind comes from its function's module, and an instruction
+      // of a static initializer has no function.
+      guard function != nil else {
+        return .unsupported("builtin in a static initializer")
+      }
+      if let unmodeled = Decoder.unmodeledType(of: i) {
+        return .unsupported(unmodeled)
+      }
+      switch i.id {
+      case .GetEnumTag:
+        guard let source = i.arguments.first else { return nil }
+        let type = i.substitutionMap.replacementTypes.first?.canonical ?? source.type.canonicalType
+        return .enumTag(dst: try slot(i), source: try slot(source), type: type)
+      case .TargetOSVersionAtLeast, .TargetVariantOSVersionAtLeast:
+        return .osVersionAtLeast(dst: try slot(i), arguments: try slots(i.arguments),
+                                 variant: i.id == .TargetVariantOSVersionAtLeast)
+      case .ErrorInMain:
+        // What swift_errorInMain reports before it traps.
+        return .trap("Fatal error: Error raised at top level")
+      case .UnexpectedError:
+        return .trap("Fatal error: 'try!' expression unexpectedly raised an error")
+      default:
+        break
       }
       if i.id == .Sizeof || i.id == .Strideof || i.id == .Alignof,
          let type = i.substitutionMap.replacementTypes.first {
@@ -340,15 +430,30 @@ struct Decoder {
         return .floatBuiltin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
       }
       guard let op = builtinOp(i) else {
-        return .unsupported("builtin not implemented: \"\(i.name)\"")
+        return .unsupported("builtin not implemented")
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
-    case is CopyValueInst, is BeginBorrowInst, is MoveValueInst, is BeginAccessInst,
-         is InitExistentialMetatypeInst, is UncheckedAddrCastInst,
+    case let i as BeginAccessInst:
+      if i.enforcement == .dynamic {
+        // IRGen asks the runtime for a modify access for every kind but read.
+        return .beginAccess(dst: try slot(i), source: try slot(i.operand.value), modify: i.accessKind != .read,
+                            tracked: !i.hasNoNestedConflict)
+      }
+      return .forward(dst: try slot(i), source: try slot(i.operand.value))
+    case let i as EndAccessInst:
+      if i.beginAccess.enforcement == .dynamic {
+        return .endAccess(access: try slot(i.beginAccess))
+      }
+      return .nop
+    case let i as UncheckedAddrCastInst:
+      return .addressCast(dst: try slot(i), source: try slot(i.fromAddress),
+                          from: i.fromAddress.type.canonicalType, to: i.type.canonicalType)
+    case is CopyValueInst, is BeginBorrowInst, is MoveValueInst,
+         is InitExistentialMetatypeInst,
          is ThinToThickFunctionInst, is ConvertFunctionInst,
          is UncheckedOwnershipInst, is UncheckedOwnershipConversionInst:
       guard let i = inst as? SingleValueInstruction else {
-        throw DecodeError(message: "forwarding instruction without a result: `\(Engine.text(of: inst))`")
+        throw DecodeError(message: "forwarding instruction without a result")
       }
       return .forward(dst: try slot(i), source: try slot(i.operands[0].value))
 
@@ -362,7 +467,8 @@ struct Decoder {
     case let i as GlobalAddrInst:
       return .globalAddr(dst: try slot(i), global: i.global)
     case let i as StructElementAddrInst:
-      guard let count = i.operand.value.type.getNominalFields(in: function)?.count else { return nil }
+      guard let function,
+            let count = i.operand.value.type.getNominalFields(in: function)?.count else { return nil }
       return .project(dst: try slot(i), base: try slot(i.operand.value), component: .field(i.fieldIndex, count: count))
     case let i as TupleElementAddrInst:
       let count = i.operand.value.type.tupleElements.count
@@ -395,7 +501,8 @@ struct Decoder {
                     site: i, substitutions: i.substitutionMap)
     case let i as TryApplyInst:
       return .tryApply(callee: try slot(i.callee), arguments: try slots(i.arguments), site: i,
-                       substitutions: i.substitutionMap, normal: i.normalBlock.index, error: i.errorBlock.index)
+                       substitutions: i.substitutionMap, normal: index(of: i.normalBlock),
+                       error: index(of: i.errorBlock))
     case let i as PartialApplyInst:
       return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
                            site: i, substitutions: i.substitutionMap)
@@ -408,7 +515,8 @@ struct Decoder {
     case let i as AbortApplyInst:
       return .abortApply(token: try slot(i.operand.value))
     case let i as YieldInst:
-      return .yield(values: try slots(i.operands.values), resume: i.resumeBlock.index, unwind: i.unwindBlock.index)
+      return .yield(values: try slots(i.operands.values), resume: index(of: i.resumeBlock),
+                    unwind: index(of: i.unwindBlock))
     case is UnwindInst:
       return .unwind
     case let i as BranchInst:
@@ -422,9 +530,9 @@ struct Decoder {
     case let i as SwitchEnumInstBase:
       var cases: [Int: Int] = [:]
       for (caseIndex, block) in i.cases {
-        cases[caseIndex] = block.index
+        cases[caseIndex] = index(of: block)
       }
-      let defaultBlock = i.successors.count > i.numCases ? i.successors[i.numCases].index : nil
+      let defaultBlock = i.successors.count > i.numCases ? index(of: i.successors[i.numCases]) : nil
       if i is SwitchEnumAddrInst {
         return .switchEnumAddr(address: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
       }
@@ -437,7 +545,7 @@ struct Decoder {
       return .throw(nil)
     case is UnreachableInst:
       return .unreachable
-    case is DebugValueInst, is DebugStepInst, is EndAccessInst, is EndBorrowInst, is DestroyValueInst,
+    case is DebugValueInst, is DebugStepInst, is EndBorrowInst, is DestroyValueInst,
          is EndLifetimeInst, is FixLifetimeInst, is ExtendLifetimeInst:
       return .nop
     default:
@@ -457,6 +565,30 @@ struct Decoder {
     }
     let shift = UInt64(64 - bitWidth)
     return IntValue(signed: Int64(bitPattern: word << shift) >> Int64(shift), width: 0)
+  }
+
+  /// Why the engine cannot model a builtin's operands or result, or nil.
+  /// Integers are modeled up to 64 bits and floating point at 32 and 64
+  /// bits; a builtin on anything wider, such as `Int128` or `Float80`
+  /// arithmetic, stops the run instead of computing a wrong value.
+  static func unmodeledType(of i: BuiltinInst) -> String? {
+    var types: [CanonicalType] = i.arguments.map { $0.type.canonicalType }
+    let result = i.type.canonicalType
+    types.append(result)
+    if result.isTuple {
+      types += i.type.tupleElements.map { $0.canonicalType }
+    }
+    for type in types {
+      let intWidth = type.builtinIntegerWidth
+      if intWidth > 64 {
+        return "\(intWidth)-bit integers"
+      }
+      let floatWidth = type.builtinFloatWidth
+      if floatWidth != 0 && floatWidth != 32 && floatWidth != 64 {
+        return "\(floatWidth)-bit floating point"
+      }
+    }
+    return nil
   }
 
   /// The floating-point builtins, including the LLVM intrinsics that the

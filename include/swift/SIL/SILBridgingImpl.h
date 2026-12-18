@@ -2116,6 +2116,10 @@ bool BridgedInstruction::BeginAccessInst_isStatic() const {
   return getAs<swift::BeginAccessInst>()->getEnforcement() == swift::SILAccessEnforcement::Static;
 }
 
+bool BridgedInstruction::BeginAccessInst_hasNoNestedConflict() const {
+  return getAs<swift::BeginAccessInst>()->hasNoNestedConflict();
+}
+
 bool BridgedInstruction::BeginAccessInst_isUnsafe() const {
   return getAs<swift::BeginAccessInst>()->getEnforcement() == swift::SILAccessEnforcement::Unsafe;
 }

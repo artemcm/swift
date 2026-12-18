@@ -3,7 +3,7 @@
 // RUN: %FileCheck %s < %t/run.out
 // RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/run.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -D DIVIDE -diagnostic-style llvm > %t/divide.out 2> %t/divide.err
-// RUN: %FileCheck %s --check-prefix=DIVIDE-OUT < %t/divide.out
+// RUN: %FileCheck %s --check-prefix=DIVIDE-OUT -DTRAP_STATUS=%trap-status < %t/divide.out
 // RUN: %FileCheck %s --check-prefix=DIVIDE-ERR < %t/divide.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -D LIMIT -diagnostic-style llvm > %t/limit.out 2> %t/limit.err
 // RUN: %FileCheck %s --check-prefix=LIMIT-OUT < %t/limit.out
@@ -94,7 +94,7 @@ out(Box().value)
 
 // DIVIDE-OUT:      -1
 // DIVIDE-OUT-NEXT: {{^}}10{{$}}
-// DIVIDE-OUT-NEXT: exit status: 133
+// DIVIDE-OUT-NEXT: exit status: [[TRAP_STATUS]]
 // DIVIDE-ERR:      error: interpreted program trapped: Fatal error: Division by zero
 // DIVIDE-ERR:      note: in 'divide'
 // DIVIDE-ERR:      l0_programs.swift:[[@LINE-26]]:{{[0-9]+}}: note: in @main

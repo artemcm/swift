@@ -1,4 +1,4 @@
-//===--- SILInterpreterPass.swift - Interpret a module's main function ---===//
+//===--- SILInterpreterPass.swift - Interpret a module's main function ----===//
 //
 // This source file is part of the Swift.org open source project
 //
@@ -23,8 +23,10 @@ import OptimizerBridging
 /// message ("cannot interpret program").
 ///
 /// Under `-interpret-sil` the pass hands the program's exit status to the
-/// frontend: the value `main` returned, or 133 if it trapped, as a shell
-/// reports a program killed by SIGTRAP. Run directly, for example with
+/// frontend: the value `main` returned, or, if it trapped, the status a shell
+/// reports for a program killed by a trap on the target (133 for SIGTRAP; 132
+/// for SIGILL on x86, where a trap is `ud2`), or 134 (SIGABRT) for a failure
+/// the runtime reports with `abort()`. Run directly, for example with
 /// `sil-opt -sil-interpreter`, it prints the status instead:
 ///
 ///   sil-interpreter: main returned <value>
@@ -42,6 +44,11 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
     context.diagnosticEngine.diagnose(.sil_interpreter_no_main, at: nil)
     return
   }
+  guard main.isDefinition else {
+    context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
+                                      "@main is declared in this module but defined elsewhere", at: nil)
+    return
+  }
   let assertConfiguration: Int
   switch context.options.assertConfiguration {
   case .debug, .unknown: assertConfiguration = 0
@@ -56,12 +63,12 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
                            functions: context.options.interpreterTraceFunctions,
                            recentEvents: context.options.interpreterRecentEvents)
   var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration,
-                      trace: trace)
+                      checksExclusivity: context.options.enforceExclusivityDynamic, trace: trace)
   let outcome = engine.run(main, opaqueArguments: arguments)
 
-  // The program's output first, so that it comes before any diagnostic.
-  let output = String(decoding: engine.output, as: UTF8.self)
-  print(output, terminator: "")
+  // The program's output first, byte for byte, and flushed, so that it comes
+  // before any diagnostic.
+  writeToStdout(engine.output, context)
 
   let status: Int?
   switch outcome {
@@ -69,14 +76,16 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
     status = integer ?? 0
     if !context.options.interpretSIL {
       let shown = integer.map { String($0) } ?? description
-      print((output.isEmpty || output.hasSuffix("\n") ? "" : "\n")
-            + "sil-interpreter: main returned \(shown)")
+      let separator = engine.output.isEmpty || engine.output.last == UInt8(ascii: "\n") ? "" : "\n"
+      writeToStdout(Array((separator + "sil-interpreter: main returned \(shown)\n").utf8), context)
     }
   case .stopped(let stop):
     // A trap of the program ends it with the status of a native trap; a
     // limitation of the interpreter means the program did not run to its
     // end, so there is no status and the frontend fails.
-    status = stop.isProgramTrap ? 133 : nil
+    let abortStatus = 128 + 6  // SIGABRT
+    status = !stop.isProgramTrap ? nil
+           : stop.isAbort ? abortStatus : context.bridgedPassContext.getNativeTrapExitStatus()
     diagnose(stop, context)
     // How the run got there, unless a trace of calls already shows it.
     let recent = engine.recentEvents()
@@ -89,6 +98,13 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   }
   if context.options.interpretSIL, let status {
     context.bridgedPassContext.setInterpretedProgramExitStatus(status)
+  }
+}
+
+private func writeToStdout(_ bytes: [UInt8], _ context: ModulePassContext) {
+  if bytes.isEmpty { return }
+  bytes.withUnsafeBufferPointer {
+    context.bridgedPassContext.writeToStdout(BridgedStringRef(data: $0.baseAddress, count: $0.count))
   }
 }
 
@@ -146,19 +162,15 @@ private struct PassHost: InterpreterHost {
   }
 
   func layout(_ query: LayoutQuery, of type: Type) -> Int? {
-    let bridged = context.bridgedPassContext
-    let value: Int
     switch query {
-    case .size: value = bridged.getStaticSize(type.bridged)
-    case .stride: value = bridged.getStaticStride(type.bridged)
-    case .alignment: value = bridged.getStaticAlignment(type.bridged)
+    case .size: return type.getStaticSize(context: context)
+    case .stride: return type.getStaticStride(context: context)
+    case .alignment: return type.getStaticAlignment(context: context)
     }
-    return value >= 0 ? value : nil
   }
 
-  var deploymentTarget: (Int, Int, Int) {
-    let bridged = context.bridgedPassContext
-    return (bridged.getMinPlatformVersionComponent(0), bridged.getMinPlatformVersionComponent(1),
-            bridged.getMinPlatformVersionComponent(2))
+  func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool? {
+    let answer = context.bridgedPassContext.isDeploymentTargetAtLeast(version.0, version.1, version.2, variant)
+    return answer < 0 ? nil : answer != 0
   }
 }

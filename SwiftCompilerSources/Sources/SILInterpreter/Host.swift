@@ -31,13 +31,16 @@ public protocol InterpreterHost {
   func witnessSubstitutions(applySite: Instruction, witness: Function, conformance: Conformance,
                             original: SubstitutionMap) -> SubstitutionMap
 
-  /// The size, stride, or alignment in bytes of a lowered type, as IRGen lays
-  /// it out; nil if it is not known statically.
+  /// The size, stride, or alignment in bytes of a type lowered maximally
+  /// abstracted, as IRGen lays it out for the `sizeof` builtins; nil if it is
+  /// not known statically.
   func layout(_ query: LayoutQuery, of type: SIL.`Type`) -> Int?
 
-  /// The minimum platform version the program is compiled for (major, minor,
-  /// patch); zeros if there is none.
-  var deploymentTarget: (Int, Int, Int) { get }
+  /// Whether the deployment target (or, for `variant`, the target variant)
+  /// is at least `version` (major, minor, patch); nil if there is no target
+  /// variant. False for a target OS without versioning. The interpreter
+  /// answers availability for the oldest OS the program can run on.
+  func isDeploymentTarget(atLeast version: (Int, Int, Int), variant: Bool) -> Bool?
 }
 
 /// A question about a type's layout.

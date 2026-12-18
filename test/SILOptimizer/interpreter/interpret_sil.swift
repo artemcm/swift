@@ -3,7 +3,7 @@
 // RUN: %FileCheck %s --check-prefix=RUN-OUT < %t/run.out
 // RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/run.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -D TRAP -diagnostic-style llvm > %t/trap.out 2> %t/trap.err
-// RUN: %FileCheck %s --check-prefix=TRAP-OUT < %t/trap.out
+// RUN: %FileCheck %s --check-prefix=TRAP-OUT -DTRAP_STATUS=%trap-status < %t/trap.out
 // RUN: %FileCheck %s --check-prefix=TRAP-ERR < %t/trap.err
 
 // swift-frontend -interpret-sil runs a Swift program by interpreting its SIL:
@@ -53,7 +53,7 @@ printLine(42)
 // The trap stops the program before 42: the output so far, then status 133.
 // TRAP-OUT:      6765
 // TRAP-OUT-NEXT: 5050
-// TRAP-OUT-NEXT: exit status: 133
+// TRAP-OUT-NEXT: exit status: [[TRAP_STATUS]]
 // TRAP-ERR:      interpret_sil.swift:[[@LINE-20]]:{{[0-9]+}}: error: interpreted program trapped: arithmetic overflow
 // TRAP-ERR:      interpret_sil.swift:[[@LINE-21]]:{{[0-9]+}}: note: in 'double'
 // TRAP-ERR:      interpret_sil.swift:[[@LINE-17]]:{{[0-9]+}}: note: in @main

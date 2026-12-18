@@ -2294,6 +2294,10 @@ final public class BeginAccessInst : SingleValueInstruction, UnaryInstruction {
     /// Access to pointers that are signed via pointer authentication.
     case signed = 4
   }
+  /// True if no access nested in this one conflicts with it. A dynamically
+  /// enforced access with this flag is checked but not tracked.
+  public var hasNoNestedConflict: Bool { bridged.BeginAccessInst_hasNoNestedConflict() }
+
   public var enforcement: Enforcement {
     Enforcement(rawValue: bridged.BeginAccessInst_getEnforcement())!
   }

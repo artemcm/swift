@@ -1,0 +1,11 @@
+// RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+
+// A main that the module declares but does not define is diagnosed, not
+// run.
+
+sil_stage canonical
+import Builtin
+import Swift
+
+// CHECK: error: cannot interpret program: @main is declared in this module but defined elsewhere
+sil @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32

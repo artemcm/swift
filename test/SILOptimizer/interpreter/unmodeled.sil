@@ -1,0 +1,108 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/int128.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INT128
+// RUN: not %target-sil-opt -sil-interpreter %t/float16.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FLOAT16
+// RUN: not %target-sil-opt -sil-interpreter %t/reinterpret.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=REINTERPRET
+// RUN: not %target-sil-opt -sil-interpreter %t/float_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FLOAT-OPERAND
+// RUN: %target-sil-opt -sil-interpreter %t/same_type_cast.sil -o /dev/null | %FileCheck %s --check-prefix=SAME-TYPE
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/float_operand.sil 2>/dev/null | %FileCheck %s --check-prefix=STATUS
+
+// The interpreter stops, as a limitation, at an operation it does not model,
+// instead of computing a value compiled code would not: integers wider than
+// 64 bits, floating point other than 32 and 64 bits, and memory read as
+// another type. An operand it cannot use in a floating-point builtin is a
+// limitation too, not a trap of the program.
+
+//--- int128.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// INT128: error: cannot interpret program: 128-bit integers: `%1 = builtin "zext_Int64_Int128"
+// INT128-NOT: main returned
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  %1 = builtin "zext_Int64_Int128"(%0) : $Builtin.Int128
+  %2 = builtin "shl_Int128"(%1, %1) : $Builtin.Int128
+  %3 = builtin "trunc_Int128_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- float16.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// FLOAT16: error: cannot interpret program: 16-bit floating point: `%1 = builtin "sitofp_Int64_FPIEEE16"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 2049
+  %1 = builtin "sitofp_Int64_FPIEEE16"(%0) : $Builtin.FPIEEE16
+  %2 = builtin "fpext_FPIEEE16_FPIEEE32"(%1) : $Builtin.FPIEEE32
+  %3 = builtin "fptosi_FPIEEE32_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- reinterpret.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// REINTERPRET: error: cannot interpret program: unchecked_addr_cast from Builtin.Int64 to Builtin.Int32 reinterprets memory, which the interpreter does not model yet
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = integer_literal $Builtin.Int64, 4294967301
+  store %1 to [trivial] %0
+  %3 = unchecked_addr_cast %0 to $*Builtin.Int32
+  %4 = load [trivial] %3
+  dealloc_stack %0
+  %6 = struct $Int32 (%4)
+  return %6
+}
+
+//--- float_operand.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// FLOAT-OPERAND:     error: cannot interpret program: floating-point builtin applied to <argument 0 of main>
+// FLOAT-OPERAND-NOT: trapped
+// STATUS: exit status: 1
+sil [ossa] @main : $@convention(c) (Builtin.FPIEEE64, Builtin.RawPointer) -> Int32 {
+bb0(%0 : $Builtin.FPIEEE64, %1 : $Builtin.RawPointer):
+  %2 = builtin "fadd_FPIEEE64"(%0, %0) : $Builtin.FPIEEE64
+  %3 = builtin "fptosi_FPIEEE64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- same_type_cast.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// A cast between types that are the same once the frame's substitutions are
+// applied forwards the address.
+// SAME-TYPE: sil-interpreter: main returned 42
+sil [ossa] @get : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.Int32 {
+bb0(%0 : $*T):
+  %1 = unchecked_addr_cast %0 to $*Builtin.Int32
+  %2 = load [trivial] %1
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Builtin.Int32
+  %1 = integer_literal $Builtin.Int32, 42
+  store %1 to [trivial] %0
+  %3 = function_ref @get : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.Int32
+  %4 = apply %3<Builtin.Int32>(%0) : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.Int32
+  dealloc_stack %0
+  %6 = struct $Int32 (%4)
+  return %6
+}

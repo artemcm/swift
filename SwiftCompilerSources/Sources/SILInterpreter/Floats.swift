@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 /// A `Builtin.FPIEEE32` or `Builtin.FPIEEE64` value, kept as its bit pattern.
+/// The decoder stops at builtins on other widths (`Decoder.unmodeledType`).
 ///
 /// Arithmetic uses the host's IEEE 754 operations in the default rounding
 /// mode (round to nearest, ties to even), which is what compiled code does
@@ -71,16 +72,23 @@ enum FloatBuiltinOp {
 }
 
 enum Floats {
+  /// An operand the interpreter cannot use, such as a pointer word or an
+  /// opaque value: a limitation of the interpreter, not a trap of the
+  /// program. (A `BuiltinError` is a trap.)
+  struct OperandError: Error {
+    let message: String
+  }
+
   static func evaluate(_ op: FloatBuiltinOp, _ args: [InterpValue]) throws -> InterpValue {
     func float(_ i: Int) throws -> FloatValue {
       guard case .float(let f) = args[i] else {
-        throw BuiltinError(message: "floating-point builtin applied to \(args[i])")
+        throw OperandError(message: "floating-point builtin applied to \(args[i])")
       }
       return f
     }
     func integer(_ i: Int) throws -> IntValue {
       guard case .int(let n) = args[i] else {
-        throw BuiltinError(message: "integer operand expected, found \(args[i])")
+        throw OperandError(message: "integer operand expected, found \(args[i])")
       }
       return n
     }
