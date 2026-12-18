@@ -2936,15 +2936,6 @@ bool swift::diagnoseMissingOwnership(ParamSpecifier ownership,
   if (options.hasBase(TypeResolverContext::EnumElementDecl))
     return false; // no need for ownership in enum cases.
 
-  // SIL text spells the formal type of a declaration it refers to, such as a
-  // witness-table entry's requirement, only to identify the declaration. The
-  // printer writes no ownership for a parameter whose ownership is the default
-  // (an accessor's `self`), so requiring one would reject printed SIL. Lowered
-  // SIL types (`$...`) are still checked.
-  if (options.contains(TypeResolutionFlags::SILMode) &&
-      !options.contains(TypeResolutionFlags::SILType))
-    return false;
-
   // The parameter type is written with respect to the surrounding
   // generic environment.
   ty = GenericEnvironment::mapTypeIntoEnvironment(
@@ -4387,7 +4378,10 @@ TypeResolver::resolveASTFunctionTypeParams(TupleTypeRepr *inputRepr,
     // FIXME: This won't diagnose if the type contains unbound generics.
     if (inStage(TypeResolutionStage::Interface)
         && !ty->hasUnboundGenericType() && !ty->hasTypeVariable()) {
-      diagnoseMissingOwnership(ownership, eltTypeRepr, ty, resolution);
+      // Not for the formal type of a declaration that SIL text refers to
+      // (SILTypeResolutionContext::IsDeclRefType).
+      if (!silContext || !silContext->IsDeclRefType)
+        diagnoseMissingOwnership(ownership, eltTypeRepr, ty, resolution);
 
       // @_staticExclusiveOnly types cannot be passed as 'inout' in function
       // types.

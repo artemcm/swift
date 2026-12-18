@@ -37,6 +37,13 @@ public:
   /// Look up @pack_element environments in this map.
   OpenedPackElementsMap *OpenedPackElements;
 
+  /// Is this the formal type of a declaration that SIL text refers to, such
+  /// as a witness table entry's requirement? Such a type only identifies the
+  /// declaration, and the printer writes no ownership for a parameter whose
+  /// ownership is the default (an accessor's `self`), so noncopyable
+  /// parameters are not required to spell one.
+  bool IsDeclRefType = false;
+
   SILTypeResolutionContext(bool isSILType,
                            GenericParamList *genericParams,
                            OpenedPackElementsMap *openedPackElements)
