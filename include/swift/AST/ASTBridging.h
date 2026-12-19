@@ -642,6 +642,11 @@ swift::SourceLoc BridgedDiagnostic_getLocationFromExternalSource(
 SWIFT_NAME("getter:BridgedDiagnosticEngine.hadAnyError(self:)")
 bool BridgedDiagnosticEngine_hadAnyError(BridgedDiagnosticEngine);
 
+/// Makes the consumers print the diagnostics they hold back, as the default
+/// formatter holds them to group them by source file.
+SWIFT_NAME("BridgedDiagnosticEngine.flush(self:)")
+void BridgedDiagnosticEngine_flush(BridgedDiagnosticEngine);
+
 /// Create a new diagnostic with the given severity, location, and diagnostic
 /// text.
 ///
@@ -3553,6 +3558,8 @@ struct BridgedASTType {
 
   BRIDGED_INLINE swift::Type unbridged() const;
   BridgedOwnedString getDebugDescription() const;
+  /// The type as Swift source spells it, such as `Array<Int>`.
+  BridgedOwnedString getPrintedName() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedCanType getCanonicalType() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedDiagnosticArgument asDiagnosticArgument() const;
   BRIDGED_INLINE bool hasArchetype() const;
@@ -3600,6 +3607,10 @@ struct BridgedASTType {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedCanType getBuiltinFixedArraySizeType() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedASTType getOptionalType() const;
   BRIDGED_INLINE bool isBuiltinFixedWidthInteger(SwiftInt width) const;
+  /// The bit width of a builtin integer type: its fixed width, or the target's
+  /// pointer width for `Builtin.Word`. Returns 0 for any other type.
+  SwiftInt getBuiltinIntegerWidth() const;
+  SwiftInt getBuiltinFloatWidth() const;
   BRIDGED_INLINE bool isOptional() const;
   BRIDGED_INLINE bool isStructurallyUninhabited() const;
   BRIDGED_INLINE bool isBuiltinType() const;
@@ -3683,6 +3694,7 @@ struct BridgedConformance {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedSubstitutionMap getSpecializedSubstitutions() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedConformance getAssociatedConformance(BridgedASTType assocType,
                                                                                  BridgedDeclObj proto) const;
+  SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedConformance subst(BridgedSubstitutionMap substMap) const;
 };
 
 struct BridgedConformanceArray {

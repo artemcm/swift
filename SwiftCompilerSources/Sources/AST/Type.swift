@@ -150,6 +150,10 @@ public protocol TypeProperties {
 extension TypeProperties {
   public var description: String { String(taking: rawType.bridged.getDebugDescription()) }
 
+  /// The type as Swift source spells it, such as `Array<Int>`; `description`
+  /// is a debug dump of the type.
+  public var printedName: String { String(taking: rawType.bridged.getPrintedName()) }
+
   //===--------------------------------------------------------------------===//
   //                      Checks for different kinds of types
   //===--------------------------------------------------------------------===//
@@ -160,7 +164,14 @@ extension TypeProperties {
     rawType.bridged.isBuiltinFixedWidthInteger(width)
   }
 
+  /// The bit width of a builtin integer type: its fixed width, or the target's
+  /// pointer width for `Builtin.Word`. Zero for any other type, including
+  /// `Builtin.IntLiteral`.
+  public var builtinIntegerWidth: Int { rawType.bridged.getBuiltinIntegerWidth() }
+
   public var isBuiltinFloat: Bool { rawType.bridged.isBuiltinFloat() }
+  /// The width in bits of a `Builtin.FPIEEE<n>` type; 0 for other types.
+  public var builtinFloatWidth: Int { rawType.bridged.getBuiltinFloatWidth() }
   public var isBuiltinVector: Bool { rawType.bridged.isBuiltinVector() }
   public var isBuiltinFixedArray: Bool { rawType.bridged.isBuiltinFixedArray() }
   public var isBuiltinBridgeObject: Bool { rawType.bridged.isBuiltinBridgeObject() }

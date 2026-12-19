@@ -82,6 +82,12 @@ public struct Conformance: CustomStringConvertible, Hashable, NoReflectionChildr
   /// type sugar are different `Conformance` values but have the same canonical conformance.
   public var canonical: Conformance { bridged.getCanonicalConformance().conformance }
 
+  /// The conformance with the generic parameters and archetypes it mentions
+  /// replaced by `substitutionMap`.
+  public func subst(with substitutionMap: SubstitutionMap) -> Conformance {
+    bridged.subst(substitutionMap.bridged).conformance
+  }
+
   public var specializedSubstitutions: SubstitutionMap {
     assert(isSpecialized)
     return SubstitutionMap(bridged: bridged.getSpecializedSubstitutions())

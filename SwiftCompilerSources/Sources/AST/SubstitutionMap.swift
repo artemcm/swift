@@ -18,7 +18,7 @@ import ASTBridging
 ///
 /// Substitution maps are primarily used when performing substitutions into any entity that
 /// can reference type parameters and conformances.
-public struct SubstitutionMap: CustomStringConvertible, NoReflectionChildren {
+public struct SubstitutionMap: CustomStringConvertible, NoReflectionChildren, Hashable {
   public let bridged: BridgedSubstitutionMap
 
   public init(bridged: BridgedSubstitutionMap) {
@@ -86,5 +86,12 @@ public struct SubstitutionMap: CustomStringConvertible, NoReflectionChildren {
 
   public static func ==(lhs: SubstitutionMap, rhs: SubstitutionMap) -> Bool {
     lhs.bridged.isEqualTo(rhs.bridged)
+  }
+}
+
+extension SubstitutionMap {
+  /// Maps are uniqued, so equal maps share their storage.
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(bridged.storage)
   }
 }

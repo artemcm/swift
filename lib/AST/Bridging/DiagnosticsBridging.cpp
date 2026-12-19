@@ -118,6 +118,10 @@ bool BridgedDiagnosticEngine_hadAnyError(
   return bridgedEngine.unbridged()->hadAnyError();
 }
 
+void BridgedDiagnosticEngine_flush(BridgedDiagnosticEngine bridgedEngine) {
+  bridgedEngine.unbridged()->flushConsumers();
+}
+
 struct BridgedDiagnostic::Impl {
   typedef llvm::MallocAllocator Allocator;
 

@@ -119,6 +119,28 @@ BridgedOwnedString BridgedASTType::getDebugDescription() const {
   return BridgedOwnedString(str);
 }
 
+BridgedOwnedString BridgedASTType::getPrintedName() const {
+  return BridgedOwnedString(unbridged().getString());
+}
+
+SwiftInt BridgedASTType::getBuiltinIntegerWidth() const {
+  auto *intTy = unbridged()->getAs<BuiltinIntegerType>();
+  if (!intTy)
+    return 0;
+  BuiltinIntegerWidth width = intTy->getWidth();
+  if (width.isFixedWidth())
+    return width.getFixedWidth();
+  if (width.isPointerWidth())
+    return intTy->getASTContext().LangOpts.Target.getArchPointerBitWidth();
+  return 0;
+}
+
+SwiftInt BridgedASTType::getBuiltinFloatWidth() const {
+  if (auto *floatTy = unbridged()->getAs<BuiltinFloatType>())
+    return floatTy->getBitWidth();
+  return 0;
+}
+
 //===----------------------------------------------------------------------===//
 // MARK: Conformance
 //===----------------------------------------------------------------------===//

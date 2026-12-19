@@ -167,6 +167,13 @@ public struct DiagnosticEngine {
              warnUntilLanguageMode: warnUntilLanguageMode)
   }
 
+  /// Prints the diagnostics the consumers hold back, so that output written
+  /// to stderr directly comes after them. The default formatter holds
+  /// diagnostics with a location to group them by source file.
+  public func flush() {
+    bridged.flush()
+  }
+
   public func diagnose<SourceLocation: ProvidingSourceLocation>(_ diagnostic: Diagnostic<SourceLocation>) {
     let loc = diagnostic.location.getSourceLocation(diagnosticEngine: self)
     diagnose(diagnostic.id, diagnostic.arguments, at: loc,
