@@ -4378,7 +4378,10 @@ TypeResolver::resolveASTFunctionTypeParams(TupleTypeRepr *inputRepr,
     // FIXME: This won't diagnose if the type contains unbound generics.
     if (inStage(TypeResolutionStage::Interface)
         && !ty->hasUnboundGenericType() && !ty->hasTypeVariable()) {
-      diagnoseMissingOwnership(ownership, eltTypeRepr, ty, resolution);
+      // Not for the formal type of a declaration that SIL text refers to
+      // (SILTypeResolutionContext::IsDeclRefType).
+      if (!silContext || !silContext->IsDeclRefType)
+        diagnoseMissingOwnership(ownership, eltTypeRepr, ty, resolution);
 
       // @_staticExclusiveOnly types cannot be passed as 'inout' in function
       // types.

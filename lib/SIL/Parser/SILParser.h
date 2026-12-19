@@ -74,9 +74,12 @@ private:
   llvm::StringMap<llvm::SmallVector<SpecifyTestInst *>> TestSpecsWithRefs;
   llvm::StringMap<SourceLoc> ForwardRefLocalValues;
 
+  /// \p IsDeclRefType: \p TyR is the formal type of a declaration the SIL
+  /// refers to (SILTypeResolutionContext::IsDeclRefType).
   Type performTypeResolution(TypeRepr *TyR, bool IsSILType,
                              GenericSignature GenericSig,
-                             GenericParamList *GenericParams);
+                             GenericParamList *GenericParams,
+                             bool IsDeclRefType = false);
 
   void convertRequirements(ArrayRef<RequirementRepr> From,
                            SmallVectorImpl<Requirement> &To,

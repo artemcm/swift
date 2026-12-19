@@ -1143,11 +1143,13 @@ static bool parseDeclSILOptional(
 Type SILParser::performTypeResolution(TypeRepr *TyR, bool IsSILType,
                                       GenericSignature GenericSig,
                                       GenericParamList *GenericParams,
+                                      bool IsDeclRefType) {
   if (!GenericSig)
     GenericSig = ContextGenericSig;
 
   SILTypeResolutionContext SILContext(IsSILType, GenericParams,
                                       &OpenedPackElements);
+  SILContext.IsDeclRefType = IsDeclRefType;
 
   return swift::performTypeResolution(TyR, P.Context, GenericSig,
                                       &SILContext, &P.SF);
@@ -2575,7 +2577,8 @@ bool SILParser::parseSILDeclRef(SILDeclRef &Member, bool FnTypeRequired) {
     }
 
     const auto Ty = performTypeResolution(TyR.get(), /*IsSILType=*/false,
-                                          genericSig, genericParams);
+                                          genericSig, genericParams,
+                                          /*IsDeclRefType=*/true);
     if (Ty->hasError())
       return true;
 
