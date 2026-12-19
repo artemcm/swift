@@ -1,0 +1,14 @@
+// RUN: %target-sil-opt %s -module-name M | %FileCheck %s
+
+// A sil_global whose name only a type or function of the module shares has
+// no declaration in the module, as when the lookup finds nothing: a global of
+// another module, or one imported from C.
+
+sil_stage canonical
+import Builtin
+import Swift
+
+struct counter {}
+
+// CHECK: sil_global public_external @$s3Lib7counterSivp : $Int
+sil_global public_external @$s3Lib7counterSivp : $Int
