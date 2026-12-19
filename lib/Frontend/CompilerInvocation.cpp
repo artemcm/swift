@@ -3678,6 +3678,26 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
     Opts.InterpretSIL = true;
     Opts.StopOptimizationBeforeLoweringOwnership = true;
   }
+  if (const Arg *A = Args.getLastArg(OPT_interpret_sil_trace_EQ)) {
+    if (auto level = SILOptions::parseInterpreterTraceLevel(A->getValue())) {
+      Opts.InterpreterTraceLevel = *level;
+    } else {
+      Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                     A->getAsString(Args), A->getValue());
+      return true;
+    }
+  }
+  for (const Arg *A : Args.filtered(OPT_interpret_sil_trace_function_EQ))
+    Opts.InterpreterTraceFunctions.push_back(A->getValue());
+  if (const Arg *A = Args.getLastArg(OPT_interpret_sil_recent_EQ)) {
+    unsigned count;
+    if (StringRef(A->getValue()).getAsInteger(10, count)) {
+      Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                     A->getAsString(Args), A->getValue());
+      return true;
+    }
+    Opts.InterpreterRecentEvents = count;
+  }
   if (const Arg *A = Args.getLastArg(OPT_external_pass_pipeline_filename))
     Opts.ExternalPassPipelineFilename = A->getValue();
 

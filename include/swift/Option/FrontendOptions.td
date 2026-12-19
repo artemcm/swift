@@ -1250,6 +1250,18 @@ def use_malloc : Flag<["-"], "use-malloc">,
 def interpret : Flag<["-"], "interpret">, HelpText<"Immediate mode">, ModeOpt;
 def interpret_sil : Flag<["-"], "interpret-sil">,
   HelpText<"Run the program by interpreting its SIL">, ModeOpt;
+def interpret_sil_trace_EQ : Joined<["-"], "interpret-sil-trace=">,
+  HelpText<"Trace the SIL interpreter on stderr: none, calls, blocks, insts, "
+           "or memory; each level includes the ones before it">,
+  MetaVarName<"<level>">;
+def interpret_sil_trace_function_EQ : Joined<["-"], "interpret-sil-trace-function=">,
+  HelpText<"Trace at the chosen level only inside the named function (SIL "
+           "name or declaration name) and its callees; repeatable">,
+  MetaVarName<"<name>">;
+def interpret_sil_recent_EQ : Joined<["-"], "interpret-sil-recent=">,
+  HelpText<"Interpreter events to report after the program stops early "
+           "(default 32; 0 for none)">,
+  MetaVarName<"<n>">;
 
 def verify_type_layout : JoinedOrSeparate<["-"], "verify-type-layout">,
   HelpText<"Verify compile-time and runtime type layout information for type">,

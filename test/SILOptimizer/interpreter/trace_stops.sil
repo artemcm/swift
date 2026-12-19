@@ -1,0 +1,70 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter -interpret-sil-trace=insts %t/divide.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DIVIDE
+// RUN: not %target-sil-opt -sil-interpreter %t/count.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=COUNT
+// RUN: not %target-sil-opt -sil-interpreter %t/variant.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=VARIANT
+
+// The instruction trace shows the instruction a run stopped at, and keeps a
+// string literal's ` //` as text. A StaticString with an impossible count
+// stops the run instead of crashing the compiler, and an OS version query
+// that does not apply to the target (a variant query without a
+// -target-variant) is a limitation, not an answer.
+
+//--- divide.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// DIVIDE: string_literal utf8 "see http: //x"
+// DIVIDE: builtin "sdiv_Int32"({{.*}}) : $Builtin.Int32  // stopped
+// DIVIDE: error: interpreted program trapped: division by zero
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = string_literal utf8 "see http: //x"
+  %1 = integer_literal $Builtin.Int32, 1
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = builtin "sdiv_Int32"(%1, %2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- count.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+
+// COUNT: error: cannot interpret program: StaticString storage is not a string literal
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = string_literal utf8 "boom"
+  %1 = builtin "ptrtoint_Word"(%0) : $Builtin.Word
+  %2 = integer_literal $Builtin.Word, -1
+  %3 = integer_literal $Builtin.Int8, 2
+  %4 = struct $StaticString (%1, %2, %3)
+  %5 = integer_literal $Builtin.Word, 4
+  %6 = struct $StaticString (%1, %5, %3)
+  %7 = integer_literal $Builtin.Int64, 1
+  %8 = struct $UInt (%7)
+  %9 = integer_literal $Builtin.Int32, 0
+  %10 = struct $UInt32 (%9)
+  %11 = function_ref @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+  %12 = apply %11(%4, %6, %6, %8, %10) : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+  unreachable
+}
+
+//--- variant.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// VARIANT: error: cannot interpret program: OS version query that does not apply to the target
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 13
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = builtin "targetVariantOSVersionAtLeast"(%0, %1, %1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}

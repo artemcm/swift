@@ -25,6 +25,7 @@
 #include "swift/Basic/Sanitizers.h"
 #include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Remarks/RemarkFormat.h"
 #include <climits>
 #include <optional>
@@ -204,6 +205,17 @@ public:
   /// Interpreter events reported after a program stops early
   /// (-interpret-sil-recent).
   unsigned InterpreterRecentEvents = 32;
+
+  /// The trace level named \p name, if it names one.
+  static std::optional<unsigned> parseInterpreterTraceLevel(llvm::StringRef name) {
+    return llvm::StringSwitch<std::optional<unsigned>>(name)
+        .Case("none", 0)
+        .Case("calls", 1)
+        .Case("blocks", 2)
+        .Case("insts", 3)
+        .Case("memory", 4)
+        .Default(std::nullopt);
+  }
 
   /// Allow recompilation of a non-OSSA module to an OSSA module when imported
   /// from another OSSA module.

@@ -407,6 +407,21 @@ struct SILOptOptions {
                      "in an isolated region. Mirrors the frontend flag of the "
                      "same name; controls SILOptions::EmitIsolationHistory."));
 
+  llvm::cl::opt<std::string> InterpreterTrace = llvm::cl::opt<std::string>(
+      "interpret-sil-trace", llvm::cl::init("none"),
+      llvm::cl::desc("Trace the sil-interpreter pass on stderr: none, calls, "
+                     "blocks, insts, or memory."));
+
+  llvm::cl::list<std::string> InterpreterTraceFunctions =
+      llvm::cl::list<std::string>(
+          "interpret-sil-trace-function",
+          llvm::cl::desc("Trace at the chosen level only inside the named "
+                         "function and its callees."));
+
+  llvm::cl::opt<unsigned> InterpreterRecentEvents = llvm::cl::opt<unsigned>(
+      "interpret-sil-recent", llvm::cl::init(32),
+      llvm::cl::desc("Interpreter events reported after a stop."));
+
   llvm::cl::opt<bool>
   SILVerifyAll = llvm::cl::opt<bool>("sil-verify-all",
                llvm::cl::Hidden,
@@ -871,6 +886,17 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   SILOptions &SILOpts = Invocation.getSILOptions();
   SILOpts.InlineThreshold = options.SILInlineThreshold;
   SILOpts.VerifyAll = options.SILVerifyAll || options.EnableSILVerifyAll;
+  if (auto level = SILOptions::parseInterpreterTraceLevel(options.InterpreterTrace)) {
+    SILOpts.InterpreterTraceLevel = *level;
+  } else {
+    llvm::errs() << "error: invalid value '" << options.InterpreterTrace
+                 << "' for -interpret-sil-trace\n";
+    exit(-1);
+  }
+  SILOpts.InterpreterTraceFunctions.assign(
+      options.InterpreterTraceFunctions.begin(),
+      options.InterpreterTraceFunctions.end());
+  SILOpts.InterpreterRecentEvents = options.InterpreterRecentEvents;
   SILOpts.VerifyNone = options.SILVerifyNone;
   SILOpts.RemoveRuntimeAsserts = options.RemoveRuntimeAsserts;
   SILOpts.AssertConfig = options.AssertConfId;
