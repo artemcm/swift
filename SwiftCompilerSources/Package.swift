@@ -55,6 +55,26 @@ private extension Target {
     }
 }
 
+/// The SIL interpreter compiles as strictly safe Swift 6, unlike the other
+/// compiler modules. (These settings need tools version 6.2, which is also
+/// the oldest host Swift the CMake build accepts.) Keep these and SWIFT_FLAGS in
+/// Sources/SILInterpreter/CMakeLists.txt the same;
+/// test/SILOptimizer/interpreter/safety_audit.test checks that they are.
+let silInterpreterSettings: [SwiftSetting] = [
+  .swiftLanguageMode(.v6),
+  .strictMemorySafety(),
+  .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+  .enableUpcomingFeature("ExistentialAny"),
+  .enableUpcomingFeature("MemberImportVisibility"),
+  .enableUpcomingFeature("InternalImportsByDefault"),
+  .enableUpcomingFeature("InferIsolatedConformances"),
+  .defaultIsolation(nil),
+  .treatAllWarnings(as: .error),
+  // CMake also passes `-Werror OperatorCausesAllocation` when the compiler
+  // defines that group. Not every compiler does, and with warnings as errors
+  // an unknown group fails the build, so the package leaves it out.
+]
+
 let package = Package(
   name: "SwiftCompilerSources",
   platforms: [
@@ -64,7 +84,7 @@ let package = Package(
     .library(
       name: "swiftCompilerModules",
       type: .static,
-      targets: ["Basic", "AST", "SIL", "Optimizer"]),
+      targets: ["Basic", "AST", "SIL", "SILInterpreter", "Optimizer"]),
   ],
   dependencies: [
   ],
@@ -80,6 +100,10 @@ let package = Package(
     .compilerModuleTarget(
       name: "SIL",
       dependencies: ["Basic", "AST"]),
+    .compilerModuleTarget(
+      name: "SILInterpreter",
+      dependencies: ["Basic", "AST", "SIL"],
+      swiftSettings: silInterpreterSettings),
     .compilerModuleTarget(
       name: "Optimizer",
       dependencies: ["Basic", "AST", "SIL"]),

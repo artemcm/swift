@@ -1,0 +1,19 @@
+// The safety audit reports the escape hatches it looks for. These bind a
+// symbol to a signature the compiler cannot check; the audit runs on a copy
+// of the module's build files with one source file that uses them.
+
+// RUN: %empty-directory(%t/SwiftCompilerSources/Sources/SILInterpreter)
+// RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/SwiftCompilerSources/
+// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: split-file %s %t/SwiftCompilerSources/Sources/SILInterpreter
+// RUN: not %{python} %S/Inputs/safety_audit.py %t | %FileCheck %s
+
+// CHECK-DAG: Escape.swift:1: `@_silgen_name`
+// CHECK-DAG: Escape.swift:2: `@_cdecl`
+// CHECK-DAG: Escape.swift:3: `@_extern`
+// CHECK-NOT: clean
+
+//--- Escape.swift
+@_silgen_name("free") func free(_: Int)
+@_cdecl("hook") func hook() {}
+@_extern(c, "abs") func abs(_: Int32) -> Int32

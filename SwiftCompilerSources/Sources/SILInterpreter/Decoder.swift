@@ -1,0 +1,754 @@
+//===--- Decoder.swift - Decode SIL functions for the interpreter ---------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2014 - 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+import AST
+import SIL
+// For the cases of `BuiltinInst.ID`, which is the C++ enum
+// `BridgedInstruction.BuiltinValueKind`. The only bridging import of the
+// module (test/SILOptimizer/interpreter/safety_audit.test).
+import SILBridging
+
+/// A slot index in a frame. Every SIL value of a function (block arguments and
+/// instruction results) gets one slot.
+typealias Slot = Int
+
+/// A branch edge: the target block and the slots passed as its arguments.
+struct Edge {
+  let block: Int
+  let arguments: [Slot]
+}
+
+/// One decoded instruction. The decoder classifies each SIL instruction once,
+/// so the interpreter loop switches on this enum instead of casting SIL
+/// instruction classes on every step.
+enum Op {
+  // Values
+  case integerLiteral(dst: Slot, value: IntValue)
+  case floatLiteral(dst: Slot, value: FloatValue)
+  case stringLiteral(dst: Slot, bytes: [UInt8])
+  case functionRef(dst: Slot, function: Function)
+  /// `struct` and `tuple`.
+  case aggregate(dst: Slot, fields: [Slot])
+  /// `struct_extract` and `tuple_extract`.
+  case extract(dst: Slot, source: Slot, field: Int)
+  case enumValue(dst: Slot, caseIndex: Int, payload: Slot?)
+  case uncheckedEnumData(dst: Slot, source: Slot, caseIndex: Int)
+  /// `select_enum`: the result for the source's case, or the default.
+  case selectEnum(dst: Slot, source: Slot, cases: [Int: Slot], defaultResult: Slot?)
+  /// A metatype in the frame's generic context; substituted when executed.
+  case metatype(dst: Slot, type: CanonicalType)
+  case witnessMethod(dst: Slot, conformance: Conformance, member: DeclRef)
+  case builtin(dst: Slot, op: BuiltinOp, arguments: [Slot])
+  case floatBuiltin(dst: Slot, op: FloatBuiltinOp, arguments: [Slot])
+  /// `ptrtoint_Word`: a word that keeps its pointer.
+  case pointerToWord(dst: Slot, source: Slot)
+  /// `inttoptr_Word` of a word made by `ptrtoint_Word`: the pointer again.
+  case wordToPointer(dst: Slot, source: Slot)
+  /// `is_same_metatype`.
+  case sameMetatype(dst: Slot, lhs: Slot, rhs: Slot)
+  /// `getEnumTag`: the runtime tag of an enum value, or of the enum at an
+  /// address, which numbers the cases with a payload first. `type` is the
+  /// enum type in the frame's generic context.
+  case enumTag(dst: Slot, source: Slot, type: CanonicalType)
+  /// `targetOSVersionAtLeast`, `targetVariantOSVersionAtLeast` and
+  /// `targetOSVersionOrVariantOSVersionAtLeast`, answered for the deployment
+  /// target.
+  case osVersionAtLeast(dst: Slot, arguments: [Slot], query: OSVersionQuery)
+  /// `sizeof`, `strideof` and `alignof` of a type in the frame's generic
+  /// context, from IRGen's type layout.
+  /// `width`: the bits of the result, `Builtin.Word`.
+  case layout(dst: Slot, query: LayoutQuery, type: CanonicalType, width: Int)
+  /// Instructions that pass their operand on unchanged here: ownership
+  /// (`copy_value`, `begin_borrow`, `move_value`), statically enforced
+  /// `begin_access`, `init_existential_metatype`, function conversions
+  /// (`thin_to_thick_function`, `convert_function`), and ownership-only
+  /// conversions (`unchecked_ownership`, `unchecked_ownership_conversion`).
+  case forward(dst: Slot, source: Slot)
+  /// `unchecked_addr_cast`: forwards the address if the two types are the
+  /// same in the frame's generic context. Reinterpreting memory as another
+  /// type needs byte views, which the interpreter does not have yet.
+  case addressCast(dst: Slot, source: Slot, from: CanonicalType, to: CanonicalType)
+  /// A `begin_access [dynamic]`: checked against the open dynamic accesses,
+  /// as the runtime's exclusivity checking does, then forwards the address.
+  /// An access that is not `tracked` (`[no_nested_conflict]`) is checked
+  /// but not recorded.
+  case beginAccess(dst: Slot, source: Slot, modify: Bool, tracked: Bool)
+  /// The `end_access` of a `begin_access [dynamic]`.
+  case endAccess(access: Slot)
+
+  // Memory
+  case allocStack(dst: Slot)
+  case deallocStack(address: Slot)
+  case allocGlobal(GlobalVariable)
+  case globalAddr(dst: Slot, global: GlobalVariable)
+  case project(dst: Slot, base: Slot, component: PathComponent)
+  case load(dst: Slot, address: Slot, take: Bool)
+  case store(source: Slot, address: Slot)
+  case copyAddr(source: Slot, destination: Slot, take: Bool)
+  case destroyAddr(address: Slot)
+  case injectEnum(address: Slot, caseIndex: Int)
+
+  // Calls and control flow
+  case condFail(condition: Slot, message: String)
+  case apply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap)
+  /// `try_apply`: like `apply`, but a return continues at `normal` with the
+  /// result as its argument, and a throw at `error`.
+  case tryApply(callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap,
+                normal: Int, error: Int)
+  case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
+                    substitutions: SubstitutionMap)
+  case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
+                  site: Instruction, substitutions: SubstitutionMap)
+  case endApply(dst: Slot, token: Slot)
+  case abortApply(token: Slot)
+  case yield(values: [Slot], resume: Int, unwind: Int)
+  case unwind
+  case branch(Edge)
+  case condBranch(condition: Slot, onTrue: Edge, onFalse: Edge)
+  /// `defaultTakesPayload`: the default block stands for the one case not
+  /// listed and, in OSSA, takes that case's payload rather than the enum.
+  case switchEnum(source: Slot, cases: [Int: Int], defaultBlock: Int?, defaultTakesPayload: Bool)
+  /// `switch_enum_addr`: like `switch_enum` on the value at an address; its
+  /// destination blocks take no arguments.
+  case switchEnumAddr(address: Slot, cases: [Int: Int], defaultBlock: Int?)
+  case `return`(Slot)
+  /// `throw` with the error value, or `throw_addr` (nil) after the error was
+  /// written to the indirect error result.
+  case `throw`(Slot?)
+  case unreachable
+  /// A builtin that ends the program, such as `errorInMain` (an error thrown
+  /// out of top-level code).
+  case trap(String)
+  /// Instructions without run-time effect here: debug info, the ends of
+  /// static accesses, borrows and lifetimes, and destroys of values (no
+  /// classes yet).
+  case nop
+  /// An instruction the interpreter does not implement yet, or one whose
+  /// operands it does not model (such as 128-bit integers). Stops the run as
+  /// a limitation of the interpreter when reached; the stop's message adds
+  /// the instruction's text.
+  case unsupported(String)
+}
+
+
+/// The integer builtins of `include/swift/AST/Builtins.def` the interpreter
+/// implements.
+enum BuiltinOp {
+  enum Binary { case add, sub, mul, sdiv, udiv, srem, urem, and, or, xor, shl, lshr, ashr }
+  enum Overflow { case sadd, uadd, ssub, usub, smul, umul }
+  enum Compare { case eq, ne, slt, sle, sgt, sge, ult, ule, ugt, uge }
+
+  case binary(Binary)
+  /// Returns `(result, overflowed)`.
+  case overflow(Overflow)
+  case compare(Compare)
+  /// `trunc`, `zext`, `sext` and their `OrBitCast` forms, to `width` bits.
+  case truncate(width: Int)
+  case zeroExtend(width: Int)
+  case signExtend(width: Int)
+  /// The `*_checked_trunc` family: returns `(result, overflowed)`.
+  case checkedTruncate(sourceSigned: Bool, resultSigned: Bool, width: Int)
+  /// `int_expect`: returns its first argument.
+  case expect
+  case assertConfiguration(Int)
+
+  /// The number of operands the builtin takes. (The overflow builtins'
+  /// third says whether to check for overflow; the interpreter always does.)
+  var operandCount: Int {
+    switch self {
+    case .binary, .compare, .expect: return 2
+    case .overflow: return 3
+    case .truncate, .zeroExtend, .signExtend, .checkedTruncate: return 1
+    case .assertConfiguration: return 0
+    }
+  }
+}
+
+extension Op {
+  /// Whether executing the op can leave the instruction without reaching the
+  /// end of the loop body: a transfer of control, a call that pushes a frame,
+  /// or a stop. The trace prints these instructions before they run.
+  var leavesInstruction: Bool {
+    switch self {
+    case .apply, .tryApply, .beginApply, .endApply, .abortApply, .yield, .unwind,
+         .branch, .condBranch, .switchEnum, .switchEnumAddr, .return, .throw,
+         .unreachable, .trap, .condFail, .unsupported, .beginAccess:
+      return true
+    default:
+      return false
+    }
+  }
+}
+
+/// A function decoded for the interpreter.
+final class DecodedFunction {
+  let function: Function
+  let slotCount: Int
+  /// Per block: the slots of the block's arguments.
+  let blockArguments: [[Slot]]
+  /// Per block: the decoded instructions.
+  let code: [[Op]]
+  /// Per block: the SIL instruction each op came from, for diagnostics.
+  let instructions: [[Instruction]]
+  /// Per block and instruction: the slots of the instruction's results, for
+  /// traces.
+  let results: [[[Slot]]]
+
+  /// Each instruction's SIL text, made when first needed. Printing an
+  /// instruction numbers the values of its whole function, so the text is
+  /// made once per instruction, not once per step.
+  private var texts: [ObjectIdentifier: String] = [:]
+
+  init(function: Function, slotCount: Int, blockArguments: [[Slot]],
+       code: [[Op]], instructions: [[Instruction]], results: [[[Slot]]]) {
+    self.function = function
+    self.slotCount = slotCount
+    self.blockArguments = blockArguments
+    self.code = code
+    self.instructions = instructions
+    self.results = results
+  }
+
+  func text(of inst: Instruction) -> String {
+    let id = ObjectIdentifier(inst)
+    if let text = texts[id] { return text }
+    let text = Engine.text(of: inst)
+    texts[id] = text
+    return text
+  }
+}
+
+/// A global's static initializer, decoded: its ops in order, and the slot of
+/// its value.
+struct DecodedInitializer {
+  let slotCount: Int
+  let ops: [Op]
+  let result: Slot
+}
+
+/// Why a function cannot be interpreted at all.
+struct DecodeError: StopReason {
+  let message: String
+  var kind: StopKind { .limitation }
+}
+
+/// Builds a `DecodedFunction`: numbers every value, then rewrites each
+/// instruction's operands into slot indices.
+struct Decoder {
+  private var slots: [ObjectIdentifier: Slot] = [:]
+  private var blockIndices: [ObjectIdentifier: Int] = [:]
+  private var nextSlot = 0
+  /// The function being decoded; nil for a static initializer.
+  private let function: Function?
+  private let assertConfiguration: Int
+
+  private init(function: Function?, assertConfiguration: Int) {
+    self.function = function
+    self.assertConfiguration = assertConfiguration
+  }
+
+  static func decode(_ function: Function, assertConfiguration: Int) throws -> DecodedFunction {
+    var decoder = Decoder(function: function, assertConfiguration: assertConfiguration)
+    return try decoder.run(function)
+  }
+
+  /// Decodes `global`'s static initializer with the same decoder as function
+  /// bodies, so that both give each instruction the same meaning.
+  static func decodeInitializer(of global: GlobalVariable, assertConfiguration: Int) -> DecodedInitializer? {
+    guard let instructions = global.staticInitializerInstructions else { return nil }
+    var decoder = Decoder(function: nil, assertConfiguration: assertConfiguration)
+    var last: Slot? = nil
+    for inst in instructions {
+      for result in inst.results {
+        last = decoder.number(result)
+      }
+    }
+    guard let result = last else { return nil }
+    let ops = instructions.map { decoder.decodeOrUnsupported($0) }
+    return DecodedInitializer(slotCount: decoder.nextSlot, ops: ops, result: result)
+  }
+
+  private mutating func run(_ function: Function) throws -> DecodedFunction {
+    // The interpreter runs canonical OSSA (the plan's stage choice). Anything
+    // else is a stage error, not a missing handler.
+    if function.silStage == .raw {
+      throw DecodeError(message: "function @\(function.name) is raw SIL; the interpreter runs SIL after the mandatory pipeline")
+    }
+    if !function.hasOwnership {
+      throw DecodeError(message: "function @\(function.name) is not in OSSA; the interpreter runs SIL before ownership lowering")
+    }
+
+    // Slots are numbered as the SIL printer numbers values, so that slot N
+    // is `%N` in printed SIL and in traces: block arguments, then each
+    // instruction's results, block by block, where an instruction without
+    // results takes a number of its own (`// id: %N`), left unused here.
+    var blockArguments: [[Slot]] = []
+    for (index, block) in function.blocks.enumerated() {
+      blockIndices[ObjectIdentifier(block)] = index
+      blockArguments.append(block.arguments.map { number($0) })
+      for inst in block.instructions {
+        if inst.results.isEmpty {
+          nextSlot += 1
+        }
+        for result in inst.results {
+          _ = number(result)
+        }
+      }
+    }
+
+    var code: [[Op]] = []
+    var instructions: [[Instruction]] = []
+    var results: [[[Slot]]] = []
+    for block in function.blocks {
+      var ops: [Op] = []
+      var insts: [Instruction] = []
+      var blockResults: [[Slot]] = []
+      for inst in block.instructions {
+        ops.append(decodeOrUnsupported(inst))
+        insts.append(inst)
+        blockResults.append(inst.results.compactMap { slots[ObjectIdentifier($0)] })
+      }
+      code.append(ops)
+      instructions.append(insts)
+      results.append(blockResults)
+    }
+    return DecodedFunction(function: function, slotCount: nextSlot, blockArguments: blockArguments,
+                           code: code, instructions: instructions, results: results)
+  }
+
+  private mutating func number(_ value: any Value) -> Slot {
+    let id = ObjectIdentifier(value)
+    if let existing = slots[id] { return existing }
+    let slot = nextSlot
+    nextSlot += 1
+    slots[id] = slot
+    return slot
+  }
+
+  /// An operand whose value is not defined in this function (`undef`).
+  private struct UndefinedOperand: Error {}
+
+  private func slot(_ value: any Value) throws -> Slot {
+    guard let s = slots[ObjectIdentifier(value)] else { throw UndefinedOperand() }
+    return s
+  }
+
+  private func slots(_ values: some Sequence<any Value>) throws -> [Slot] {
+    try values.map { try slot($0) }
+  }
+
+  /// The block's index in the function, from a map built once (the
+  /// `BasicBlock.index` property scans the function's blocks).
+  private func index(of block: BasicBlock) -> Int {
+    blockIndices[ObjectIdentifier(block)] ?? block.index
+  }
+
+  private func edge(_ block: BasicBlock, _ operands: some Sequence<any Value>) throws -> Edge {
+    Edge(block: index(of: block), arguments: try slots(operands))
+  }
+
+  private func decodeOrUnsupported(_ inst: Instruction) -> Op {
+    do {
+      return try decode(inst) ?? .unsupported("instruction not implemented")
+    } catch let error as DecodeError {
+      return .unsupported(error.message)
+    } catch {
+      return .unsupported("operand defined outside the function")
+    }
+  }
+
+  private func decode(_ inst: Instruction) throws -> Op? {
+    switch inst {
+    // Values
+    case let i as IntegerLiteralInst:
+      guard let value = Decoder.integerValue(i) else {
+        return .unsupported("integer literal wider than 64 bits")
+      }
+      return .integerLiteral(dst: try slot(i), value: value)
+    case let i as FloatLiteralInst:
+      let width = i.type.canonicalType.builtinFloatWidth
+      guard width == 32 || width == 64 else {
+        return .unsupported("\(width)-bit floating point")
+      }
+      return .floatLiteral(dst: try slot(i), value: FloatValue(bits: i.bitPattern, width: width))
+    case let i as StringLiteralInst:
+      switch i.encoding {
+      case .Bytes, .UTF8, .UTF8_OSLOG:
+        // The literal's bytes as they are; going through String would
+        // replace invalid UTF-8 in a `bytes` literal.
+        let value = i.value
+        return .stringLiteral(dst: try slot(i), bytes: (0..<value.count).map { value[$0] })
+      case .ObjCSelector:
+        return .unsupported("Objective-C selector literal")
+      }
+    case let i as FunctionRefInst:
+      return .functionRef(dst: try slot(i), function: i.referencedFunction)
+    case let i as StructInst:
+      return .aggregate(dst: try slot(i), fields: try slots(i.operands.values))
+    case let i as TupleInst:
+      return .aggregate(dst: try slot(i), fields: try slots(i.operands.values))
+    case let i as StructExtractInst:
+      return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
+    case let i as TupleExtractInst:
+      return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
+    case let i as EnumInst:
+      return .enumValue(dst: try slot(i), caseIndex: i.caseIndex, payload: try i.payload.map { try slot($0) })
+    case let i as UncheckedEnumDataInst:
+      return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
+    case let i as SelectEnumInst:
+      var cases: [Int: Slot] = [:]
+      for index in 0 ..< i.numCases {
+        cases[i.caseIndex(of: index)] = try slot(i.result(of: index))
+      }
+      return .selectEnum(dst: try slot(i), source: try slot(i.enumOperand.value), cases: cases,
+                         defaultResult: try i.defaultResult.map { try slot($0) })
+    case let i as MetatypeInst:
+      return .metatype(dst: try slot(i), type: i.type.canonicalType)
+    case let i as WitnessMethodInst:
+      return .witnessMethod(dst: try slot(i), conformance: i.conformance, member: i.member)
+    case let i as BuiltinInst:
+      // A builtin's kind comes from its function's module, and an instruction
+      // of a static initializer has no function.
+      guard function != nil else {
+        return .unsupported("builtin in a static initializer")
+      }
+      if let unmodeled = Decoder.unmodeledType(of: i) {
+        return .unsupported(unmodeled)
+      }
+      switch i.id {
+      case .GetEnumTag:
+        guard let source = i.arguments.first else { return nil }
+        let type = i.substitutionMap.replacementTypes.first?.canonical ?? source.type.canonicalType
+        return .enumTag(dst: try slot(i), source: try slot(source), type: type)
+      case .TargetOSVersionAtLeast, .TargetVariantOSVersionAtLeast, .TargetOSVersionOrVariantOSVersionAtLeast:
+        let query: OSVersionQuery = switch i.id {
+          case .TargetOSVersionAtLeast: .osVersion
+          case .TargetVariantOSVersionAtLeast: .variantVersion
+          default: .osVersionOrVariantVersion
+        }
+        return .osVersionAtLeast(dst: try slot(i), arguments: try slots(i.arguments), query: query)
+      case .Sizeof, .Strideof, .Alignof:
+        guard let type = i.substitutionMap.replacementTypes.first else {
+          break  // Not implemented, below.
+        }
+        let query: LayoutQuery = switch i.id {
+          case .Sizeof: .size
+          case .Strideof: .stride
+          default: .alignment
+        }
+        return .layout(dst: try slot(i), query: query, type: type.canonical,
+                       width: i.type.canonicalType.builtinIntegerWidth)
+      case .PtrToInt:
+        guard let source = i.arguments.first else { return nil }
+        return .pointerToWord(dst: try slot(i), source: try slot(source))
+      case .IntToPtr:
+        guard let source = i.arguments.first else { return nil }
+        return .wordToPointer(dst: try slot(i), source: try slot(source))
+      case .IsSameMetatype:
+        guard i.arguments.count == 2 else { return nil }
+        return .sameMetatype(dst: try slot(i), lhs: try slot(i.arguments[0]), rhs: try slot(i.arguments[1]))
+      case .ErrorInMain:
+        return .trap(Shim.errorInMainMessage)
+      case .UnexpectedError:
+        return .trap(Shim.unexpectedErrorMessage)
+      default:
+        break
+      }
+      // An LLVM intrinsic, so it has no builtin kind.
+      if i.name.string == "int_trap" {
+        return .trap("trap")
+      }
+      if let op = floatBuiltinOp(i) {
+        try Decoder.checkOperandCount(of: i, op.operandCount)
+        return .floatBuiltin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
+      }
+      guard let op = builtinOp(i) else {
+        return .unsupported("builtin not implemented")
+      }
+      try Decoder.checkOperandCount(of: i, op.operandCount)
+      return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
+    case let i as BeginAccessInst:
+      if i.enforcement == .dynamic {
+        // IRGen asks the runtime for a modify access for every kind but read.
+        return .beginAccess(dst: try slot(i), source: try slot(i.operand.value), modify: i.accessKind != .read,
+                            tracked: !i.hasNoNestedConflict)
+      }
+      return .forward(dst: try slot(i), source: try slot(i.operand.value))
+    case let i as EndAccessInst:
+      if i.beginAccess.enforcement == .dynamic {
+        return .endAccess(access: try slot(i.beginAccess))
+      }
+      return .nop
+    case let i as UncheckedAddrCastInst:
+      return .addressCast(dst: try slot(i), source: try slot(i.fromAddress),
+                          from: i.fromAddress.type.canonicalType, to: i.type.canonicalType)
+    case is CopyValueInst, is BeginBorrowInst, is MoveValueInst,
+         is InitExistentialMetatypeInst,
+         is ThinToThickFunctionInst, is ConvertFunctionInst,
+         is UncheckedOwnershipInst, is UncheckedOwnershipConversionInst:
+      guard let i = inst as? SingleValueInstruction else {
+        throw DecodeError(message: "forwarding instruction without a result")
+      }
+      return .forward(dst: try slot(i), source: try slot(i.operands[0].value))
+
+    // Memory
+    case let i as AllocStackInst:
+      return .allocStack(dst: try slot(i))
+    case let i as DeallocStackInst:
+      return .deallocStack(address: try slot(i.operand.value))
+    case let i as AllocGlobalInst:
+      return .allocGlobal(i.global)
+    case let i as GlobalAddrInst:
+      return .globalAddr(dst: try slot(i), global: i.global)
+    case let i as StructElementAddrInst:
+      guard let function,
+            let count = i.operand.value.type.getNominalFields(in: function)?.count else { return nil }
+      return .project(dst: try slot(i), base: try slot(i.operand.value), component: .field(i.fieldIndex, count: count))
+    case let i as TupleElementAddrInst:
+      let count = i.operand.value.type.tupleElements.count
+      return .project(dst: try slot(i), base: try slot(i.operand.value), component: .field(i.fieldIndex, count: count))
+    case let i as InitEnumDataAddrInst:
+      return .project(dst: try slot(i), base: try slot(i.operand.value), component: .payload(case: i.caseIndex))
+    case let i as UncheckedEnumDataAddrInstBase:
+      // unchecked_take_enum_data_addr and unchecked_inplace_enum_data_addr:
+      // the payload's address; reading through it checks the case.
+      return .project(dst: try slot(i), base: try slot(i.enum), component: .payload(case: i.caseIndex))
+    case let i as InjectEnumAddrInst:
+      return .injectEnum(address: try slot(i.operand.value), caseIndex: i.caseIndex)
+    case let i as LoadInst:
+      return .load(dst: try slot(i), address: try slot(i.address), take: i.loadOwnership == .take)
+    case let i as LoadBorrowInst:
+      return .load(dst: try slot(i), address: try slot(i.address), take: false)
+    case let i as StoreInst:
+      return .store(source: try slot(i.sourceOperand.value), address: try slot(i.destinationOperand.value))
+    case let i as CopyAddrInst:
+      return .copyAddr(source: try slot(i.sourceOperand.value), destination: try slot(i.destinationOperand.value),
+                       take: i.isTakeOfSource)
+    case let i as DestroyAddrInst:
+      return .destroyAddr(address: try slot(i.operand.value))
+
+    // Calls and control flow
+    case let i as CondFailInst:
+      return .condFail(condition: try slot(i.condition), message: i.message.string)
+    case let i as ApplyInst:
+      return .apply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
+                    site: i, substitutions: i.substitutionMap)
+    case let i as TryApplyInst:
+      return .tryApply(callee: try slot(i.callee), arguments: try slots(i.arguments), site: i,
+                       substitutions: i.substitutionMap, normal: index(of: i.normalBlock),
+                       error: index(of: i.errorBlock))
+    case let i as PartialApplyInst:
+      return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
+                           site: i, substitutions: i.substitutionMap)
+    case let i as BeginApplyInst:
+      if i.isCalleeAllocated { return nil }
+      return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
+                         arguments: try slots(i.arguments), site: i, substitutions: i.substitutionMap)
+    case let i as EndApplyInst:
+      return .endApply(dst: try slot(i), token: try slot(i.operand.value))
+    case let i as AbortApplyInst:
+      return .abortApply(token: try slot(i.operand.value))
+    case let i as YieldInst:
+      return .yield(values: try slots(i.operands.values), resume: index(of: i.resumeBlock),
+                    unwind: index(of: i.unwindBlock))
+    case is UnwindInst:
+      return .unwind
+    case let i as BranchInst:
+      return .branch(try edge(i.targetBlock, i.operands.values))
+    case let i as CondBranchInst:
+      // A cond_br's only operand is its condition; it passes no arguments.
+      guard i.trueBlock.arguments.isEmpty && i.falseBlock.arguments.isEmpty else {
+        throw DecodeError(message: "cond_br to a block with arguments")
+      }
+      return .condBranch(condition: try slot(i.condition),
+                         onTrue: Edge(block: index(of: i.trueBlock), arguments: []),
+                         onFalse: Edge(block: index(of: i.falseBlock), arguments: []))
+    case let i as SwitchEnumInstBase:
+      var cases: [Int: Int] = [:]
+      for (caseIndex, block) in i.cases {
+        cases[caseIndex] = index(of: block)
+      }
+      let defaultSuccessor = i.getSuccessorForDefault()
+      let defaultBlock = defaultSuccessor.map { index(of: $0) }
+      if i is SwitchEnumAddrInst {
+        return .switchEnumAddr(address: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
+      }
+      var defaultTakesPayload = false
+      if let block = defaultSuccessor, block.arguments.count == 1 {
+        // The verifier allows the enum itself, or the unique remaining
+        // case's payload.
+        defaultTakesPayload = i.getUniqueCaseForDefault() != nil
+                              && block.arguments[0].type != i.enumOp.type
+      }
+      return .switchEnum(source: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock,
+                         defaultTakesPayload: defaultTakesPayload)
+    case let i as ReturnInst:
+      return .return(try slot(i.returnedValue))
+    case let i as ThrowInst:
+      return .throw(try slot(i.thrownValue))
+    case is ThrowAddrInst:
+      return .throw(nil)
+    case is UnreachableInst:
+      return .unreachable
+    case is DebugValueInst, is DebugStepInst, is EndBorrowInst, is DestroyValueInst,
+         is EndLifetimeInst, is FixLifetimeInst, is ExtendLifetimeInst:
+      return .nop
+    default:
+      return nil
+    }
+  }
+
+  /// The literal's value if it fits in 64 bits. A `Builtin.IntLiteral` gets
+  /// width 0 and is sign-extended from its own bit width.
+  static func integerValue(_ i: IntegerLiteralInst) -> IntValue? {
+    let width = i.type.canonicalType.builtinIntegerWidth
+    let bitWidth = i.bitWidth
+    if bitWidth > 64 { return nil }
+    let word = i.word(at: 0)
+    if width > 0 {
+      return IntValue(bits: word, width: width)
+    }
+    return IntValue(signed: IntValue(bits: word, width: bitWidth).signed, width: 0)
+  }
+
+  /// Why the engine cannot model a builtin's operands or result, or nil.
+  /// Integers are modeled up to 64 bits and floating point at 32 and 64
+  /// bits; a builtin on anything wider, such as `Int128` or `Float80`
+  /// arithmetic, stops the run instead of computing a wrong value.
+  static func unmodeledType(of i: BuiltinInst) -> String? {
+    var types: [CanonicalType] = i.arguments.map { $0.type.canonicalType }
+    let result = i.type.canonicalType
+    types.append(result)
+    if result.isTuple {
+      types += i.type.tupleElements.map { $0.canonicalType }
+    }
+    for type in types {
+      let intWidth = type.builtinIntegerWidth
+      if intWidth > 64 {
+        return "\(intWidth)-bit integers"
+      }
+      let floatWidth = type.builtinFloatWidth
+      if floatWidth != 0 && floatWidth != 32 && floatWidth != 64 {
+        return "\(floatWidth)-bit floating point"
+      }
+    }
+    return nil
+  }
+
+  /// The floating-point builtins, including the LLVM intrinsics that the
+  /// standard library calls by name (`int_round_FPIEEE64` and the like).
+  private func floatBuiltinOp(_ i: BuiltinInst) -> FloatBuiltinOp? {
+    let resultFloatWidth = i.type.canonicalType.builtinFloatWidth
+    let resultIntWidth = i.type.canonicalType.builtinIntegerWidth
+    let firstArgumentIsFloat = i.arguments.first?.type.canonicalType.isBuiltinFloat ?? false
+    switch i.id {
+    case .FAdd: return .binary(.add)
+    case .FSub: return .binary(.sub)
+    case .FMul: return .binary(.mul)
+    case .FDiv: return .binary(.div)
+    case .FRem: return .binary(.rem)
+    case .FNeg: return .negate
+    case .FCMP_OEQ: return .compare(.oeq)
+    case .FCMP_OGT: return .compare(.ogt)
+    case .FCMP_OGE: return .compare(.oge)
+    case .FCMP_OLT: return .compare(.olt)
+    case .FCMP_OLE: return .compare(.ole)
+    case .FCMP_ONE: return .compare(.one)
+    case .FCMP_ORD: return .compare(.ord)
+    case .FCMP_UEQ: return .compare(.ueq)
+    case .FCMP_UGT: return .compare(.ugt)
+    case .FCMP_UGE: return .compare(.uge)
+    case .FCMP_ULT: return .compare(.ult)
+    case .FCMP_ULE: return .compare(.ule)
+    case .FCMP_UNE: return .compare(.une)
+    case .FCMP_UNO: return .compare(.uno)
+    case .SIToFP: return resultFloatWidth > 0 ? .fromInteger(signed: true, width: resultFloatWidth) : nil
+    case .UIToFP: return resultFloatWidth > 0 ? .fromInteger(signed: false, width: resultFloatWidth) : nil
+    case .FPToSI: return resultIntWidth > 0 ? .toInteger(signed: true, width: resultIntWidth) : nil
+    case .FPToUI: return resultIntWidth > 0 ? .toInteger(signed: false, width: resultIntWidth) : nil
+    case .FPExt, .FPTrunc: return resultFloatWidth > 0 ? .resize(width: resultFloatWidth) : nil
+    case .BitCast:
+      if firstArgumentIsFloat && resultIntWidth > 0 { return .bitsToInteger(width: resultIntWidth) }
+      if !firstArgumentIsFloat && resultFloatWidth > 0 { return .bitsToFloat(width: resultFloatWidth) }
+      return nil
+    default:
+      break
+    }
+    guard firstArgumentIsFloat, resultFloatWidth > 0 else { return nil }
+    let name = i.name.string
+    for (prefix, rounding) in [("int_round_", FloatBuiltinOp.Rounding.round), ("int_rint_", .rint),
+                               ("int_trunc_", .trunc), ("int_ceil_", .ceil), ("int_floor_", .floor)] {
+      if name.hasPrefix(prefix) { return .rounding(rounding) }
+    }
+    if name.hasPrefix("int_fabs_") { return .absoluteValue }
+    if name.hasPrefix("int_sqrt_") { return .squareRoot }
+    return nil
+  }
+
+  /// The SIL parser and verifier accept a builtin with any number of
+  /// operands, and the interpreter's builtins read the ones they take.
+  private static func checkOperandCount(of i: BuiltinInst, _ count: Int) throws {
+    let n = i.arguments.count
+    guard n == count else {
+      throw DecodeError(message: "builtin with \(n) operand\(n == 1 ? "" : "s"), which takes \(count)")
+    }
+  }
+
+  private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {
+    let resultWidth = i.type.canonicalType.builtinIntegerWidth
+    switch i.id {
+    case .Add: return .binary(.add)
+    case .Sub: return .binary(.sub)
+    case .Mul: return .binary(.mul)
+    case .SDiv: return .binary(.sdiv)
+    case .UDiv: return .binary(.udiv)
+    case .SRem: return .binary(.srem)
+    case .URem: return .binary(.urem)
+    case .And: return .binary(.and)
+    case .Or: return .binary(.or)
+    case .Xor: return .binary(.xor)
+    case .Shl: return .binary(.shl)
+    case .LShr: return .binary(.lshr)
+    case .AShr: return .binary(.ashr)
+    case .SAddOver: return .overflow(.sadd)
+    case .UAddOver: return .overflow(.uadd)
+    case .SSubOver: return .overflow(.ssub)
+    case .USubOver: return .overflow(.usub)
+    case .SMulOver: return .overflow(.smul)
+    case .UMulOver: return .overflow(.umul)
+    case .ICMP_EQ: return .compare(.eq)
+    case .ICMP_NE: return .compare(.ne)
+    case .ICMP_SLT: return .compare(.slt)
+    case .ICMP_SLE: return .compare(.sle)
+    case .ICMP_SGT: return .compare(.sgt)
+    case .ICMP_SGE: return .compare(.sge)
+    case .ICMP_ULT: return .compare(.ult)
+    case .ICMP_ULE: return .compare(.ule)
+    case .ICMP_UGT: return .compare(.ugt)
+    case .ICMP_UGE: return .compare(.uge)
+    case .Trunc, .TruncOrBitCast: return resultWidth > 0 ? .truncate(width: resultWidth) : nil
+    case .ZExt, .ZExtOrBitCast: return resultWidth > 0 ? .zeroExtend(width: resultWidth) : nil
+    case .SExt, .SExtOrBitCast: return resultWidth > 0 ? .signExtend(width: resultWidth) : nil
+    case .SToSCheckedTrunc, .SToUCheckedTrunc, .UToUCheckedTrunc, .UToSCheckedTrunc:
+      // The result is a tuple (IntN, Int1).
+      guard let width = i.type.tupleElements.first?.canonicalType.builtinIntegerWidth, width > 0 else {
+        return nil
+      }
+      let sourceSigned = i.id == .SToSCheckedTrunc || i.id == .SToUCheckedTrunc
+      let resultSigned = i.id == .SToSCheckedTrunc || i.id == .UToSCheckedTrunc
+      return .checkedTruncate(sourceSigned: sourceSigned, resultSigned: resultSigned, width: width)
+    case .Expect: return .expect
+    case .AssertConf: return .assertConfiguration(assertConfiguration)
+    default: return nil
+    }
+  }
+}

@@ -1,0 +1,1116 @@
+//===--- Engine.swift - The SIL interpreter's machine ---------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2014 - 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+import AST
+public import SIL
+
+/// One activation of an interpreted function. Frames live on the engine's
+/// own stack, so interpreted recursion never grows the host stack.
+final class Frame {
+  /// What happens when this frame returns, yields, or unwinds.
+  enum Continuation {
+    /// The outermost frame: its return value ends the run.
+    case entry
+    /// A call: the return value goes to the caller's `resultSlot`, and the
+    /// caller resumes after the call.
+    case call(resultSlot: Slot)
+    /// A `try_apply`: a return continues the caller at its `normal` block, a
+    /// throw at its `error` block, each with the value as block argument.
+    case tryCall(normal: Int, error: Int)
+    /// A coroutine started by `begin_apply`: its first `yield` writes the
+    /// caller's yield slots and token, and the caller resumes.
+    case coroutineStart(yieldSlots: [Slot], tokenSlot: Slot)
+    /// A coroutine resumed by `end_apply`: its return value goes to the
+    /// caller's `resultSlot`.
+    case coroutineResumed(resultSlot: Slot)
+    /// A coroutine unwound by `abort_apply`: it ends with `unwind`.
+    case coroutineAborted
+  }
+
+  let code: DecodedFunction
+  var slots: [InterpValue]
+  var block = 0
+  var index = 0
+  /// Replacements for the function's generic parameters in this activation.
+  let substitutions: SubstitutionMap
+  var continuation: Continuation
+  /// Whether the trace has its full level in this frame
+  /// (`TraceOptions.functions`).
+  var traced = true
+
+  init(code: DecodedFunction, arguments: [InterpValue], substitutions: SubstitutionMap,
+       continuation: Continuation) {
+    self.code = code
+    self.slots = Array(repeating: .uninitialized, count: code.slotCount)
+    self.substitutions = substitutions
+    self.continuation = continuation
+    for (slot, value) in zip(code.blockArguments[0], arguments) {
+      slots[slot] = value
+    }
+  }
+
+  var currentInstruction: Instruction { code.instructions[block][index] }
+
+  /// `type`, which may mention the function's archetypes, in this activation.
+  func substitute(_ type: CanonicalType) -> CanonicalType {
+    substitutions.isEmpty ? type : type.subst(with: substitutions)
+  }
+
+  /// `map`, whose replacements may mention the function's archetypes, in
+  /// this activation.
+  func substitute(_ map: SubstitutionMap) -> SubstitutionMap {
+    substitutions.isEmpty || map.isEmpty ? map : map.substitute(with: substitutions)
+  }
+
+  /// `conformance`, which may mention the function's archetypes, in this
+  /// activation.
+  func substitute(_ conformance: Conformance) -> Conformance {
+    substitutions.isEmpty ? conformance : conformance.subst(with: substitutions)
+  }
+}
+
+/// What kind of stop a run came to. (Sendable for the stop errors, which
+/// are Errors: Swift 6.4 only warns where a public type in an Error is not
+/// Sendable, even with -warnings-as-errors, but later compilers reject it.)
+public enum StopKind: Sendable {
+  /// The program does something the interpreter cannot interpret yet, or a
+  /// limit is reached.
+  case limitation
+  /// A trap of the program itself (`cond_fail`, `unreachable`, a fatal
+  /// error, undefined behaviour in a builtin), which compiled code ends with
+  /// a trap instruction.
+  case trap
+  /// A failure of the program that compiled code ends with `abort()`
+  /// (SIGABRT), as the runtime's exclusivity checking does.
+  case abort
+
+  /// Whether the program itself failed, rather than the interpreter.
+  public var isProgramFailure: Bool { self != .limitation }
+}
+
+/// An error that stops a run: what kind of stop it is, and why. The engine's
+/// own `Trap`, and the errors of its parts (builtins, floats, memory, the
+/// decoder), which `Engine.run` turns into a stop where it catches them.
+protocol StopReason: Error {
+  var kind: StopKind { get }
+  var message: String { get }
+}
+
+/// Why execution stops early, as thrown inside the engine. The frames are
+/// not part of it: `Engine.run` reads them from the frame stack where it
+/// catches the error, which is the stack the error was thrown from.
+struct Trap: StopReason {
+  let kind: StopKind
+  let message: String
+}
+
+/// One frame of a stop's backtrace: the function and the instruction it was
+/// executing (for a caller, the call).
+public struct StopFrame {
+  public let function: Function
+  public let instruction: Instruction
+
+  /// The function's name as traces show it (`Tracer.name(of:)`).
+  public var functionName: String { Tracer.name(of: function) }
+}
+
+/// Why a run stopped before the function returned.
+public struct Stop {
+  public let kind: StopKind
+  public let message: String
+  /// Innermost frame first.
+  public let backtrace: [StopFrame]
+}
+
+/// The result of interpreting a function.
+public enum Outcome {
+  /// The function returned. `integer` is the value as a signed integer, if
+  /// it is one or a struct around one (`Int32`); `description` is the value
+  /// as text.
+  case returned(integer: Int?, description: String)
+  case stopped(Stop)
+}
+
+/// Limits that stop a run which would not end, with a backtrace.
+struct Limits {
+  /// Terminators plus calls, as rustc counts terminators.
+  var steps = 100_000_000
+  /// Interpreted frames live on the engine's own stack, not the host's, so
+  /// this only has to be deeper than recursion compiled code finishes on a
+  /// default 8 MB stack: about 150,000 calls of a small function at -Onone.
+  var frames = 500_000
+  /// A closure that captures a closure is a chain of values; releasing one
+  /// recurses on the compiler's own stack once per link, so a chain must stay
+  /// well within it.
+  var closureDepth = 10_000
+  /// The values of all unfinished frames, on the stack or in suspended
+  /// coroutines. A frame has a slot for each value of its function, about 32
+  /// bytes, so the frame limit alone would let deep recursion in a function
+  /// with many values take gigabytes; this keeps it to about 256 MB. (A
+  /// compiled frame grows with its function as well.)
+  var frameValues = 8_000_000
+}
+
+/// Interprets SIL functions. A call is answered by a shim (`Shims.swift`)
+/// if there is one; otherwise a function without a body is deserialized from
+/// its module, and if that fails the call stops the run.
+public struct Engine {
+  private let host: any InterpreterHost
+  private var decoded: [Function: DecodedFunction] = [:]
+  private var frames: [Frame] = []
+  private var globals: [GlobalVariable: MemoryBlock] = [:]
+  private var steps = 0
+  private let limits: Limits
+  private let assertConfiguration: Int
+  private var tracer: Tracer
+  private var blockCount = 0
+  /// Whether `[dynamic]` accesses are checked (-enforce-exclusivity=checked).
+  private let checksExclusivity: Bool
+  /// The open dynamic accesses that are tracked, innermost last.
+  private var openAccesses: [OpenAccess] = []
+  /// `witness_method` results, per instruction and concrete conformance.
+  private var witnesses: [WitnessKey: InterpValue] = [:]
+  /// The substitutions of calls through a witness.
+  private var witnessSubstitutions: [WitnessSubstitutionsKey: SubstitutionMap] = [:]
+  /// `sizeof`, `strideof` and `alignof` results and runtime enum tags, per
+  /// instruction and concrete type (and case, for a tag).
+  private var typeQueries: [TypeQueryKey: Int] = [:]
+  /// Whether a shim answers for a function the module does not define.
+  private var shims: [Function: Shim?] = [:]
+  /// Bytes the program wrote through `putchar` that the host does not have
+  /// yet. The host gets them at each newline, and whenever `outputChunk` of
+  /// them wait, as C writes a line-buffered stream, so the output appears
+  /// while the program runs and the compiler holds little of it.
+  private var pendingOutput: [UInt8] = []
+  private static let outputChunk = 4096
+  /// Whether the program's output is empty or ends with a newline.
+  public private(set) var outputEndsLine = true
+  /// The slots of the unfinished frames (`Limits.frameValues`).
+  private var frameValues = 0
+
+  /// `assertConfiguration` is the value of the `assert_configuration`
+  /// builtin: 0 for debug, 1 for release, 2 for unchecked.
+  /// `checksExclusivity` turns on the run-time exclusivity checking of
+  /// `[dynamic]` accesses, which compiled code does unless built with
+  /// -enforce-exclusivity=unchecked.
+  public init(host: any InterpreterHost, assertConfiguration: Int, checksExclusivity: Bool = true,
+              trace: TraceOptions = TraceOptions()) {
+    self.host = host
+    self.limits = Limits()
+    self.assertConfiguration = assertConfiguration
+    self.checksExclusivity = checksExclusivity
+    self.tracer = Tracer(trace)
+  }
+
+  /// The events before the run stopped, oldest first, as trace lines
+  /// (`TraceOptions.recentEvents` of them at most).
+  public func recentEvents() -> [String] {
+    tracer.recentLines()
+  }
+
+  /// Interprets `function`. Its arguments are values the interpreter cannot
+  /// look into, one per description: the program may pass them on, but any
+  /// other use stops the run.
+  public mutating func run(_ function: Function, opaqueArguments: [String]) -> Outcome {
+    let outcome: Outcome
+    do {
+      try push(function, arguments: opaqueArguments.map { .opaque($0) },
+               substitutions: SubstitutionMap(), continuation: .entry)
+      let value = try loop()
+      outcome = .returned(integer: value.unwrappedInt.map { Int($0.signed) }, description: value.description)
+    } catch let reason as any StopReason {
+      outcome = .stopped(stop(reason))
+    } catch {
+      outcome = .stopped(stop(limitation("\(error)")))
+    }
+    flushOutput()
+    releaseFrames()
+    return outcome
+  }
+
+  /// Frees the frames a stopped run leaves behind, with the coroutines they
+  /// hold suspended, without recursing on the compiler's stack once per
+  /// frame. Swift frees a chain of references by recursion, and a stop can
+  /// leave long chains: a suspended coroutine's frame holds the token of each
+  /// coroutine it started, and a closure that captures an address holds
+  /// memory of an outer frame, which can hold a closure that does the same.
+  /// A frame's values are released before those of the frames further out,
+  /// which still hold the rest of such a chain, so each release stops there.
+  private mutating func releaseFrames() {
+    var dying = frames
+    frames.removeAll()
+    openAccesses.removeAll()
+    // The suspended coroutines, each after the frame that holds its token.
+    var next = 0
+    while next < dying.count {
+      for case .coroutine(let coroutine) in dying[next].slots {
+        if let suspended = coroutine.frame {
+          coroutine.frame = nil
+          dying.append(suspended)
+        }
+      }
+      next += 1
+    }
+    while let frame = dying.popLast() {
+      frame.slots.removeAll()
+    }
+  }
+
+  private func stop(_ reason: any StopReason) -> Stop {
+    Stop(kind: reason.kind, message: reason.message,
+         backtrace: frames.reversed().map {
+           StopFrame(function: $0.code.function, instruction: $0.currentInstruction)
+         })
+  }
+
+  // MARK: - The loop
+
+  private mutating func loop() throws -> InterpValue {
+    while let frame = frames.last {
+      let op = frame.code.code[frame.block][frame.index]
+      let tracingInsts = level(in: frame) >= .insts
+      if tracingInsts {
+        flushMemoryEvents()
+        if op.leavesInstruction {
+          emit(frame.code.text(of: frame.currentInstruction), depth: frames.count - 1)
+        }
+      }
+      do {
+        if try evaluateValue(op, &frame.slots, in: frame) {
+          if tracingInsts {
+            traceInstruction(in: frame)
+          }
+          frame.index += 1
+          continue
+        }
+        switch op {
+        case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract,
+             .enumValue, .uncheckedEnumData, .selectEnum, .builtin, .floatBuiltin, .pointerToWord,
+             .wordToPointer, .sameMetatype, .forward:
+          preconditionFailure("evaluateValue handles it")
+
+        // Values in the frame's generic context
+        case .metatype(let dst, let type):
+          frame.slots[dst] = .metatype(frame.substitute(type))
+        case .witnessMethod(let dst, let conformance, let member):
+          frame.slots[dst] = try witness(of: member, in: conformance, frame)
+        case .enumTag(let dst, let source, let type):
+          frame.slots[dst] = try enumTag(of: frame.slots[source], type: type, frame)
+        case .layout(let dst, let query, let type, let width):
+          let concrete = frame.substitute(type)
+          let value = try typeQuery(TypeQueryKey(site: ObjectIdentifier(frame.currentInstruction), type: concrete),
+                                    else: "the layout of \(concrete.printedName) is not known statically") { host in
+            // Lowered maximally abstracted, as IRGen and SimplifyBuiltin lower
+            // the type of the `sizeof` builtins.
+            host.layout(query, of: concrete.loweredType(in: frame.code.function, maximallyAbstracted: true))
+          }
+          frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: width))
+        case .osVersionAtLeast(let dst, let arguments, let query):
+          let atLeast = try osVersionAtLeast(query, arguments.lazy.map { frame.slots[$0] })
+          frame.slots[dst] = .int(IntValue(bits: atLeast ? 1 : 0, width: 32))
+        case .addressCast(let dst, let source, let from, let to):
+          let (concreteFrom, concreteTo) = (frame.substitute(from), frame.substitute(to))
+          guard concreteFrom == concreteTo else {
+            throw limitation("unchecked_addr_cast from \(concreteFrom.printedName) to \(concreteTo.printedName) "
+                             + "reinterprets memory, which the interpreter does not model yet")
+          }
+          frame.slots[dst] = frame.slots[source]
+        case .beginAccess(let dst, let source, let modify, let tracked):
+          let address = try toAddress(frame.slots[source])
+          if checksExclusivity {
+            try beginAccess(to: address, modify: modify, tracked: tracked, frame: frame, slot: dst)
+          }
+          frame.slots[dst] = frame.slots[source]
+        case .endAccess(let access):
+          if let index = openAccesses.lastIndex(where: { $0.frame === frame && $0.slot == access }) {
+            openAccesses.remove(at: index)
+          }
+
+        // Memory
+        case .allocStack(let dst):
+          let block = newBlock(kind: "stack allocation")
+          traceMemory("alloc #\(block.id) stack", in: frame)
+          frame.slots[dst] = .address(Address(block))
+        case .deallocStack(let address):
+          // An on-stack closure (partial_apply [on_stack]) is deallocated too;
+          // it holds no interpreter memory.
+          if case .address(let a) = frame.slots[address] {
+            a.block.isLive = false
+            traceMemory("dealloc #\(a.block.id)", in: frame)
+          }
+        case .allocGlobal(let global):
+          let block = newBlock(kind: "global @\(global.name)")
+          traceMemory("alloc #\(block.id) global @\(global.name)", in: frame)
+          globals[global] = block
+        case .globalAddr(let dst, let global):
+          frame.slots[dst] = .address(Address(try storage(of: global)))
+        case .project(let dst, let base, let component):
+          frame.slots[dst] = .address(try toAddress(frame.slots[base]).appending(component))
+        case .load(let dst, let address, let take):
+          let a = try toAddress(frame.slots[address])
+          frame.slots[dst] = try Memory.read(a)
+          traceMemory("read \(Tracer.format(a)) = \(Tracer.format(frame.slots[dst]))", in: frame)
+          if take {
+            try Memory.write(a, .uninitialized)
+            traceMemory("take \(Tracer.format(a))", in: frame)
+          }
+        case .store(let source, let address):
+          let a = try toAddress(frame.slots[address])
+          try Memory.write(a, frame.slots[source])
+          traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
+        case .copyAddr(let source, let destination, let take):
+          let from = try toAddress(frame.slots[source])
+          let to = try toAddress(frame.slots[destination])
+          let value = try Memory.read(from)
+          try Memory.write(to, value)
+          traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
+          traceMemory("write \(Tracer.format(to)) = \(Tracer.format(value))", in: frame)
+          if take {
+            try Memory.write(from, .uninitialized)
+            traceMemory("take \(Tracer.format(from))", in: frame)
+          }
+        case .destroyAddr(let address):
+          let a = try toAddress(frame.slots[address])
+          try Memory.write(a, .uninitialized)
+          traceMemory("destroy \(Tracer.format(a))", in: frame)
+        case .injectEnum(let address, let caseIndex):
+          // init_enum_data_addr may already have selected the case and written
+          // its payload; otherwise this is a case without a payload.
+          let a = try toAddress(frame.slots[address])
+          if case .enumCase(caseIndex, _)? = try? Memory.read(a) {
+          } else {
+            try Memory.write(a, .enumCase(caseIndex, nil))
+            traceMemory("write \(Tracer.format(a)) = case \(caseIndex)", in: frame)
+          }
+
+        // Calls and control flow
+        case .condFail(let condition, let message):
+          if try integer(frame.slots[condition]).isTrue {
+            throw programTrap(message.isEmpty ? "cond_fail" : message)
+          }
+        case .apply(let dst, let callee, let arguments, let site, let substitutions):
+          if let result = try call(callee, arguments, site: site, substitutions, frame,
+                                   continuation: .call(resultSlot: dst)) {
+            frame.slots[dst] = result
+          } else {
+            continue  // The callee's frame runs; the caller resumes after it returns.
+          }
+        case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
+          if let result = try call(callee, arguments, site: site, substitutions, frame,
+                                   continuation: .tryCall(normal: normal, error: error)) {
+            enter(block: normal, argument: result, in: frame)
+          }
+          continue
+        case .partialApply(let dst, let callee, let arguments, let site, let substitutions):
+          let captured = arguments.map { frame.slots[$0] }
+          let depth = 1 + captured.reduce(0) { max($0, $1.closureDepth) }
+          if depth > limits.closureDepth {
+            throw limitation("closures nested more than \(limits.closureDepth) deep")
+          }
+          frame.slots[dst] = .closure(InterpClosure(
+            callee: frame.slots[callee], captured: captured, substitutions: frame.substitute(substitutions),
+            site: site, depth: depth))
+        case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
+          if try call(callee, arguments, site: site, substitutions, frame,
+                      continuation: .coroutineStart(yieldSlots: yields, tokenSlot: token)) != nil {
+            throw limitation("a shim cannot be a coroutine")
+          }
+          continue
+        case .endApply(let dst, let token):
+          try countStep()
+          try resume(frame.slots[token], .coroutineResumed(resultSlot: dst), unwinding: false)
+          continue
+        case .abortApply(let token):
+          try countStep()
+          try resume(frame.slots[token], .coroutineAborted, unwinding: true)
+          continue
+        case .yield(let values, let resume, let unwind):
+          try countStep()
+          guard case .coroutineStart(let yieldSlots, let tokenSlot) = frame.continuation else {
+            throw limitation("a coroutine yielded twice")
+          }
+          traceEvent(.yielded, of: frame,
+                     "yield \(Tracer.name(of: frame.code.function)) (\(Engine.formatted(values, in: frame)))")
+          frames.removeLast()
+          let caller = frames.last!
+          for (slot, value) in zip(yieldSlots, values) {
+            caller.slots[slot] = frame.slots[value]
+          }
+          caller.slots[tokenSlot] = .coroutine(Coroutine(frame: frame, resumeBlock: resume, unwindBlock: unwind))
+          caller.index += 1
+          continue
+        case .unwind:
+          guard case .coroutineAborted = frame.continuation else {
+            throw limitation("unwind outside an aborted coroutine")
+          }
+          traceEvent(.unwound, of: frame, "unwind \(Tracer.name(of: frame.code.function))")
+          popFinishedFrame()
+          frames.last!.index += 1
+          continue
+        case .branch(let edge):
+          try countStep()
+          enter(edge, in: frame)
+          continue
+        case .condBranch(let condition, let onTrue, let onFalse):
+          try countStep()
+          enter(try integer(frame.slots[condition]).isTrue ? onTrue : onFalse, in: frame)
+          continue
+        case .switchEnum(let source, let cases, let defaultBlock, let defaultTakesPayload):
+          try countStep()
+          guard case .enumCase(let caseIndex, let payload) = frame.slots[source] else {
+            throw limitation("switch_enum on \(frame.slots[source])")
+          }
+          guard let target = cases[caseIndex] ?? defaultBlock else {
+            throw limitation("switch_enum has no destination for case \(caseIndex)")
+          }
+          // A case block takes the payload; the default block takes the
+          // payload of the one case it stands for, or the enum itself.
+          let argument: InterpValue?
+          if cases[caseIndex] != nil {
+            argument = payload
+          } else if defaultTakesPayload {
+            guard let payload else {
+              throw limitation("switch_enum default takes a payload, but case \(caseIndex) has none")
+            }
+            argument = payload
+          } else {
+            argument = frame.slots[source]
+          }
+          enter(block: target, argument: argument, in: frame)
+          continue
+        case .switchEnumAddr(let address, let cases, let defaultBlock):
+          try countStep()
+          let value = try Memory.read(try toAddress(frame.slots[address]))
+          guard case .enumCase(let caseIndex, _) = value else {
+            throw limitation("switch_enum_addr on \(value)")
+          }
+          guard let target = cases[caseIndex] ?? defaultBlock else {
+            throw limitation("switch_enum_addr has no destination for case \(caseIndex)")
+          }
+          jump(to: target, in: frame)
+          continue
+        case .return(let slot):
+          try countStep()
+          // Before the frame leaves the stack, so that the stop shows it.
+          switch frame.continuation {
+          case .coroutineStart:
+            throw limitation("a coroutine returned without yielding")
+          case .coroutineAborted:
+            throw limitation("an aborted coroutine returned instead of unwinding")
+          case .entry, .call, .tryCall, .coroutineResumed:
+            break
+          }
+          let value = frame.slots[slot]
+          traceEvent(.returned, of: frame,
+                     "return \(Tracer.name(of: frame.code.function)) = \(Tracer.format(value))")
+          popFinishedFrame()
+          switch frame.continuation {
+          case .entry:
+            return value
+          case .call(let resultSlot), .coroutineResumed(let resultSlot):
+            let caller = frames.last!
+            caller.slots[resultSlot] = value
+            caller.index += 1
+          case .tryCall(let normal, _):
+            enter(block: normal, argument: value, in: frames.last!)
+          case .coroutineStart, .coroutineAborted:
+            preconditionFailure("checked before the frame finished")
+          }
+          continue
+        case .throw(let slot):
+          try countStep()
+          let error = slot.map { frame.slots[$0] }
+          traceEvent(.threw, of: frame,
+                     "throw \(Tracer.name(of: frame.code.function))" + (error.map { " = \(Tracer.format($0))" } ?? ""))
+          guard case .tryCall(_, let errorBlock) = frame.continuation else {
+            // Only try_apply calls a function that can throw: a throw elsewhere
+            // means the program let an error escape main.
+            throw programTrap("an error was thrown and not caught")
+          }
+          popFinishedFrame()
+          enter(block: errorBlock, argument: error, in: frames.last!)
+          continue
+        case .unreachable:
+          throw programTrap("unreachable executed")
+        case .trap(let message):
+          throw programTrap(message)
+        case .nop:
+          break
+        case .unsupported(let what):
+          throw limitation("\(what): `\(frame.code.text(of: frame.currentInstruction))`")
+        }
+      } catch {
+        // An op traced after it runs did not get there; show where it stopped.
+        if tracingInsts && !op.leavesInstruction {
+          emit(frame.code.text(of: frame.currentInstruction) + "  // stopped", depth: frames.count - 1)
+        }
+        throw error
+      }
+      if tracingInsts && !op.leavesInstruction {
+        traceInstruction(in: frame)
+      }
+      frame.index += 1
+    }
+    fatalError("the interpreter's frame stack emptied without a return")
+  }
+
+  /// Evaluates an op that computes a value from its operands alone, the same
+  /// way in a function body and in a global's static initializer. Returns
+  /// false for any other op. `frame` is nil in a static initializer.
+  private mutating func evaluateValue(_ op: Op, _ slots: inout [InterpValue], in frame: Frame?) throws -> Bool {
+    switch op {
+    case .integerLiteral(let dst, let value):
+      slots[dst] = .int(value)
+    case .floatLiteral(let dst, let value):
+      slots[dst] = .float(value)
+    case .stringLiteral(let dst, let bytes):
+      let block = newBlock(.bytes(bytes), kind: "string literal")
+      if let frame {
+        traceMemory("alloc #\(block.id) string literal \(Tracer.format(block.value))", in: frame)
+      }
+      slots[dst] = .rawPointer(Pointer(address: Address(block), byteOffset: 0))
+    case .functionRef(let dst, let function):
+      slots[dst] = .function(function)
+    case .aggregate(let dst, let fields):
+      slots[dst] = .aggregate(fields.map { slots[$0] })
+    case .extract(let dst, let source, let field):
+      guard case .aggregate(let fields) = slots[source], field < fields.count else {
+        throw limitation("extract of field \(field) from \(slots[source])")
+      }
+      slots[dst] = fields[field]
+    case .enumValue(let dst, let caseIndex, let payload):
+      slots[dst] = .enumCase(caseIndex, payload.map { slots[$0] })
+    case .uncheckedEnumData(let dst, let source, let caseIndex):
+      guard case .enumCase(caseIndex, let payload?) = slots[source] else {
+        throw limitation("payload of case \(caseIndex) taken from \(slots[source])")
+      }
+      slots[dst] = payload
+    case .selectEnum(let dst, let source, let cases, let defaultResult):
+      guard case .enumCase(let caseIndex, _) = slots[source] else {
+        throw limitation("select_enum on \(slots[source])")
+      }
+      guard let result = cases[caseIndex] ?? defaultResult else {
+        throw limitation("select_enum has no result for case \(caseIndex)")
+      }
+      slots[dst] = slots[result]
+    case .builtin(let dst, let builtin, let arguments):
+      slots[dst] = try Builtins.evaluate(builtin, try arguments.map { try integer(slots[$0]) })
+    case .floatBuiltin(let dst, let builtin, let arguments):
+      slots[dst] = try Floats.evaluate(builtin, arguments.map { slots[$0] })
+    case .pointerToWord(let dst, let source):
+      guard case .rawPointer(let p) = slots[source] else {
+        throw limitation("ptrtoint of \(slots[source])")
+      }
+      slots[dst] = .pointerWord(p)
+    case .wordToPointer(let dst, let source):
+      guard case .pointerWord(let p) = slots[source] else {
+        throw limitation("inttoptr of \(slots[source]), which was not made from a pointer")
+      }
+      slots[dst] = .rawPointer(p)
+    case .sameMetatype(let dst, let lhs, let rhs):
+      guard case .metatype(let a) = slots[lhs], case .metatype(let b) = slots[rhs] else {
+        throw limitation("is_same_metatype of \(slots[lhs]) and \(slots[rhs])")
+      }
+      slots[dst] = .int(IntValue(a == b))
+    case .forward(let dst, let source):
+      slots[dst] = slots[source]
+    default:
+      return false
+    }
+    return true
+  }
+
+  /// The runtime tag of an enum value, which compiled code's `getEnumTag`
+  /// returns. IRGen numbers the cases (payload cases first, where an empty
+  /// trivial payload or an unavailable case counts as no payload), so the
+  /// host asks it rather than repeating its rules. (A SIL case index counts
+  /// all cases in declaration order.)
+  private mutating func enumTag(of source: InterpValue, type: CanonicalType, _ frame: Frame) throws -> InterpValue {
+    var value = source
+    if case .address(let a) = value { value = try Memory.read(a) }
+    guard case .enumCase(let caseIndex, _) = value else {
+      throw limitation("getEnumTag of \(value)")
+    }
+    let concrete = frame.substitute(type)
+    let key = TypeQueryKey(site: ObjectIdentifier(frame.currentInstruction), type: concrete, caseIndex: caseIndex)
+    let tag = try typeQuery(key, else: "the runtime tag of case \(caseIndex) of \(concrete.printedName) is not known") { host in
+      host.enumTag(ofCase: caseIndex, in: concrete.loweredType(in: frame.code.function))
+    }
+    return .int(IntValue(bits: UInt64(tag), width: 32))
+  }
+
+  /// The cached answer to a type query, or the host's answer cached, or a
+  /// stop with `message` if the host has none.
+  private mutating func typeQuery(_ key: TypeQueryKey, else message: @autoclosure () -> String,
+                                  _ answer: (any InterpreterHost) -> Int?) throws -> Int {
+    if let known = typeQueries[key] {
+      return known
+    }
+    guard let value = answer(host) else {
+      throw limitation(message())
+    }
+    typeQueries[key] = value
+    return value
+  }
+
+  /// Checks a dynamic access against the open ones, as `swift_beginAccess`
+  /// does: two accesses to the same address conflict unless both read.
+  private mutating func beginAccess(to address: Address, modify: Bool, tracked: Bool, frame: Frame,
+                                    slot: Slot) throws {
+    let start = address.start
+    for open in openAccesses where open.start == start && (open.modify || modify) {
+      // The runtime's message, with the interpreter's name for the address.
+      // The runtime then calls abort().
+      throw programAbort("Simultaneous accesses to \(Tracer.format(address)), but modification requires "
+                         + "exclusive access")
+    }
+    if tracked {
+      openAccesses.append(OpenAccess(start: start, modify: modify, frame: frame, slot: slot))
+    }
+  }
+
+  /// Continues `frame` at `block`, whose single argument, if it has one,
+  /// receives `argument` (the result of a `try_apply`, or its error, or a
+  /// `switch_enum` payload).
+  private mutating func enter(block: Int, argument: InterpValue?, in frame: Frame) {
+    let parameters = frame.code.blockArguments[block]
+    if let argument, parameters.count == 1 {
+      frame.slots[parameters[0]] = argument
+    }
+    jump(to: block, in: frame)
+  }
+
+  /// Takes a branch. Block arguments are a parallel copy: every source slot is
+  /// read before any target slot is written.
+  private mutating func enter(_ edge: Edge, in frame: Frame) {
+    let values = edge.arguments.map { frame.slots[$0] }
+    for (slot, value) in zip(frame.code.blockArguments[edge.block], values) {
+      frame.slots[slot] = value
+    }
+    jump(to: edge.block, in: frame)
+  }
+
+  private mutating func jump(to block: Int, in frame: Frame) {
+    frame.block = block
+    frame.index = 0
+    traceBlockEntry(frame)
+  }
+
+  // MARK: - Calls
+
+  /// Counts a step and calls the callee in slot `calleeSlot` of `caller` with
+  /// the values in `argumentSlots`. Returns the result if a shim answered the
+  /// call; returns nil if it pushed a frame, which continues as
+  /// `continuation` says.
+  private mutating func call(_ calleeSlot: Slot, _ argumentSlots: [Slot], site: Instruction,
+                             _ siteSubstitutions: SubstitutionMap, _ caller: Frame,
+                             continuation: Frame.Continuation) throws -> InterpValue? {
+    try countStep()
+    let callee = caller.slots[calleeSlot]
+    let substitutions = caller.substitute(siteSubstitutions)
+    var arguments = argumentSlots.map { caller.slots[$0] }
+    var target = callee
+    var targetSite = site
+    var targetSubstitutions = substitutions
+    var resolution = CallResolution()
+    if case .closure(let closure) = callee {
+      resolution.throughClosure = true
+      // The closure's captures are the callee's last arguments.
+      arguments += closure.captured
+      target = closure.callee
+      targetSite = closure.site
+      targetSubstitutions = closure.substitutions
+    }
+    let function: Function
+    let calleeSubstitutions: SubstitutionMap
+    switch target {
+    case .function(let f):
+      function = f
+      calleeSubstitutions = targetSubstitutions
+    case .witness(let f, let conformance):
+      function = f
+      resolution.witness = conformance
+      let key = WitnessSubstitutionsKey(site: ObjectIdentifier(targetSite), witness: f, conformance: conformance,
+                                        original: targetSubstitutions)
+      if let known = witnessSubstitutions[key] {
+        calleeSubstitutions = known
+      } else {
+        calleeSubstitutions = host.witnessSubstitutions(
+          applySite: targetSite, witness: f, conformance: conformance, original: targetSubstitutions)
+        witnessSubstitutions[key] = calleeSubstitutions
+      }
+    default:
+      throw limitation("call of a callee that is not a function: \(callee)")
+    }
+    // A shim answers for a function the module does not define itself, even
+    // one with a body: some shimmed functions are emitted into the client
+    // (`@export(implementation)`, linked with shared linkage), and their
+    // bodies need what the interpreter does not have yet, such as printing
+    // an error. A body the module defines runs, as a native build links it.
+    if let shim = shim(for: function) {
+      resolution.body = .shim
+      traceCall(function, arguments, resolution)
+      let result = try shim.call(&self, arguments)
+      if tracer.level >= .calls {
+        emit("return \(Tracer.name(of: function)) = \(Tracer.format(result))", depth: frames.count - 1)
+      }
+      return result
+    }
+    if !function.isDefinition {
+      if !host.loadBody(of: function) {
+        if function.isProgramTerminationPoint {
+          throw programTrap("call to @\(function.name), which ends the program")
+        }
+        throw limitation("no SIL body for @\(function.name), and no shim")
+      }
+      resolution.body = .loaded
+    }
+    traceCall(function, arguments, resolution)
+    try push(function, arguments: arguments, substitutions: calleeSubstitutions, continuation: continuation)
+    return nil
+  }
+
+  private mutating func resume(_ token: InterpValue, _ continuation: Frame.Continuation,
+                               unwinding: Bool) throws {
+    guard case .coroutine(let coroutine) = token else {
+      throw limitation("end of a coroutine whose token is \(token)")
+    }
+    guard let frame = coroutine.frame else {
+      throw limitation("end of a coroutine that has already ended")
+    }
+    // At the limit, the token still holds the frame, for `releaseFrames`.
+    try checkFrameLimit()
+    coroutine.frame = nil
+    frame.block = unwinding ? coroutine.unwindBlock : coroutine.resumeBlock
+    frame.index = 0
+    frame.continuation = continuation
+    traceEvent(unwinding ? .unwound : .resumed, of: frame,
+               (unwinding ? "abort " : "resume ") + Tracer.name(of: frame.code.function), depth: frames.count - 1)
+    frames.append(frame)
+    traceBlockEntry(frame)
+  }
+
+  private mutating func push(_ function: Function, arguments: [InterpValue],
+                             substitutions: SubstitutionMap, continuation: Frame.Continuation) throws {
+    try checkFrameLimit()
+    guard function.isDefinition else {
+      throw limitation("@\(function.name) has no body")
+    }
+    let code: DecodedFunction
+    if let existing = decoded[function] {
+      code = existing
+    } else {
+      code = try Decoder.decode(function, assertConfiguration: assertConfiguration)
+      decoded[function] = code
+    }
+    if code.blockArguments[0].count != arguments.count {
+      throw limitation("@\(function.name) takes \(code.blockArguments[0].count) arguments, called with \(arguments.count)")
+    }
+    if frameValues + code.slotCount > limits.frameValues {
+      throw limitation("frames hold more than \(limits.frameValues) values")
+    }
+    frameValues += code.slotCount
+    let frame = Frame(code: code, arguments: arguments, substitutions: substitutions,
+                      continuation: continuation)
+    if tracer.hasFilter {
+      frame.traced = (frames.last?.traced ?? false) || tracer.isNamed(function)
+    }
+    frames.append(frame)
+    traceBlockEntry(frame)
+  }
+
+  private mutating func countStep() throws {
+    steps += 1
+    if steps > limits.steps {
+      throw limitation("step limit of \(limits.steps) reached")
+    }
+  }
+
+  /// Pops the innermost frame, which has finished: it returned, threw, or
+  /// unwound. (A frame that yields stays unfinished.)
+  private mutating func popFinishedFrame() {
+    let frame = frames.removeLast()
+    frameValues -= frame.code.slotCount
+  }
+
+  private func checkFrameLimit() throws {
+    if frames.count >= limits.frames {
+      throw limitation("frame limit of \(limits.frames) reached")
+    }
+  }
+
+  /// The shim that answers for `function`, if the module does not define it
+  /// (see `call`). Loading a body does not change the answer: only a
+  /// function without a shim is loaded.
+  private mutating func shim(for function: Function) -> Shim? {
+    if let known = shims[function] {
+      return known
+    }
+    let definedHere = function.isDefinition && !function.wasDeserializedCanonical
+                      && function.linkage != .shared
+    let shim = definedHere ? nil : Shim(function)
+    shims[function] = .some(shim)
+    return shim
+  }
+
+  // MARK: - Dispatch, globals, builtins
+
+  /// The witness for `member` in `conformance`, after substituting the
+  /// conformance with the frame's generic arguments.
+  private mutating func witness(of member: DeclRef, in conformance: Conformance, _ frame: Frame) throws -> InterpValue {
+    let concrete = frame.substitute(conformance)
+    let key = WitnessKey(site: ObjectIdentifier(frame.currentInstruction), conformance: concrete)
+    if let known = witnesses[key] {
+      return known
+    }
+    let found = try lookUpWitness(of: member, in: concrete)
+    witnesses[key] = found
+    return found
+  }
+
+  private func lookUpWitness(of member: DeclRef, in concrete: Conformance) throws -> InterpValue {
+    guard concrete.isConcrete else {
+      throw limitation("witness_method on an abstract conformance: \(Tracer.describe(concrete))")
+    }
+    // Witness tables belong to root conformances; a specialized conformance
+    // such as `Range<Int>: Collection` keeps its substitutions for the call.
+    guard let table = host.loadWitnessTable(for: concrete.rootConformance) else {
+      throw limitation("no witness table for \(Tracer.describe(concrete))")
+    }
+    for entry in table.entries {
+      if case .method(let requirement, let witness) = entry, requirement == member {
+        guard let witness else {
+          throw limitation("no witness for \(member) in \(Tracer.describe(concrete))")
+        }
+        return .witness(witness, concrete)
+      }
+    }
+    throw limitation("\(member) is not in the witness table of \(Tracer.describe(concrete))")
+  }
+
+  /// A global's storage: created by `alloc_global`, or from the global's
+  /// static initializer on first access.
+  private mutating func storage(of global: GlobalVariable) throws -> MemoryBlock {
+    if let block = globals[global] { return block }
+    guard let initializer = Decoder.decodeInitializer(of: global, assertConfiguration: assertConfiguration) else {
+      throw limitation("global @\(global.name) accessed before it is allocated")
+    }
+    var slots = [InterpValue](repeating: .uninitialized, count: initializer.slotCount)
+    for op in initializer.ops {
+      if case .unsupported(let what) = op {
+        throw limitation("static initializer of @\(global.name): \(what)")
+      }
+      guard try evaluateValue(op, &slots, in: nil) else {
+        throw limitation("static initializer of @\(global.name): instruction not implemented")
+      }
+    }
+    let block = newBlock(slots[initializer.result], kind: "global @\(global.name)")
+    if let frame = frames.last {
+      traceMemory("alloc #\(block.id) global @\(global.name) = \(Tracer.format(block.value))", in: frame)
+    }
+    globals[global] = block
+    return block
+  }
+
+  // MARK: - Helpers
+
+  private func integer(_ value: InterpValue) throws -> IntValue {
+    switch value {
+    case .int(let i): return i
+    case .pointerWord: throw limitation("integer value of a pointer")
+    default: throw limitation("expected an integer, found \(value)")
+    }
+  }
+
+  private func toAddress(_ value: InterpValue) throws -> Address {
+    guard case .address(let a) = value else {
+      throw limitation("expected an address, found \(value)")
+    }
+    return a
+  }
+
+  func programTrap(_ message: String) -> Trap {
+    Trap(kind: .trap, message: message)
+  }
+
+  func programAbort(_ message: String) -> Trap {
+    Trap(kind: .abort, message: message)
+  }
+
+  func limitation(_ message: String) -> Trap {
+    Trap(kind: .limitation, message: message)
+  }
+
+  /// An instruction as SIL text: its first line, without the trailing
+  /// `// user:` comment. A ` //` inside a string literal is not a comment.
+  static func text(of inst: Instruction) -> String {
+    let line = inst.description.split(separator: "\n").first.map(String.init) ?? ""
+    var end = line.endIndex
+    var inString = false
+    var escaped = false
+    for index in line.indices {
+      let c = line[index]
+      if inString {
+        if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+      } else if c == "\"" {
+        inString = true
+      } else if line[index...].hasPrefix(" //") {
+        end = index
+        break
+      }
+    }
+    let body = line[..<end]
+    let start = body.firstIndex(where: { $0 != " " }) ?? body.endIndex
+    let last = body.lastIndex(where: { $0 != " " }).map { body.index(after: $0) } ?? start
+    return String(body[start..<max(start, last)])
+  }
+
+  /// The answer to an OS version query for its version arguments, from
+  /// `InterpreterHost.isAvailable(_:versions:)`.
+  func osVersionAtLeast(_ query: OSVersionQuery, _ arguments: some Collection<InterpValue>) throws -> Bool {
+    guard arguments.count == query.argumentCount else {
+      throw limitation("OS version query with \(arguments.count) arguments")
+    }
+    let versions = try arguments.map { Int(try integer($0).signed) }
+    guard let atLeast = host.isAvailable(query, versions: versions) else {
+      throw limitation("OS version query that does not apply to the target")
+    }
+    return atLeast
+  }
+
+  mutating func write(byte: UInt8) {
+    pendingOutput.append(byte)
+    outputEndsLine = byte == UInt8(ascii: "\n")
+    if outputEndsLine || pendingOutput.count >= Engine.outputChunk {
+      flushOutput()
+    }
+    if tracer.level >= .calls {
+      emit("out \(Tracer.quoted([byte]))", depth: frames.count - 1)
+    }
+  }
+
+  /// Gives the host the output it does not have yet.
+  private mutating func flushOutput() {
+    if pendingOutput.isEmpty { return }
+    host.write(output: pendingOutput)
+    pendingOutput.removeAll(keepingCapacity: true)
+  }
+
+  // MARK: - Tracing
+
+  private mutating func newBlock(_ value: InterpValue = .uninitialized, kind: String) -> MemoryBlock {
+    blockCount += 1
+    return MemoryBlock(value, kind: kind, id: blockCount)
+  }
+
+  /// The trace level in `frame`: the chosen level inside the traced
+  /// functions, at most `.calls` elsewhere.
+  private func level(in frame: Frame) -> TraceLevel {
+    frame.traced ? tracer.level : min(tracer.level, .calls)
+  }
+
+  private func emit(_ text: String, depth: Int) {
+    tracer.emit(step: steps, depth: depth, text)
+  }
+
+  private static func formatted(_ slots: [Slot], in frame: Frame) -> String {
+    slots.map { Tracer.format(frame.slots[$0]) }.joined(separator: ", ")
+  }
+
+  /// A call, at the caller's depth.
+  private mutating func traceCall(_ function: Function, _ arguments: [InterpValue],
+                                  _ resolution: CallResolution) {
+    tracer.record(RecentEvent(step: steps, depth: frames.count - 1, kind: .call(resolution),
+                              function: function))
+    if tracer.level >= .calls {
+      let args = arguments.map { Tracer.format($0) }.joined(separator: ", ")
+      emit("call \(Tracer.name(of: function))(\(args)) \(resolution.description)", depth: frames.count - 1)
+    }
+  }
+
+  /// A return, throw, yield, or coroutine event of `frame`, at the depth of
+  /// the call that started it (one less than the frame's own).
+  private mutating func traceEvent(_ kind: RecentEvent.Kind, of frame: Frame, _ text: @autoclosure () -> String,
+                                   depth: Int? = nil) {
+    let at = depth ?? max(0, frames.count - 2)
+    tracer.record(RecentEvent(step: steps, depth: at, kind: kind, function: frame.code.function))
+    if tracer.level >= .calls {
+      emit(text(), depth: at)
+    }
+  }
+
+  /// The block `frame` now runs, with its arguments.
+  private mutating func traceBlockEntry(_ frame: Frame) {
+    tracer.record(RecentEvent(step: steps, depth: frames.count - 1, kind: .enter(block: frame.block),
+                              function: frame.code.function))
+    if level(in: frame) >= .blocks {
+      let arguments = frame.code.blockArguments[frame.block].map {
+        "%\($0) = \(Tracer.format(frame.slots[$0]))"
+      }
+      emit("bb\(frame.block)(\(arguments.joined(separator: ", ")))", depth: frames.count - 1)
+    }
+  }
+
+  /// The instruction `frame` just executed, with the values it produced,
+  /// then its memory events.
+  private mutating func traceInstruction(in frame: Frame) {
+    let inst = frame.currentInstruction
+    let results = frame.code.results[frame.block][frame.index]
+    let values = results.isEmpty ? "" : "  // " + Engine.formatted(results, in: frame)
+    emit(frame.code.text(of: inst) + values, depth: frames.count - 1)
+    flushMemoryEvents()
+  }
+
+  private mutating func traceMemory(_ text: @autoclosure () -> String, in frame: Frame) {
+    if level(in: frame) >= .memory {
+      tracer.pendingMemory.append(text())
+    }
+  }
+
+  private mutating func flushMemoryEvents() {
+    if tracer.pendingMemory.isEmpty { return }
+    for line in tracer.pendingMemory {
+      emit(line, depth: frames.count - 1)
+    }
+    tracer.pendingMemory.removeAll()
+  }
+}
+
+/// A tracked dynamic access: where its address starts (`Address.start`), its
+/// kind, and the `begin_access` (frame and result slot) whose `end_access`
+/// ends it.
+private struct OpenAccess {
+  let start: Address
+  let modify: Bool
+  let frame: Frame
+  let slot: Slot
+}
+
+/// A layout or enum-tag query at one instruction, for one concrete type (and
+/// for an enum tag, one case).
+private struct TypeQueryKey: Hashable {
+  let site: ObjectIdentifier
+  let type: CanonicalType
+  var caseIndex = 0
+}
+
+private struct WitnessKey: Hashable {
+  let site: ObjectIdentifier
+  let conformance: Conformance
+}
+
+private struct WitnessSubstitutionsKey: Hashable {
+  let site: ObjectIdentifier
+  let witness: Function
+  let conformance: Conformance
+  let original: SubstitutionMap
+}

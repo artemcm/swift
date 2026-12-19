@@ -1,0 +1,7 @@
+// The SIL interpreter stays strictly safe Swift 6: no unsafety in its
+// sources, only the allowed imports, and the same settings in its CMake and
+// SwiftPM builds (Inputs/safety_audit.py says what it checks and why).
+
+// RUN: %{python} %S/Inputs/safety_audit.py %swift_src_root | %FileCheck %s
+
+// CHECK: safety audit: clean
