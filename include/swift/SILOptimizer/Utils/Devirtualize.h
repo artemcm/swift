@@ -60,6 +60,14 @@ SubstitutionMap getWitnessMethodSubstitutions(SILModule &Module, ApplySite AI,
                                               SILFunction *F,
                                               ProtocolConformanceRef CRef);
 
+/// Like the overload above, but with \p origSubs in place of the apply site's
+/// substitution map. An interpreter substitutes the apply site's map with the
+/// substitutions of the frame that executes it.
+SubstitutionMap getWitnessMethodSubstitutions(SILModule &Module, ApplySite AI,
+                                              SILFunction *F,
+                                              ProtocolConformanceRef CRef,
+                                              SubstitutionMap origSubs);
+
 /// Attempt to devirtualize the given apply site.  If this fails,
 /// the returned ApplySite will be null.
 ///

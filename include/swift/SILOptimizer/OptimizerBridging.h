@@ -294,6 +294,10 @@ struct BridgedPassContext {
   // IRGen
 
   SwiftInt getStaticSize(BridgedType type) const;
+  SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap
+  getWitnessMethodSubstitutions(BridgedInstruction applySite, BridgedFunction witness,
+                                BridgedConformance conformance,
+                                BridgedSubstitutionMap origSubs) const;
   SwiftInt getStaticAlignment(BridgedType type) const;
   SwiftInt getStaticStride(BridgedType type) const;
   bool canMakeStaticObjectReadOnly(BridgedType type) const;
