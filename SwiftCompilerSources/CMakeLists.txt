@@ -18,9 +18,9 @@ include(SwiftUtils)
 #
 function(add_swift_compiler_module module)
   cmake_parse_arguments(ALSM
+                        "UNCACHED"
                         ""
-                        ""
-                        "DEPENDS;SOURCES"
+                        "DEPENDS;SOURCES;SWIFT_FLAGS;WARNING_GROUPS_AS_ERRORS_IF_KNOWN"
                         ${ARGN})
   set(raw_sources ${ALSM_SOURCES} ${ALSM_UNPARSED_ARGUMENTS})
 
@@ -37,6 +37,21 @@ function(add_swift_compiler_module module)
 
   set_property(TARGET ${target_name} PROPERTY module_name ${module})
   set_property(TARGET ${target_name} PROPERTY module_depends ${ALSM_DEPENDS})
+  # Compiler flags for this module only, after the ones all modules share.
+  set_property(TARGET ${target_name} PROPERTY module_swift_flags "${ALSM_SWIFT_FLAGS}")
+  # UNCACHED: compile this module without the compilation cache, for a
+  # module that uses -warnings-as-errors. Under the cache the compiler warns
+  # that it ignores the module map of its own libcxxshim (module_map_ignored,
+  # a warning without a group), which -warnings-as-errors makes an error.
+  # The module keeps the other caching-build flags (-explicit-module-build and
+  # the prefix maps).
+  set_property(TARGET ${target_name} PROPERTY module_uncached ${ALSM_UNCACHED})
+  # WARNING_GROUPS_AS_ERRORS_IF_KNOWN: diagnostic groups passed as
+  # `-Werror <group>` only if the compiler that builds the module defines
+  # them; a compiler that does not would warn about an unknown group, which
+  # -warnings-as-errors makes an error.
+  set_property(TARGET ${target_name} PROPERTY module_warning_groups_if_known
+               "${ALSM_WARNING_GROUPS_AS_ERRORS_IF_KNOWN}")
 
   get_property(modules GLOBAL PROPERTY swift_compiler_modules)
   set_property(GLOBAL PROPERTY swift_compiler_modules ${modules} ${module})
@@ -81,6 +96,42 @@ set(SWIFT_COMPILER_SOURCES_SDK_FLAGS ${SWIFT_COMPILER_SOURCES_SDK_FLAGS_default}
 # Adds targets to compile all swift compiler modules and a target for the
 # library itself.
 #
+# Sets `result` to whether the compiler `swift_exec` defines the diagnostic
+# group `group`. A compiler built in this tree (bootstrapping) does not exist
+# yet at configure time; it defines exactly the groups of DiagnosticGroups.def.
+# A host compiler is asked: `-Werror <group>` with -warnings-as-errors fails on
+# an unknown group. The probe uses -parse-stdlib so that it needs no SDK or
+# standard library, and the answer is cached per compiler binary.
+function(swift_compiler_knows_warning_group result swift_exec group)
+  if(BOOTSTRAPPING_MODE MATCHES "BOOTSTRAPPING.*")
+    file(STRINGS "${SWIFT_MAIN_INCLUDE_DIR}/swift/AST/DiagnosticGroups.def"
+         definitions REGEX "GROUP\\(${group},")
+    if(definitions)
+      set(${result} TRUE PARENT_SCOPE)
+    else()
+      set(${result} FALSE PARENT_SCOPE)
+    endif()
+    return()
+  endif()
+  file(TIMESTAMP "${swift_exec}" compiler_time "%s")
+  string(MD5 compiler_id "${swift_exec}:${compiler_time}")
+  set(cache_var "SWIFT_COMPILER_KNOWS_WARNING_GROUP_${group}_${compiler_id}")
+  if(NOT DEFINED ${cache_var})
+    set(probe "${CMAKE_CURRENT_BINARY_DIR}/warning-group-probe.swift")
+    file(WRITE "${probe}" "")
+    execute_process(
+      COMMAND "${swift_exec}" -frontend -typecheck -parse-stdlib "${probe}"
+              -warnings-as-errors -Werror "${group}"
+      RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
+    if(status EQUAL 0)
+      set(${cache_var} TRUE CACHE INTERNAL "")
+    else()
+      set(${cache_var} FALSE CACHE INTERNAL "")
+    endif()
+  endif()
+  set(${result} ${${cache_var}} PARENT_SCOPE)
+endfunction()
+
 function(add_swift_compiler_modules_library name)
   cmake_parse_arguments(ALS
                         ""
@@ -97,9 +148,28 @@ function(add_swift_compiler_modules_library name)
       "-Xcc" "-DCOMPILED_WITH_SWIFT" "-Xcc" "-DSWIFT_TARGET"
       "-Xcc" "-UIBOutlet" "-Xcc" "-UIBAction" "-Xcc" "-UIBInspectable")
 
+  set(caching_options)
   if(SWIFT_CACHING_BUILD AND BOOTSTRAPPING_MODE STREQUAL "HOSTTOOLS")
-    swift_append_caching_compile_flags(swift_compile_options)
+    swift_append_caching_compile_flags(caching_options)
   endif()
+  # The caching options without the ones that turn on the compilation cache
+  # itself, for UNCACHED modules.
+  set(uncached_options)
+  set(skip_values 0)
+  set(previous "")
+  foreach(option ${caching_options})
+    if(skip_values GREATER 0)
+      math(EXPR skip_values "${skip_values} - 1")
+    elseif(option STREQUAL "-cache-compile-job")
+    elseif(option MATCHES "^-cas-(path|plugin-path|plugin-option)$")
+      set(skip_values 1)
+    elseif(option STREQUAL "-cas-backend" OR option STREQUAL "-cas-friendly-debug-info")
+      # Preceded by -Xfrontend or -Xllvm, which was already appended.
+      list(REMOVE_AT uncached_options -1)
+    else()
+      list(APPEND uncached_options "${option}")
+    endif()
+  endforeach()
 
   # Pass the declared C++ stdlib for swift's internal clang.
   set(swift_compile_cxx_flags ${CMAKE_CXX_FLAGS})
@@ -287,6 +357,27 @@ function(add_swift_compiler_modules_library name)
     get_target_property(module ${module_target} "module_name")
     get_target_property(sources ${module_target} SOURCES)
     get_target_property(dependencies ${module_target} "module_depends")
+    get_target_property(module_swift_flags ${module_target} "module_swift_flags")
+    if(NOT module_swift_flags)
+      set(module_swift_flags)
+    endif()
+    get_target_property(module_uncached ${module_target} "module_uncached")
+    if(module_uncached)
+      set(module_caching_options ${uncached_options})
+    else()
+      set(module_caching_options ${caching_options})
+    endif()
+    get_target_property(warning_groups ${module_target} "module_warning_groups_if_known")
+    if(warning_groups)
+      foreach(group ${warning_groups})
+        swift_compiler_knows_warning_group(known "${ALS_SWIFT_EXEC}" "${group}")
+        if(known)
+          list(APPEND module_swift_flags "-Werror" "${group}")
+        else()
+          message(STATUS "${module}: the compiler does not define the diagnostic group ${group}; not passing -Werror ${group}")
+        endif()
+      endforeach()
+    endif()
     set(deps, "")
     if (dependencies)
       foreach(dep_module ${dependencies})
@@ -339,7 +430,7 @@ function(add_swift_compiler_modules_library name)
         "-module-name" ${module} "-emit-module"
         "-emit-module-path" "${build_dir}/${module}.swiftmodule"
         "-parse-as-library" ${sources}
-        "-wmo" ${swift_compile_options}
+        "-wmo" ${swift_compile_options} ${module_caching_options} ${module_swift_flags}
         ${c_include_paths_args}
         # Generated swift modules.
         "-I" "${build_dir}"

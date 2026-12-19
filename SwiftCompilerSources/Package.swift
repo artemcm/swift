@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 //===--- Package.swift.in - SwiftCompiler SwiftPM package -----------------===//
 //
 // This source file is part of the Swift.org open source project
@@ -30,7 +30,7 @@ private extension Target {
     dependencies: [Dependency],
     path: String? = nil,
     sources: [String]? = nil,
-    swiftSettings: [SwiftSetting] = []) -> Target {
+    swiftSettings: [SwiftSetting] = [.swiftLanguageMode(.v5)]) -> Target {
       .target(
         name: name,
         dependencies: dependencies,
