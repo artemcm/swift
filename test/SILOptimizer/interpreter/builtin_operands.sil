@@ -1,0 +1,57 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/integer.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INTEGER
+// RUN: not %target-sil-opt -sil-interpreter %t/float.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FLOAT
+// RUN: not %target-sil-opt -sil-interpreter %t/assertion.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ASSERTION
+
+// The SIL parser and verifier accept a builtin with any number of operands,
+// and a function with the name of one the interpreter shims but another
+// signature. The interpreter stops at either, rather than read operands
+// that are not there, which crashed the compiler.
+
+// INTEGER:   error: cannot interpret program: builtin with 1 operand, which takes 2: `%1 = builtin "add_Int64"(%0 : $Builtin.Int64) : $Builtin.Int64`
+// FLOAT:     error: cannot interpret program: builtin with 1 operand, which takes 2: `%1 = builtin "fadd_FPIEEE64"(%0 : $Builtin.FPIEEE64) : $Builtin.FPIEEE64`
+// ASSERTION: error: cannot interpret program: _assertionFailure called with 1 argument, which takes 5
+
+//--- integer.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  %1 = builtin "add_Int64"(%0 : $Builtin.Int64) : $Builtin.Int64
+  return %1
+}
+
+//--- float.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x3FF0000000000000
+  %1 = builtin "fadd_FPIEEE64"(%0 : $Builtin.FPIEEE64) : $Builtin.FPIEEE64
+  %2 = builtin "fptosi_FPIEEE64_Int64"(%1 : $Builtin.FPIEEE64) : $Builtin.Int64
+  return %2
+}
+
+//--- assertion.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// _assertionFailure(_:_:file:line:flags:), declared with one parameter.
+sil @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString) -> Never
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = string_literal utf8 "oops"
+  %1 = builtin "ptrtoint_Word"(%0 : $Builtin.RawPointer) : $Builtin.Word
+  %2 = integer_literal $Builtin.Word, 4
+  %3 = integer_literal $Builtin.Int8, 2
+  %4 = struct $StaticString (%1 : $Builtin.Word, %2 : $Builtin.Word, %3 : $Builtin.Int8)
+  %5 = function_ref @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString) -> Never
+  %6 = apply %5(%4) : $@convention(thin) (StaticString) -> Never
+  unreachable
+}

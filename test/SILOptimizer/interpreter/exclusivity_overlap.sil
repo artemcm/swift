@@ -1,0 +1,70 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/first_field.sil > %t/first.out 2> %t/first.err
+// RUN: %FileCheck %s --check-prefix=CONFLICT < %t/first.err
+// RUN: %FileCheck %s --check-prefix=ABORT < %t/first.out
+// RUN: %target-sil-opt -sil-interpreter %t/second_field.sil -o /dev/null | %FileCheck %s --check-prefix=NO-CONFLICT
+
+// The runtime's exclusivity check compares start addresses: an access to a
+// struct's first field starts where the struct does and conflicts with an
+// access to the whole struct; one to a later field does not.
+
+// CONFLICT: error: interpreted program trapped: Simultaneous accesses
+// ABORT: exit status: 134
+// NO-CONFLICT: sil-interpreter: main returned 0
+
+//--- first_field.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S {
+  var x: Builtin.Int32
+  var y: Builtin.Int32
+}
+
+sil_global @g : $S = {
+  %0 = integer_literal $Builtin.Int32, 0
+  %initval = struct $S (%0, %0)
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @g : $*S
+  %1 = begin_access [modify] [dynamic] %0
+  %2 = struct_element_addr %0, #S.x
+  %3 = begin_access [modify] [dynamic] %2
+  end_access %3
+  end_access %1
+  %6 = integer_literal $Builtin.Int32, 0
+  %7 = struct $Int32 (%6)
+  return %7
+}
+
+//--- second_field.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S {
+  var x: Builtin.Int32
+  var y: Builtin.Int32
+}
+
+sil_global @g : $S = {
+  %0 = integer_literal $Builtin.Int32, 0
+  %initval = struct $S (%0, %0)
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @g : $*S
+  %1 = begin_access [modify] [dynamic] %0
+  %2 = struct_element_addr %0, #S.y
+  %3 = begin_access [modify] [dynamic] %2
+  end_access %3
+  end_access %1
+  %6 = integer_literal $Builtin.Int32, 0
+  %7 = struct $Int32 (%6)
+  return %7
+}

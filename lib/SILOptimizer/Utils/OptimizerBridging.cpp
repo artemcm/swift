@@ -256,6 +256,11 @@ SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
       .getTagIndex(element);
 }
 
+BridgedOwnedString BridgedPassContext::getEntryPointFunctionName() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return BridgedOwnedString(mod->getASTContext().getEntryPointFunctionName());
+}
+
 SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
   // llvm.trap lowers to an undefined instruction (SIGILL, 4) on x86, 32-bit
@@ -265,6 +270,11 @@ SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
                             target.isThumb() || target.isRISCV() ||
                             target.getArch() == llvm::Triple::systemz;
   return illegalInstruction ? 128 + 4 : 128 + 5;
+}
+
+void BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {
+  llvm::outs() << bytes.unbridged();
+  llvm::outs().flush();
 }
 
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {

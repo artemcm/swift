@@ -1,0 +1,436 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/checks.sil -o /dev/null | %FileCheck %s --check-prefix=CHECKS
+// RUN: not %target-sil-opt -sil-interpreter %t/fptoui_negative.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FPTOUI
+// RUN: not %target-sil-opt -sil-interpreter %t/fptoui_large.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FPTOUI-LARGE
+
+// The floating-point builtins at 32 bits, and those floats.sil leaves out:
+// remainder, square root, the conversions to and from unsigned integers and
+// between widths, rounding, and the remaining comparison predicates.
+// checks.sil compares the bits of every result with those IEEE 754 gives
+// (computed with Python's doubles, rounded once to 32 bits for Float) and
+// returns the checks that failed, bit N for the Nth. A conversion to an
+// unsigned integer that does not fit is undefined behaviour in LLVM, which
+// the interpreter traps on.
+
+// CHECKS:       sil-interpreter: main returned 0
+// FPTOUI:       error: interpreted program trapped: fptoui of -1.0, which does not fit in UInt32
+// FPTOUI-LARGE: error: interpreted program trapped: fptoui of 1.8446744073709552e+19, which does not fit in UInt64
+
+//--- checks.sil
+sil_stage canonical
+import Builtin
+
+// Returns `failed` with bit `check` set if `actual` is not `expected`.
+sil [ossa] @expect : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64 {
+bb0(%actual : $Builtin.Int64, %expected : $Builtin.Int64, %check : $Builtin.Int64, %failed : $Builtin.Int64):
+  %0 = builtin "cmp_ne_Int64"(%actual, %expected) : $Builtin.Int1
+  %1 = builtin "zext_Int1_Int64"(%0) : $Builtin.Int64
+  %2 = builtin "shl_Int64"(%1, %check) : $Builtin.Int64
+  %3 = builtin "or_Int64"(%failed, %2) : $Builtin.Int64
+  return %3
+}
+
+// Returns the checks that failed, bit N for the Nth; 0 if none did. Each
+// result is compared by its bits.
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %expect = function_ref @expect : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %none = integer_literal $Builtin.Int64, 0
+  %c0 = float_literal $Builtin.FPIEEE32, 0x3DCCCCCD
+  %c1 = float_literal $Builtin.FPIEEE32, 0x3E4CCCCD
+  %c2 = float_literal $Builtin.FPIEEE32, 0x3F800000
+  %c3 = float_literal $Builtin.FPIEEE32, 0x40400000
+  %c4 = float_literal $Builtin.FPIEEE32, 0x40F00000
+  %c5 = float_literal $Builtin.FPIEEE32, 0x40000000
+  %c6 = float_literal $Builtin.FPIEEE32, 0x3FC00000
+  %c7 = float_literal $Builtin.FPIEEE32, 0xC0200000
+  %c8 = float_literal $Builtin.FPIEEE32, 0x40200000
+  %c9 = float_literal $Builtin.FPIEEE32, 0xC02CCCCD
+  %c10 = integer_literal $Builtin.Int32, -7
+  %c11 = integer_literal $Builtin.Int32, -1
+  %c12 = float_literal $Builtin.FPIEEE32, 0xC0FCCCCD
+  %c13 = float_literal $Builtin.FPIEEE32, 0x4F6E6B28
+  %c14 = float_literal $Builtin.FPIEEE64, 0x3FB999999999999A
+  %c15 = float_literal $Builtin.FPIEEE32, 0x7FC00000
+  %c16 = float_literal $Builtin.FPIEEE64, 0xC01E000000000000
+  %c17 = float_literal $Builtin.FPIEEE64, 0x4000000000000000
+  %c18 = integer_literal $Builtin.Int64, -1
+  %c19 = float_literal $Builtin.FPIEEE64, 0x43E158E460913D00
+  %c20 = float_literal $Builtin.FPIEEE64, 0xC007333333333333
+  %c21 = float_literal $Builtin.FPIEEE64, 0xBFE0000000000000
+  %c22 = float_literal $Builtin.FPIEEE64, 0x400C000000000000
+  %c23 = float_literal $Builtin.FPIEEE64, 0xBFE6666666666666
+  %c24 = float_literal $Builtin.FPIEEE64, 0x3FE0000000000000
+  %c25 = float_literal $Builtin.FPIEEE64, 0x7FF8000000000000
+  %c26 = float_literal $Builtin.FPIEEE64, 0x3FF0000000000000
+
+  // fadd_FPIEEE32(0.10000000149011612, 0.20000000298023224) is 0.30000001192092896
+  %r0 = builtin "fadd_FPIEEE32"(%c0, %c1) : $Builtin.FPIEEE32
+  %b0 = builtin "bitcast_FPIEEE32_Int32"(%r0) : $Builtin.Int32
+  %x0 = builtin "zext_Int32_Int64"(%b0) : $Builtin.Int64
+  %e0 = integer_literal $Builtin.Int64, 1050253722
+  %n0 = integer_literal $Builtin.Int64, 0
+  %f0 = apply %expect(%x0, %e0, %n0, %none) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fsub_FPIEEE32(1.0, 0.10000000149011612) is 0.8999999761581421
+  %r1 = builtin "fsub_FPIEEE32"(%c2, %c0) : $Builtin.FPIEEE32
+  %b1 = builtin "bitcast_FPIEEE32_Int32"(%r1) : $Builtin.Int32
+  %x1 = builtin "zext_Int32_Int64"(%b1) : $Builtin.Int64
+  %e1 = integer_literal $Builtin.Int64, 1063675494
+  %n1 = integer_literal $Builtin.Int64, 1
+  %f1 = apply %expect(%x1, %e1, %n1, %f0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fmul_FPIEEE32(0.10000000149011612, 3.0) is 0.30000001192092896
+  %r2 = builtin "fmul_FPIEEE32"(%c0, %c3) : $Builtin.FPIEEE32
+  %b2 = builtin "bitcast_FPIEEE32_Int32"(%r2) : $Builtin.Int32
+  %x2 = builtin "zext_Int32_Int64"(%b2) : $Builtin.Int64
+  %e2 = integer_literal $Builtin.Int64, 1050253722
+  %n2 = integer_literal $Builtin.Int64, 2
+  %f2 = apply %expect(%x2, %e2, %n2, %f1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fdiv_FPIEEE32(1.0, 3.0) is 0.3333333432674408
+  %r3 = builtin "fdiv_FPIEEE32"(%c2, %c3) : $Builtin.FPIEEE32
+  %b3 = builtin "bitcast_FPIEEE32_Int32"(%r3) : $Builtin.Int32
+  %x3 = builtin "zext_Int32_Int64"(%b3) : $Builtin.Int64
+  %e3 = integer_literal $Builtin.Int64, 1051372203
+  %n3 = integer_literal $Builtin.Int64, 3
+  %f3 = apply %expect(%x3, %e3, %n3, %f2) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // frem_FPIEEE32(7.5, 2.0) is 1.5
+  %r4 = builtin "frem_FPIEEE32"(%c4, %c5) : $Builtin.FPIEEE32
+  %b4 = builtin "bitcast_FPIEEE32_Int32"(%r4) : $Builtin.Int32
+  %x4 = builtin "zext_Int32_Int64"(%b4) : $Builtin.Int64
+  %e4 = integer_literal $Builtin.Int64, 1069547520
+  %n4 = integer_literal $Builtin.Int64, 4
+  %f4 = apply %expect(%x4, %e4, %n4, %f3) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fneg_FPIEEE32(1.5) is -1.5
+  %r5 = builtin "fneg_FPIEEE32"(%c6) : $Builtin.FPIEEE32
+  %b5 = builtin "bitcast_FPIEEE32_Int32"(%r5) : $Builtin.Int32
+  %x5 = builtin "zext_Int32_Int64"(%b5) : $Builtin.Int64
+  %e5 = integer_literal $Builtin.Int64, 3217031168
+  %n5 = integer_literal $Builtin.Int64, 5
+  %f5 = apply %expect(%x5, %e5, %n5, %f4) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_fabs_FPIEEE32(-2.5) is 2.5
+  %r6 = builtin "int_fabs_FPIEEE32"(%c7) : $Builtin.FPIEEE32
+  %b6 = builtin "bitcast_FPIEEE32_Int32"(%r6) : $Builtin.Int32
+  %x6 = builtin "zext_Int32_Int64"(%b6) : $Builtin.Int64
+  %e6 = integer_literal $Builtin.Int64, 1075838976
+  %n6 = integer_literal $Builtin.Int64, 6
+  %f6 = apply %expect(%x6, %e6, %n6, %f5) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_sqrt_FPIEEE32(2.0) is 1.4142135381698608
+  %r7 = builtin "int_sqrt_FPIEEE32"(%c5) : $Builtin.FPIEEE32
+  %b7 = builtin "bitcast_FPIEEE32_Int32"(%r7) : $Builtin.Int32
+  %x7 = builtin "zext_Int32_Int64"(%b7) : $Builtin.Int64
+  %e7 = integer_literal $Builtin.Int64, 1068827891
+  %n7 = integer_literal $Builtin.Int64, 7
+  %f7 = apply %expect(%x7, %e7, %n7, %f6) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_round_FPIEEE32(2.5) is 3.0
+  %r8 = builtin "int_round_FPIEEE32"(%c8) : $Builtin.FPIEEE32
+  %b8 = builtin "bitcast_FPIEEE32_Int32"(%r8) : $Builtin.Int32
+  %x8 = builtin "zext_Int32_Int64"(%b8) : $Builtin.Int64
+  %e8 = integer_literal $Builtin.Int64, 1077936128
+  %n8 = integer_literal $Builtin.Int64, 8
+  %f8 = apply %expect(%x8, %e8, %n8, %f7) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_round_FPIEEE32(-2.5) is -3.0
+  %r9 = builtin "int_round_FPIEEE32"(%c7) : $Builtin.FPIEEE32
+  %b9 = builtin "bitcast_FPIEEE32_Int32"(%r9) : $Builtin.Int32
+  %x9 = builtin "zext_Int32_Int64"(%b9) : $Builtin.Int64
+  %e9 = integer_literal $Builtin.Int64, 3225419776
+  %n9 = integer_literal $Builtin.Int64, 9
+  %f9 = apply %expect(%x9, %e9, %n9, %f8) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_rint_FPIEEE32(2.5) is 2.0
+  %r10 = builtin "int_rint_FPIEEE32"(%c8) : $Builtin.FPIEEE32
+  %b10 = builtin "bitcast_FPIEEE32_Int32"(%r10) : $Builtin.Int32
+  %x10 = builtin "zext_Int32_Int64"(%b10) : $Builtin.Int64
+  %e10 = integer_literal $Builtin.Int64, 1073741824
+  %n10 = integer_literal $Builtin.Int64, 10
+  %f10 = apply %expect(%x10, %e10, %n10, %f9) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_trunc_FPIEEE32(-2.700000047683716) is -2.0
+  %r11 = builtin "int_trunc_FPIEEE32"(%c9) : $Builtin.FPIEEE32
+  %b11 = builtin "bitcast_FPIEEE32_Int32"(%r11) : $Builtin.Int32
+  %x11 = builtin "zext_Int32_Int64"(%b11) : $Builtin.Int64
+  %e11 = integer_literal $Builtin.Int64, 3221225472
+  %n11 = integer_literal $Builtin.Int64, 11
+  %f11 = apply %expect(%x11, %e11, %n11, %f10) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_ceil_FPIEEE32(-2.5) is -2.0
+  %r12 = builtin "int_ceil_FPIEEE32"(%c7) : $Builtin.FPIEEE32
+  %b12 = builtin "bitcast_FPIEEE32_Int32"(%r12) : $Builtin.Int32
+  %x12 = builtin "zext_Int32_Int64"(%b12) : $Builtin.Int64
+  %e12 = integer_literal $Builtin.Int64, 3221225472
+  %n12 = integer_literal $Builtin.Int64, 12
+  %f12 = apply %expect(%x12, %e12, %n12, %f11) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_floor_FPIEEE32(-2.5) is -3.0
+  %r13 = builtin "int_floor_FPIEEE32"(%c7) : $Builtin.FPIEEE32
+  %b13 = builtin "bitcast_FPIEEE32_Int32"(%r13) : $Builtin.Int32
+  %x13 = builtin "zext_Int32_Int64"(%b13) : $Builtin.Int64
+  %e13 = integer_literal $Builtin.Int64, 3225419776
+  %n13 = integer_literal $Builtin.Int64, 13
+  %f13 = apply %expect(%x13, %e13, %n13, %f12) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // sitofp_Int32_FPIEEE32(-7) is -7.0
+  %r14 = builtin "sitofp_Int32_FPIEEE32"(%c10) : $Builtin.FPIEEE32
+  %b14 = builtin "bitcast_FPIEEE32_Int32"(%r14) : $Builtin.Int32
+  %x14 = builtin "zext_Int32_Int64"(%b14) : $Builtin.Int64
+  %e14 = integer_literal $Builtin.Int64, 3235905536
+  %n14 = integer_literal $Builtin.Int64, 14
+  %f14 = apply %expect(%x14, %e14, %n14, %f13) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // uitofp_Int32_FPIEEE32(4294967295) is 4294967296.0
+  %r15 = builtin "uitofp_Int32_FPIEEE32"(%c11) : $Builtin.FPIEEE32
+  %b15 = builtin "bitcast_FPIEEE32_Int32"(%r15) : $Builtin.Int32
+  %x15 = builtin "zext_Int32_Int64"(%b15) : $Builtin.Int64
+  %e15 = integer_literal $Builtin.Int64, 1333788672
+  %n15 = integer_literal $Builtin.Int64, 15
+  %f15 = apply %expect(%x15, %e15, %n15, %f14) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fptosi_FPIEEE32_Int32(-7.900000095367432) is -7
+  %r16 = builtin "fptosi_FPIEEE32_Int32"(%c12) : $Builtin.Int32
+  %x16 = builtin "zext_Int32_Int64"(%r16) : $Builtin.Int64
+  %e16 = integer_literal $Builtin.Int64, 4294967289
+  %n16 = integer_literal $Builtin.Int64, 16
+  %f16 = apply %expect(%x16, %e16, %n16, %f15) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fptoui_FPIEEE32_Int32(4000000000.0) is 4000000000
+  %r17 = builtin "fptoui_FPIEEE32_Int32"(%c13) : $Builtin.Int32
+  %x17 = builtin "zext_Int32_Int64"(%r17) : $Builtin.Int64
+  %e17 = integer_literal $Builtin.Int64, 4000000000
+  %n17 = integer_literal $Builtin.Int64, 17
+  %f17 = apply %expect(%x17, %e17, %n17, %f16) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fpext_FPIEEE32_FPIEEE64(0.10000000149011612) is 0.10000000149011612
+  %r18 = builtin "fpext_FPIEEE32_FPIEEE64"(%c0) : $Builtin.FPIEEE64
+  %x18 = builtin "bitcast_FPIEEE64_Int64"(%r18) : $Builtin.Int64
+  %e18 = integer_literal $Builtin.Int64, 4591870180174331904
+  %n18 = integer_literal $Builtin.Int64, 18
+  %f18 = apply %expect(%x18, %e18, %n18, %f17) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fptrunc_FPIEEE64_FPIEEE32(0.1) is 0.10000000149011612
+  %r19 = builtin "fptrunc_FPIEEE64_FPIEEE32"(%c14) : $Builtin.FPIEEE32
+  %b19 = builtin "bitcast_FPIEEE32_Int32"(%r19) : $Builtin.Int32
+  %x19 = builtin "zext_Int32_Int64"(%b19) : $Builtin.Int64
+  %e19 = integer_literal $Builtin.Int64, 1036831949
+  %n19 = integer_literal $Builtin.Int64, 19
+  %f19 = apply %expect(%x19, %e19, %n19, %f18) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_olt_FPIEEE32(1.0, 2.0) is 1
+  %r20 = builtin "fcmp_olt_FPIEEE32"(%c2, %c5) : $Builtin.Int1
+  %x20 = builtin "zext_Int1_Int64"(%r20) : $Builtin.Int64
+  %e20 = integer_literal $Builtin.Int64, 1
+  %n20 = integer_literal $Builtin.Int64, 20
+  %f20 = apply %expect(%x20, %e20, %n20, %f19) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_uno_FPIEEE32(nan, 1.0) is 1
+  %r21 = builtin "fcmp_uno_FPIEEE32"(%c15, %c2) : $Builtin.Int1
+  %x21 = builtin "zext_Int1_Int64"(%r21) : $Builtin.Int64
+  %e21 = integer_literal $Builtin.Int64, 1
+  %n21 = integer_literal $Builtin.Int64, 21
+  %f21 = apply %expect(%x21, %e21, %n21, %f20) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // frem_FPIEEE64(-7.5, 2.0) is -1.5
+  %r22 = builtin "frem_FPIEEE64"(%c16, %c17) : $Builtin.FPIEEE64
+  %x22 = builtin "bitcast_FPIEEE64_Int64"(%r22) : $Builtin.Int64
+  %e22 = integer_literal $Builtin.Int64, -4613937818241073152
+  %n22 = integer_literal $Builtin.Int64, 22
+  %f22 = apply %expect(%x22, %e22, %n22, %f21) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_sqrt_FPIEEE64(2.0) is 1.4142135623730951
+  %r23 = builtin "int_sqrt_FPIEEE64"(%c17) : $Builtin.FPIEEE64
+  %x23 = builtin "bitcast_FPIEEE64_Int64"(%r23) : $Builtin.Int64
+  %e23 = integer_literal $Builtin.Int64, 4609047870845172685
+  %n23 = integer_literal $Builtin.Int64, 23
+  %f23 = apply %expect(%x23, %e23, %n23, %f22) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // uitofp_Int64_FPIEEE64(18446744073709551615) is 1.8446744073709552e+19
+  %r24 = builtin "uitofp_Int64_FPIEEE64"(%c18) : $Builtin.FPIEEE64
+  %x24 = builtin "bitcast_FPIEEE64_Int64"(%r24) : $Builtin.Int64
+  %e24 = integer_literal $Builtin.Int64, 4895412794951729152
+  %n24 = integer_literal $Builtin.Int64, 24
+  %f24 = apply %expect(%x24, %e24, %n24, %f23) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // sitofp_Int64_FPIEEE64(-1) is -1.0
+  %r25 = builtin "sitofp_Int64_FPIEEE64"(%c18) : $Builtin.FPIEEE64
+  %x25 = builtin "bitcast_FPIEEE64_Int64"(%r25) : $Builtin.Int64
+  %e25 = integer_literal $Builtin.Int64, -4616189618054758400
+  %n25 = integer_literal $Builtin.Int64, 25
+  %f25 = apply %expect(%x25, %e25, %n25, %f24) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fptoui_FPIEEE64_Int64(1e+19) is 10000000000000000000
+  %r26 = builtin "fptoui_FPIEEE64_Int64"(%c19) : $Builtin.Int64
+  %x26 = builtin "or_Int64"(%r26, %none) : $Builtin.Int64
+  %e26 = integer_literal $Builtin.Int64, -8446744073709551616
+  %n26 = integer_literal $Builtin.Int64, 26
+  %f26 = apply %expect(%x26, %e26, %n26, %f25) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fptosi_FPIEEE64_Int64(-2.9) is -2
+  %r27 = builtin "fptosi_FPIEEE64_Int64"(%c20) : $Builtin.Int64
+  %x27 = builtin "or_Int64"(%r27, %none) : $Builtin.Int64
+  %e27 = integer_literal $Builtin.Int64, -2
+  %n27 = integer_literal $Builtin.Int64, 27
+  %f27 = apply %expect(%x27, %e27, %n27, %f26) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_round_FPIEEE64(-0.5) is -1.0
+  %r28 = builtin "int_round_FPIEEE64"(%c21) : $Builtin.FPIEEE64
+  %x28 = builtin "bitcast_FPIEEE64_Int64"(%r28) : $Builtin.Int64
+  %e28 = integer_literal $Builtin.Int64, -4616189618054758400
+  %n28 = integer_literal $Builtin.Int64, 28
+  %f28 = apply %expect(%x28, %e28, %n28, %f27) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_rint_FPIEEE64(3.5) is 4.0
+  %r29 = builtin "int_rint_FPIEEE64"(%c22) : $Builtin.FPIEEE64
+  %x29 = builtin "bitcast_FPIEEE64_Int64"(%r29) : $Builtin.Int64
+  %e29 = integer_literal $Builtin.Int64, 4616189618054758400
+  %n29 = integer_literal $Builtin.Int64, 29
+  %f29 = apply %expect(%x29, %e29, %n29, %f28) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_rint_FPIEEE64(-0.5) is -0.0
+  %r30 = builtin "int_rint_FPIEEE64"(%c21) : $Builtin.FPIEEE64
+  %x30 = builtin "bitcast_FPIEEE64_Int64"(%r30) : $Builtin.Int64
+  %e30 = integer_literal $Builtin.Int64, -9223372036854775808
+  %n30 = integer_literal $Builtin.Int64, 30
+  %f30 = apply %expect(%x30, %e30, %n30, %f29) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_trunc_FPIEEE64(-0.7) is -0.0
+  %r31 = builtin "int_trunc_FPIEEE64"(%c23) : $Builtin.FPIEEE64
+  %x31 = builtin "bitcast_FPIEEE64_Int64"(%r31) : $Builtin.Int64
+  %e31 = integer_literal $Builtin.Int64, -9223372036854775808
+  %n31 = integer_literal $Builtin.Int64, 31
+  %f31 = apply %expect(%x31, %e31, %n31, %f30) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_ceil_FPIEEE64(-0.5) is -0.0
+  %r32 = builtin "int_ceil_FPIEEE64"(%c21) : $Builtin.FPIEEE64
+  %x32 = builtin "bitcast_FPIEEE64_Int64"(%r32) : $Builtin.Int64
+  %e32 = integer_literal $Builtin.Int64, -9223372036854775808
+  %n32 = integer_literal $Builtin.Int64, 32
+  %f32 = apply %expect(%x32, %e32, %n32, %f31) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // int_floor_FPIEEE64(0.5) is 0.0
+  %r33 = builtin "int_floor_FPIEEE64"(%c24) : $Builtin.FPIEEE64
+  %x33 = builtin "bitcast_FPIEEE64_Int64"(%r33) : $Builtin.Int64
+  %e33 = integer_literal $Builtin.Int64, 0
+  %n33 = integer_literal $Builtin.Int64, 33
+  %f33 = apply %expect(%x33, %e33, %n33, %f32) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ogt_FPIEEE64(nan, 1.0) is 0
+  %r34 = builtin "fcmp_ogt_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x34 = builtin "zext_Int1_Int64"(%r34) : $Builtin.Int64
+  %e34 = integer_literal $Builtin.Int64, 0
+  %n34 = integer_literal $Builtin.Int64, 34
+  %f34 = apply %expect(%x34, %e34, %n34, %f33) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ugt_FPIEEE64(nan, 1.0) is 1
+  %r35 = builtin "fcmp_ugt_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x35 = builtin "zext_Int1_Int64"(%r35) : $Builtin.Int64
+  %e35 = integer_literal $Builtin.Int64, 1
+  %n35 = integer_literal $Builtin.Int64, 35
+  %f35 = apply %expect(%x35, %e35, %n35, %f34) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ugt_FPIEEE64(2.0, 1.0) is 1
+  %r36 = builtin "fcmp_ugt_FPIEEE64"(%c17, %c26) : $Builtin.Int1
+  %x36 = builtin "zext_Int1_Int64"(%r36) : $Builtin.Int64
+  %e36 = integer_literal $Builtin.Int64, 1
+  %n36 = integer_literal $Builtin.Int64, 36
+  %f36 = apply %expect(%x36, %e36, %n36, %f35) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_oge_FPIEEE64(1.0, 1.0) is 1
+  %r37 = builtin "fcmp_oge_FPIEEE64"(%c26, %c26) : $Builtin.Int1
+  %x37 = builtin "zext_Int1_Int64"(%r37) : $Builtin.Int64
+  %e37 = integer_literal $Builtin.Int64, 1
+  %n37 = integer_literal $Builtin.Int64, 37
+  %f37 = apply %expect(%x37, %e37, %n37, %f36) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_uge_FPIEEE64(nan, 1.0) is 1
+  %r38 = builtin "fcmp_uge_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x38 = builtin "zext_Int1_Int64"(%r38) : $Builtin.Int64
+  %e38 = integer_literal $Builtin.Int64, 1
+  %n38 = integer_literal $Builtin.Int64, 38
+  %f38 = apply %expect(%x38, %e38, %n38, %f37) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ole_FPIEEE64(2.0, 1.0) is 0
+  %r39 = builtin "fcmp_ole_FPIEEE64"(%c17, %c26) : $Builtin.Int1
+  %x39 = builtin "zext_Int1_Int64"(%r39) : $Builtin.Int64
+  %e39 = integer_literal $Builtin.Int64, 0
+  %n39 = integer_literal $Builtin.Int64, 39
+  %f39 = apply %expect(%x39, %e39, %n39, %f38) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ule_FPIEEE64(nan, 1.0) is 1
+  %r40 = builtin "fcmp_ule_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x40 = builtin "zext_Int1_Int64"(%r40) : $Builtin.Int64
+  %e40 = integer_literal $Builtin.Int64, 1
+  %n40 = integer_literal $Builtin.Int64, 40
+  %f40 = apply %expect(%x40, %e40, %n40, %f39) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_one_FPIEEE64(1.0, 2.0) is 1
+  %r41 = builtin "fcmp_one_FPIEEE64"(%c26, %c17) : $Builtin.Int1
+  %x41 = builtin "zext_Int1_Int64"(%r41) : $Builtin.Int64
+  %e41 = integer_literal $Builtin.Int64, 1
+  %n41 = integer_literal $Builtin.Int64, 41
+  %f41 = apply %expect(%x41, %e41, %n41, %f40) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_one_FPIEEE64(nan, 1.0) is 0
+  %r42 = builtin "fcmp_one_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x42 = builtin "zext_Int1_Int64"(%r42) : $Builtin.Int64
+  %e42 = integer_literal $Builtin.Int64, 0
+  %n42 = integer_literal $Builtin.Int64, 42
+  %f42 = apply %expect(%x42, %e42, %n42, %f41) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ueq_FPIEEE64(nan, 1.0) is 1
+  %r43 = builtin "fcmp_ueq_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x43 = builtin "zext_Int1_Int64"(%r43) : $Builtin.Int64
+  %e43 = integer_literal $Builtin.Int64, 1
+  %n43 = integer_literal $Builtin.Int64, 43
+  %f43 = apply %expect(%x43, %e43, %n43, %f42) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ueq_FPIEEE64(1.0, 2.0) is 0
+  %r44 = builtin "fcmp_ueq_FPIEEE64"(%c26, %c17) : $Builtin.Int1
+  %x44 = builtin "zext_Int1_Int64"(%r44) : $Builtin.Int64
+  %e44 = integer_literal $Builtin.Int64, 0
+  %n44 = integer_literal $Builtin.Int64, 44
+  %f44 = apply %expect(%x44, %e44, %n44, %f43) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ord_FPIEEE64(1.0, 2.0) is 1
+  %r45 = builtin "fcmp_ord_FPIEEE64"(%c26, %c17) : $Builtin.Int1
+  %x45 = builtin "zext_Int1_Int64"(%r45) : $Builtin.Int64
+  %e45 = integer_literal $Builtin.Int64, 1
+  %n45 = integer_literal $Builtin.Int64, 45
+  %f45 = apply %expect(%x45, %e45, %n45, %f44) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // fcmp_ord_FPIEEE64(nan, 1.0) is 0
+  %r46 = builtin "fcmp_ord_FPIEEE64"(%c25, %c26) : $Builtin.Int1
+  %x46 = builtin "zext_Int1_Int64"(%r46) : $Builtin.Int64
+  %e46 = integer_literal $Builtin.Int64, 0
+  %n46 = integer_literal $Builtin.Int64, 46
+  %f46 = apply %expect(%x46, %e46, %n46, %f45) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  return %f46
+}
+
+//--- fptoui_negative.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE32, 0xBF800000 // -1.0
+  %1 = builtin "fptoui_FPIEEE32_Int32"(%0) : $Builtin.Int32
+  return %1
+}
+
+//--- fptoui_large.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x43F0000000000000 // 2^64
+  %1 = builtin "fptoui_FPIEEE64_Int64"(%0) : $Builtin.Int64
+  return %1
+}

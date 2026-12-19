@@ -1,0 +1,70 @@
+// RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+
+// Frames have a slot for every value of their function, so deep recursion in
+// a function with many values takes memory long before the frame limit. The
+// values all frames hold are limited too: @deep has 42, so the run stops
+// after about 190,000 frames, well short of the frame limit of 500,000.
+
+// CHECK:     error: cannot interpret program: frames hold more than 8000000 values
+// CHECK-COUNT-8: note: in @deep
+// CHECK:     note: ... {{[0-9]+}} more frames
+// CHECK:     note: in @deep
+// CHECK:     note: in @main
+// CHECK-NOT: note:
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @deep : $@convention(thin) () -> () {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  %1 = integer_literal $Builtin.Int64, 1
+  %2 = integer_literal $Builtin.Int64, 2
+  %3 = integer_literal $Builtin.Int64, 3
+  %4 = integer_literal $Builtin.Int64, 4
+  %5 = integer_literal $Builtin.Int64, 5
+  %6 = integer_literal $Builtin.Int64, 6
+  %7 = integer_literal $Builtin.Int64, 7
+  %8 = integer_literal $Builtin.Int64, 8
+  %9 = integer_literal $Builtin.Int64, 9
+  %10 = integer_literal $Builtin.Int64, 10
+  %11 = integer_literal $Builtin.Int64, 11
+  %12 = integer_literal $Builtin.Int64, 12
+  %13 = integer_literal $Builtin.Int64, 13
+  %14 = integer_literal $Builtin.Int64, 14
+  %15 = integer_literal $Builtin.Int64, 15
+  %16 = integer_literal $Builtin.Int64, 16
+  %17 = integer_literal $Builtin.Int64, 17
+  %18 = integer_literal $Builtin.Int64, 18
+  %19 = integer_literal $Builtin.Int64, 19
+  %20 = integer_literal $Builtin.Int64, 20
+  %21 = integer_literal $Builtin.Int64, 21
+  %22 = integer_literal $Builtin.Int64, 22
+  %23 = integer_literal $Builtin.Int64, 23
+  %24 = integer_literal $Builtin.Int64, 24
+  %25 = integer_literal $Builtin.Int64, 25
+  %26 = integer_literal $Builtin.Int64, 26
+  %27 = integer_literal $Builtin.Int64, 27
+  %28 = integer_literal $Builtin.Int64, 28
+  %29 = integer_literal $Builtin.Int64, 29
+  %30 = integer_literal $Builtin.Int64, 30
+  %31 = integer_literal $Builtin.Int64, 31
+  %32 = integer_literal $Builtin.Int64, 32
+  %33 = integer_literal $Builtin.Int64, 33
+  %34 = integer_literal $Builtin.Int64, 34
+  %35 = integer_literal $Builtin.Int64, 35
+  %36 = integer_literal $Builtin.Int64, 36
+  %37 = integer_literal $Builtin.Int64, 37
+  %38 = function_ref @deep : $@convention(thin) () -> ()
+  %39 = apply %38() : $@convention(thin) () -> ()
+  %40 = tuple ()
+  return %40
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @deep : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %2 = integer_literal $Builtin.Int32, 0
+  return %2
+}

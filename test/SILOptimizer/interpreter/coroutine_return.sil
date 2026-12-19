@@ -1,0 +1,61 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/no_yield.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NO-YIELD
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/aborted.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ABORTED
+
+// A coroutine that returns where it must yield, or where it must unwind
+// after abort_apply, stops the run at its `return`, with the coroutine's
+// frame in the backtrace. (The verifier rejects both coroutines, so the
+// programs run with -sil-verify-none.)
+
+//--- no_yield.sil
+sil_stage canonical
+import Builtin
+
+// NO-YIELD:     no_yield.sil:[[@LINE+7]]:3: error: cannot interpret program: a coroutine returned without yielding
+// NO-YIELD:     no_yield.sil:[[@LINE+6]]:3: note: in @noYield
+// NO-YIELD:     note: in @main
+// NO-YIELD-NOT: note:
+sil [ossa] @noYield : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = tuple ()
+  return %0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @noYield : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2) = begin_apply %0() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  end_apply %2 as $()
+  return %1
+}
+
+//--- aborted.sil
+sil_stage canonical
+import Builtin
+
+// ABORTED:     aborted.sil:[[@LINE+15]]:3: error: cannot interpret program: an aborted coroutine returned instead of unwinding
+// ABORTED:     aborted.sil:[[@LINE+14]]:3: note: in @returnsOnUnwind
+// ABORTED:     note: in @main
+// ABORTED-NOT: note:
+sil [ossa] @returnsOnUnwind : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0 : $Builtin.Int64, resume bb1, unwind bb2
+
+bb1:
+  %2 = tuple ()
+  return %2
+
+bb2:
+  %4 = tuple ()
+  return %4
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @returnsOnUnwind : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2) = begin_apply %0() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  abort_apply %2
+  return %1
+}

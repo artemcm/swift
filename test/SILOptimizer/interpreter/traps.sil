@@ -1,0 +1,210 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/overflow.sil -o /dev/null > %t/overflow.out 2> %t/overflow.err
+// RUN: %FileCheck %s --check-prefix=OVERFLOW < %t/overflow.err
+// RUN: not %target-sil-opt -sil-interpreter %t/divide.sil -o /dev/null > %t/divide.out 2> %t/divide.err
+// RUN: %FileCheck %s --check-prefix=DIVIDE < %t/divide.err
+// RUN: not %target-sil-opt -sil-interpreter %t/nobody.sil -o /dev/null > %t/nobody.out 2> %t/nobody.err
+// RUN: %FileCheck %s --check-prefix=NOBODY < %t/nobody.err
+// RUN: not %target-sil-opt -sil-interpreter %t/recursion.sil -o /dev/null > %t/recursion.out 2> %t/recursion.err
+// RUN: %FileCheck %s --check-prefix=RECURSION < %t/recursion.err
+// RUN: not %target-sil-opt -sil-interpreter %t/unsupported.sil -o /dev/null > %t/unsupported.out 2> %t/unsupported.err
+// RUN: %FileCheck %s --check-prefix=NOHANDLER < %t/unsupported.err
+// RUN: not %target-sil-opt -sil-interpreter %t/raw.sil -o /dev/null > %t/raw.out 2> %t/raw.err
+// RUN: %FileCheck %s --check-prefix=RAW < %t/raw.err
+// RUN: not %target-sil-opt -sil-interpreter %t/lowered.sil -o /dev/null > %t/lowered.out 2> %t/lowered.err
+// RUN: %FileCheck %s --check-prefix=LOWERED < %t/lowered.err
+// RUN: not %target-sil-opt -sil-interpreter %t/argc.sil -o /dev/null > %t/argc.out 2> %t/argc.err
+// RUN: %FileCheck %s --check-prefix=ARGC < %t/argc.err
+// RUN: not %target-sil-opt -sil-interpreter %t/fptosi.sil -o /dev/null > %t/fptosi.out 2> %t/fptosi.err
+// RUN: %FileCheck %s --check-prefix=FPTOSI < %t/fptosi.err
+// RUN: %FileCheck %s --check-prefix=OVERFLOW-OUT < %t/overflow.out
+
+// Every way the SIL interpreter stops before main returns. A trap of the
+// program (overflow, division by zero) is "interpreted program trapped"; a
+// construct the interpreter cannot run, or a limit, is "cannot interpret
+// program". Either is an error at the instruction, then a note per frame of
+// the interpreted stack, innermost first; deep stacks elide their middle.
+// What the program wrote before the trap stays on stdout.
+
+//--- overflow.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// OVERFLOW-OUT:     A
+// OVERFLOW-OUT-NOT: main returned
+// OVERFLOW:     overflow.sil:[[@LINE+11]]:{{[0-9]+}}: error: interpreted program trapped: arithmetic overflow
+// OVERFLOW:     overflow.sil:[[@LINE+10]]:{{[0-9]+}}: note: in @increment
+// OVERFLOW:     overflow.sil:[[@LINE+24]]:{{[0-9]+}}: note: in @main
+// OVERFLOW-NOT: note:
+sil [ossa] @increment : $@convention(thin) (Builtin.Int8) -> Builtin.Int8 {
+bb0(%0 : $Builtin.Int8):
+  %1 = integer_literal $Builtin.Int8, 1
+  %2 = integer_literal $Builtin.Int1, -1
+  %3 = builtin "sadd_with_overflow_Int8"(%0, %1, %2) : $(Builtin.Int8, Builtin.Int1)
+  %4 = tuple_extract %3, 0
+  %5 = tuple_extract %3, 1
+  cond_fail %5, "arithmetic overflow"
+  return %4
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %a = integer_literal $Builtin.Int32, 65
+  %ai = struct $Int32 (%a)
+  %p = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %n = integer_literal $Builtin.Int32, 10
+  %ni = struct $Int32 (%n)
+  %0 = apply %p(%ai) : $@convention(c) (Int32) -> Int32
+  %1 = apply %p(%ni) : $@convention(c) (Int32) -> Int32
+  %max = integer_literal $Builtin.Int8, 127
+  %f = function_ref @increment : $@convention(thin) (Builtin.Int8) -> Builtin.Int8
+  %2 = apply %f(%max) : $@convention(thin) (Builtin.Int8) -> Builtin.Int8
+  %3 = integer_literal $Builtin.Int32, 0
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- divide.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// DIVIDE: divide.sil:[[@LINE+6]]:{{[0-9]+}}: error: interpreted program trapped: division by zero
+// DIVIDE: divide.sil:[[@LINE+5]]:{{[0-9]+}}: note: in @main
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 1
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = builtin "sdiv_Int32"(%0, %1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- nobody.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// NOBODY: nobody.sil:[[@LINE+7]]:{{[0-9]+}}: error: cannot interpret program: no SIL body for @external_function, and no shim
+// NOBODY: note: in @main
+sil @external_function : $@convention(thin) () -> ()
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = function_ref @external_function : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- recursion.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// Unbounded recursion stops at the frame limit, on the interpreter's own
+// stack, without exhausting the host stack.
+// RECURSION:     error: cannot interpret program: frame limit of 500000 reached
+// RECURSION-COUNT-8: note: in @forever
+// RECURSION:     note: ... 499990 more frames
+// RECURSION:     note: in @forever
+// RECURSION:     note: in @main
+// RECURSION-NOT: note:
+sil [ossa] @forever : $@convention(thin) () -> () {
+bb0:
+  %0 = function_ref @forever : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %2 = tuple ()
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = function_ref @forever : $@convention(thin) () -> ()
+  %1 = apply %0() : $@convention(thin) () -> ()
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- unsupported.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// An instruction without a handler stops the run when it is reached, naming
+// it. Boxes are L2.
+// NOHANDLER: error: cannot interpret program: instruction not implemented: `%{{[0-9]+}} = alloc_box ${ var Int }`
+// NOHANDLER: note: in @main
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %1 = alloc_box ${ var Int }
+  destroy_value %1
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- raw.sil
+sil_stage raw
+import Builtin
+import Swift
+
+// RAW: error: cannot interpret program: function @main is raw SIL; the interpreter runs SIL after the mandatory pipeline
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Int32 (%0)
+  return %1
+}
+
+//--- lowered.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// LOWERED: error: cannot interpret program: function @main is not in OSSA; the interpreter runs SIL before ownership lowering
+sil @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Int32 (%0)
+  return %1
+}
+
+//--- argc.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// main's arguments pass through, but reading one traps.
+// ARGC: error: cannot interpret program: extract of field 0 from <argument 0 of main>
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %2 = struct_extract %0, #Int32._value
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- fptosi.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// fptosi of a value that does not fit is undefined in LLVM (poison); the
+// interpreter traps instead of choosing a value. (Swift's conversions check
+// the range before they reach the builtin.)
+// FPTOSI: error: interpreted program trapped: fptosi of 1e+300, which does not fit in Int64
+// FPTOSI: note: in @main
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x7E37E43C8800759C
+  %1 = builtin "fptosi_FPIEEE64_Int64"(%0) : $Builtin.Int64
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}

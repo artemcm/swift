@@ -1,0 +1,69 @@
+// RUN: %empty-directory(%t)
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter %s -o /dev/null > %t/out 2> %t/err
+// RUN: %FileCheck %s < %t/err
+// RUN: %FileCheck %s --check-prefix=STATUS < %t/out
+
+// Each level of the recursion stores the closure it was given in a stack
+// slot and passes on a closure that captures the slot's address: a chain of
+// closures through memory, as long as the recursion is deep, which the
+// closure depth limit does not count. When the run stops, the interpreter
+// frees the frames innermost first, so that freeing the chain does not
+// recurse on the compiler's stack once per link; with the 50,000 frames
+// left at the trap, that crashed the compiler.
+
+// CHECK:  error: interpreted program trapped: reached the bottom
+// STATUS: exit status: 1
+
+sil_stage canonical
+import Builtin
+import Swift
+
+// Calls the closure stored at the captured address.
+sil [ossa] @callStored : $@convention(thin) (@inout_aliasable @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $*@callee_guaranteed () -> Builtin.Int64):
+  %1 = load [copy] %0
+  %2 = apply %1() : $@callee_guaranteed () -> Builtin.Int64
+  destroy_value %1
+  return %2
+}
+
+sil [ossa] @zero : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  return %0
+}
+
+// chain(n, k) stores k in a stack slot and calls chain(n - 1, k') with a
+// closure k' that captures the slot's address; it traps at n == 0.
+sil [ossa] @chain : $@convention(thin) (Builtin.Int64, @guaranteed @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64, %1 : @guaranteed $@callee_guaranteed () -> Builtin.Int64):
+  %2 = integer_literal $Builtin.Int64, 0
+  %3 = builtin "cmp_eq_Int64"(%0, %2) : $Builtin.Int1
+  cond_fail %3, "reached the bottom"
+  %5 = alloc_stack $@callee_guaranteed () -> Builtin.Int64
+  %6 = copy_value %1
+  store %6 to [init] %5
+  %8 = function_ref @callStored : $@convention(thin) (@inout_aliasable @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64
+  %9 = partial_apply [callee_guaranteed] %8(%5) : $@convention(thin) (@inout_aliasable @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64
+  %10 = integer_literal $Builtin.Int64, 1
+  %11 = integer_literal $Builtin.Int1, 0
+  %12 = builtin "ssub_with_overflow_Int64"(%0, %10, %11) : $(Builtin.Int64, Builtin.Int1)
+  %13 = tuple_extract %12, 0
+  %14 = function_ref @chain : $@convention(thin) (Builtin.Int64, @guaranteed @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64
+  %15 = apply %14(%13, %9) : $@convention(thin) (Builtin.Int64, @guaranteed @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64
+  destroy_value %9
+  destroy_addr %5
+  dealloc_stack %5
+  return %15
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @zero : $@convention(thin) () -> Builtin.Int64
+  %1 = thin_to_thick_function %0 to $@callee_guaranteed () -> Builtin.Int64
+  %2 = integer_literal $Builtin.Int64, 50000
+  %3 = function_ref @chain : $@convention(thin) (Builtin.Int64, @guaranteed @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64
+  %4 = apply %3(%2, %1) : $@convention(thin) (Builtin.Int64, @guaranteed @callee_guaranteed () -> Builtin.Int64) -> Builtin.Int64
+  %5 = builtin "trunc_Int64_Int32"(%4) : $Builtin.Int32
+  return %5
+}

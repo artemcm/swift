@@ -1,0 +1,64 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/values.sil -o /dev/null | %FileCheck %s --check-prefix=VALUES
+// RUN: not %target-sil-opt -sil-interpreter %t/builtin.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BUILTIN
+
+// A global's static initializer is decoded and evaluated like a function
+// body, so it may use any value instruction the interpreter implements; here
+// a float literal and nested structs. A builtin in an initializer stops the
+// run, because its kind comes from a function's module.
+
+//--- values.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Pair {
+  var scale: Double
+  var count: Int32
+}
+
+sil_global @pair : $Pair = {
+  %0 = float_literal $Builtin.FPIEEE64, 0x4004000000000000 // 2.5
+  %1 = struct $Double (%0)
+  %2 = integer_literal $Builtin.Int32, 12
+  %3 = struct $Int32 (%2)
+  %initval = struct $Pair (%1, %3)
+}
+
+// 2.5 * 1000 + 12
+// VALUES: sil-interpreter: main returned 2512
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @pair : $*Pair
+  %1 = load [trivial] %0
+  %2 = struct_extract %1, #Pair.scale
+  %3 = struct_extract %2, #Double._value
+  %4 = float_literal $Builtin.FPIEEE64, 0x408F400000000000 // 1000
+  %5 = builtin "fmul_FPIEEE64"(%3, %4) : $Builtin.FPIEEE64
+  %6 = builtin "fptosi_FPIEEE64_Int32"(%5) : $Builtin.Int32
+  %7 = struct_extract %1, #Pair.count
+  %8 = struct_extract %7, #Int32._value
+  %9 = builtin "add_Int32"(%6, %8) : $Builtin.Int32
+  %10 = struct $Int32 (%9)
+  return %10
+}
+
+//--- builtin.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = builtin "mul_Int32"(%0, %0) : $Builtin.Int32
+  %initval = struct $Int32 (%1)
+}
+
+// BUILTIN: error: cannot interpret program: static initializer of @g: builtin in a static initializer
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @g : $*Int32
+  %1 = load [trivial] %0
+  return %1
+}

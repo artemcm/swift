@@ -1,0 +1,62 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/swap.sil -o /dev/null | %FileCheck %s --check-prefix=SWAP
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/cond_br.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=COND-BR
+
+// A branch passes its arguments as a parallel copy: swap.sil branches to its
+// own block with two of the block's arguments swapped, three times, so
+// (1, 2) ends as (2, 1); a copy one argument at a time would give (2, 2).
+// A cond_br passes no arguments, so a run stops at one whose destination
+// takes some, which only unverified SIL has.
+
+// SWAP:    sil-interpreter: main returned 21
+// COND-BR: error: cannot interpret program: cond_br to a block with arguments
+
+//--- swap.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  %1 = integer_literal $Builtin.Int64, 2
+  %2 = integer_literal $Builtin.Int64, 3
+  br bb1(%0, %1, %2)
+
+// Swaps %a and %b, %n times.
+bb1(%a : $Builtin.Int64, %b : $Builtin.Int64, %n : $Builtin.Int64):
+  %zero = integer_literal $Builtin.Int64, 0
+  %done = builtin "cmp_eq_Int64"(%n, %zero) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %one = integer_literal $Builtin.Int64, 1
+  %m = builtin "sub_Int64"(%n, %one) : $Builtin.Int64
+  br bb1(%b, %a, %m)
+
+bb3:
+  %ten = integer_literal $Builtin.Int64, 10
+  %t = builtin "mul_Int64"(%a, %ten) : $Builtin.Int64
+  %r = builtin "add_Int64"(%t, %b) : $Builtin.Int64
+  return %r
+}
+
+//--- cond_br.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int1, -1
+  %1 = integer_literal $Builtin.Int64, 0
+  cond_br %0, bb1, bb2
+
+bb1(%x : $Builtin.Int64):
+  br bb3(%x)
+
+bb2:
+  br bb3(%1)
+
+bb3(%r : $Builtin.Int64):
+  return %r
+}

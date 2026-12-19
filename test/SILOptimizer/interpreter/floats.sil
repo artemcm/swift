@@ -1,0 +1,79 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// Floating-point builtins on the values native goldens rarely reach: NaN in
+// ordered and unordered comparisons, signed zero, and bit casts. main packs
+// one result per bit:
+//   bit 0  fcmp_oeq(NaN, NaN)        0
+//   bit 1  fcmp_une(NaN, NaN)        1
+//   bit 2  fcmp_uno(NaN, 1.0)        1
+//   bit 3  fcmp_olt(1.0, NaN)        0
+//   bit 4  fcmp_ult(1.0, NaN)        1
+//   bit 5  fabs(-0.0) has bits 0     1
+//   bit 6  fneg(0.0) is -0.0 bits    1
+//   bit 7  -0.0 fcmp_oeq 0.0         1
+// 2 + 4 + 16 + 32 + 64 + 128 = 246
+
+// CHECK: sil-interpreter: main returned 246
+
+sil_stage canonical
+
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %nan = float_literal $Builtin.FPIEEE64, 0x7FF8000000000000
+  %one = float_literal $Builtin.FPIEEE64, 0x3FF0000000000000
+  %zero = float_literal $Builtin.FPIEEE64, 0x0
+  %negzero = float_literal $Builtin.FPIEEE64, 0x8000000000000000
+
+  %b0 = builtin "fcmp_oeq_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %b1 = builtin "fcmp_une_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %b2 = builtin "fcmp_uno_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %b3 = builtin "fcmp_olt_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %b4 = builtin "fcmp_ult_FPIEEE64"(%one, %nan) : $Builtin.Int1
+
+  %abs = builtin "int_fabs_FPIEEE64"(%negzero) : $Builtin.FPIEEE64
+  %absbits = builtin "bitcast_FPIEEE64_Int64"(%abs) : $Builtin.Int64
+  %i0 = integer_literal $Builtin.Int64, 0
+  %b5 = builtin "cmp_eq_Int64"(%absbits, %i0) : $Builtin.Int1
+
+  %neg = builtin "fneg_FPIEEE64"(%zero) : $Builtin.FPIEEE64
+  %negbits = builtin "bitcast_FPIEEE64_Int64"(%neg) : $Builtin.Int64
+  %signbit = integer_literal $Builtin.Int64, 0x8000000000000000
+  %b6 = builtin "cmp_eq_Int64"(%negbits, %signbit) : $Builtin.Int1
+
+  %b7 = builtin "fcmp_oeq_FPIEEE64"(%negzero, %zero) : $Builtin.Int1
+
+  %z0 = builtin "zext_Int1_Int32"(%b0) : $Builtin.Int32
+  %z1 = builtin "zext_Int1_Int32"(%b1) : $Builtin.Int32
+  %z2 = builtin "zext_Int1_Int32"(%b2) : $Builtin.Int32
+  %z3 = builtin "zext_Int1_Int32"(%b3) : $Builtin.Int32
+  %z4 = builtin "zext_Int1_Int32"(%b4) : $Builtin.Int32
+  %z5 = builtin "zext_Int1_Int32"(%b5) : $Builtin.Int32
+  %z6 = builtin "zext_Int1_Int32"(%b6) : $Builtin.Int32
+  %z7 = builtin "zext_Int1_Int32"(%b7) : $Builtin.Int32
+  %c1 = integer_literal $Builtin.Int32, 1
+  %c2 = integer_literal $Builtin.Int32, 2
+  %c3 = integer_literal $Builtin.Int32, 3
+  %c4 = integer_literal $Builtin.Int32, 4
+  %c5 = integer_literal $Builtin.Int32, 5
+  %c6 = integer_literal $Builtin.Int32, 6
+  %c7 = integer_literal $Builtin.Int32, 7
+  %s1 = builtin "shl_Int32"(%z1, %c1) : $Builtin.Int32
+  %s2 = builtin "shl_Int32"(%z2, %c2) : $Builtin.Int32
+  %s3 = builtin "shl_Int32"(%z3, %c3) : $Builtin.Int32
+  %s4 = builtin "shl_Int32"(%z4, %c4) : $Builtin.Int32
+  %s5 = builtin "shl_Int32"(%z5, %c5) : $Builtin.Int32
+  %s6 = builtin "shl_Int32"(%z6, %c6) : $Builtin.Int32
+  %s7 = builtin "shl_Int32"(%z7, %c7) : $Builtin.Int32
+  %o1 = builtin "or_Int32"(%z0, %s1) : $Builtin.Int32
+  %o2 = builtin "or_Int32"(%o1, %s2) : $Builtin.Int32
+  %o3 = builtin "or_Int32"(%o2, %s3) : $Builtin.Int32
+  %o4 = builtin "or_Int32"(%o3, %s4) : $Builtin.Int32
+  %o5 = builtin "or_Int32"(%o4, %s5) : $Builtin.Int32
+  %o6 = builtin "or_Int32"(%o5, %s6) : $Builtin.Int32
+  %o7 = builtin "or_Int32"(%o6, %s7) : $Builtin.Int32
+  %r = struct $Int32 (%o7)
+  return %r
+}

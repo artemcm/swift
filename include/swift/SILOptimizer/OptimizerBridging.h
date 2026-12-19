@@ -317,6 +317,8 @@ struct BridgedPassContext {
   /// plus SIGTRAP where it is a breakpoint (AArch64 `brk`, and others). (A
   /// Windows process ends with an exception code instead.)
   SwiftInt getNativeTrapExitStatus() const;
+  /// Writes \p bytes to stdout unchanged and flushes it.
+  void writeToStdout(BridgedStringRef bytes) const;
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap
   getWitnessMethodSubstitutions(BridgedInstruction applySite, BridgedFunction witness,
                                 BridgedConformance conformance,
@@ -374,6 +376,17 @@ struct BridgedPassContext {
   BRIDGED_INLINE bool useAggressiveReg2MemForCodeSize() const;
   BRIDGED_INLINE bool enableStackProtection() const;
   BRIDGED_INLINE bool enableMergeableTraps() const;
+  BRIDGED_INLINE bool interpretSIL() const;
+  BRIDGED_INLINE bool enforceExclusivityDynamic() const;
+  BRIDGED_INLINE SwiftInt getInterpreterTraceLevel() const;
+  BRIDGED_INLINE SwiftInt getInterpreterTraceFunctionCount() const;
+  BRIDGED_INLINE BridgedStringRef getInterpreterTraceFunction(SwiftInt index) const;
+  BRIDGED_INLINE SwiftInt getInterpreterRecentEvents() const;
+  BRIDGED_INLINE void setInterpretedProgramExitStatus(SwiftInt status,
+                                                      bool trapped) const;
+  /// The SIL name of the program's entry point
+  /// (ASTContext::getEntryPointFunctionName).
+  BridgedOwnedString getEntryPointFunctionName() const;
   BRIDGED_INLINE bool hasFeature(BridgedFeature feature) const;
   BRIDGED_INLINE bool shouldRemoveCondFail(BridgedStringRef message, BridgedStringRef function) const;
   BRIDGED_INLINE bool enableMoveInoutStackProtection() const;

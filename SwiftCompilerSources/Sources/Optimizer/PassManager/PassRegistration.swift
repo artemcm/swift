@@ -68,6 +68,7 @@ private func registerSwiftPasses() {
   registerPass(conformanceCheckOptimization, { conformanceCheckOptimization.run($0) })
   registerPass(witnessTableSpecialization, { witnessTableSpecialization.run($0) })
   registerPass(diagnoseUnknownConstValues, { diagnoseUnknownConstValues.run($0)})
+  registerPass(silInterpreter, { silInterpreter.run($0) })
   registerPass(readOnlyGlobalVariablesPass, { readOnlyGlobalVariablesPass.run($0) })
   registerPass(stackProtection, { stackProtection.run($0) })
   registerPass(embeddedSwiftDiagnostics, { embeddedSwiftDiagnostics.run($0) })

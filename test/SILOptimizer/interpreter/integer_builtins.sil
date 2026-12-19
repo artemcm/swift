@@ -1,0 +1,495 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/checks.sil -o /dev/null | %FileCheck %s --check-prefix=CHECKS
+// RUN: not %target-sil-opt -sil-interpreter %t/shift.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SHIFT
+// RUN: not %target-sil-opt -sil-interpreter %t/sdiv.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SDIV
+// RUN: not %target-sil-opt -sil-interpreter %t/srem.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SREM
+// RUN: not %target-sil-opt -sil-interpreter %t/sdiv8.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SDIV
+// RUN: not %target-sil-opt -sil-interpreter %t/srem32.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SREM
+// RUN: not %target-sil-opt -sil-interpreter %t/udiv.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UDIV
+
+// The integer builtins that Swift's signed Int arithmetic leaves out:
+// unsigned division, remainder and comparison, logical shifts, the unsigned
+// and multiplying overflow checks, and the checked truncations that change
+// signedness, each also at the widths where its signed counterpart gives
+// another answer. checks.sil compares every result with the one LLVM's
+// instruction gives and returns the comparisons that failed, bit N for the
+// Nth. The other files are undefined behaviour in LLVM, which the
+// interpreter traps on: a shift by the width or more, the signed division
+// of the minimum by -1 (at 64 bits and narrower), and unsigned division by
+// zero.
+
+// CHECKS: sil-interpreter: main returned 0
+// SHIFT:  error: interpreted program trapped: shift by 8 of an 8-bit integer
+// SDIV:   error: interpreted program trapped: signed division overflow
+// SREM:   error: interpreted program trapped: signed division overflow
+// UDIV:   error: interpreted program trapped: division by zero
+
+//--- checks.sil
+sil_stage canonical
+import Builtin
+
+// Returns `failed` with bit `check` set if `actual` is not `expected`.
+sil [ossa] @expect : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64 {
+bb0(%actual : $Builtin.Int64, %expected : $Builtin.Int64, %check : $Builtin.Int64, %failed : $Builtin.Int64):
+  %0 = builtin "cmp_ne_Int64"(%actual, %expected) : $Builtin.Int1
+  %1 = builtin "zext_Int1_Int64"(%0) : $Builtin.Int64
+  %2 = builtin "shl_Int64"(%1, %check) : $Builtin.Int64
+  %3 = builtin "or_Int64"(%failed, %2) : $Builtin.Int64
+  return %3
+}
+
+// Returns the comparisons that failed, bit N for the Nth; 0 if none did.
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %expect = function_ref @expect : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %none = integer_literal $Builtin.Int64, 0
+  %i1_m1 = integer_literal $Builtin.Int1, -1
+  %i8_m128 = integer_literal $Builtin.Int8, -128
+  %i8_m56 = integer_literal $Builtin.Int8, -56
+  %i8_m16 = integer_literal $Builtin.Int8, -16
+  %i8_m1 = integer_literal $Builtin.Int8, -1
+  %i8_0 = integer_literal $Builtin.Int8, 0
+  %i8_1 = integer_literal $Builtin.Int8, 1
+  %i8_2 = integer_literal $Builtin.Int8, 2
+  %i8_7 = integer_literal $Builtin.Int8, 7
+  %i8_8 = integer_literal $Builtin.Int8, 8
+  %i8_16 = integer_literal $Builtin.Int8, 16
+  %i8_100 = integer_literal $Builtin.Int8, 100
+  %i64_m9223372036854775808 = integer_literal $Builtin.Int64, -9223372036854775808
+  %i64_m2 = integer_literal $Builtin.Int64, -2
+  %i64_m1 = integer_literal $Builtin.Int64, -1
+  %i64_0 = integer_literal $Builtin.Int64, 0
+  %i64_1 = integer_literal $Builtin.Int64, 1
+  %i64_2 = integer_literal $Builtin.Int64, 2
+  %i64_10 = integer_literal $Builtin.Int64, 10
+  %i64_63 = integer_literal $Builtin.Int64, 63
+  %i64_127 = integer_literal $Builtin.Int64, 127
+  %i64_128 = integer_literal $Builtin.Int64, 128
+  %i64_255 = integer_literal $Builtin.Int64, 255
+  %i64_256 = integer_literal $Builtin.Int64, 256
+  %i64_4294967296 = integer_literal $Builtin.Int64, 4294967296
+  %i64_9223372036854775807 = integer_literal $Builtin.Int64, 9223372036854775807
+
+  // udiv_Int8(200, 7) is 28
+  %r0 = builtin "udiv_Int8"(%i8_m56, %i8_7) : $Builtin.Int8
+  %x0_0 = builtin "zext_Int8_Int64"(%r0) : $Builtin.Int64
+  %e0_0 = integer_literal $Builtin.Int64, 28
+  %b0_0 = integer_literal $Builtin.Int64, 0
+  %f0_0 = apply %expect(%x0_0, %e0_0, %b0_0, %none) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // urem_Int8(200, 7) is 4
+  %r1 = builtin "urem_Int8"(%i8_m56, %i8_7) : $Builtin.Int8
+  %x1_0 = builtin "zext_Int8_Int64"(%r1) : $Builtin.Int64
+  %e1_0 = integer_literal $Builtin.Int64, 4
+  %b1_0 = integer_literal $Builtin.Int64, 1
+  %f1_0 = apply %expect(%x1_0, %e1_0, %b1_0, %f0_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // udiv_Int64(18446744073709551614, 2) is 9223372036854775807
+  %r2 = builtin "udiv_Int64"(%i64_m2, %i64_2) : $Builtin.Int64
+  %e2_0 = integer_literal $Builtin.Int64, 9223372036854775807
+  %b2_0 = integer_literal $Builtin.Int64, 2
+  %f2_0 = apply %expect(%r2, %e2_0, %b2_0, %f1_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // urem_Int64(18446744073709551615, 10) is 5
+  %r3 = builtin "urem_Int64"(%i64_m1, %i64_10) : $Builtin.Int64
+  %e3_0 = integer_literal $Builtin.Int64, 5
+  %b3_0 = integer_literal $Builtin.Int64, 3
+  %f3_0 = apply %expect(%r3, %e3_0, %b3_0, %f2_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // lshr_Int8(128, 7) is 1
+  %r4 = builtin "lshr_Int8"(%i8_m128, %i8_7) : $Builtin.Int8
+  %x4_0 = builtin "zext_Int8_Int64"(%r4) : $Builtin.Int64
+  %e4_0 = integer_literal $Builtin.Int64, 1
+  %b4_0 = integer_literal $Builtin.Int64, 4
+  %f4_0 = apply %expect(%x4_0, %e4_0, %b4_0, %f3_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // lshr_Int64(18446744073709551615, 63) is 1
+  %r5 = builtin "lshr_Int64"(%i64_m1, %i64_63) : $Builtin.Int64
+  %e5_0 = integer_literal $Builtin.Int64, 1
+  %b5_0 = integer_literal $Builtin.Int64, 5
+  %f5_0 = apply %expect(%r5, %e5_0, %b5_0, %f4_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // ashr_Int8(-128, 7) is -1
+  %r6 = builtin "ashr_Int8"(%i8_m128, %i8_7) : $Builtin.Int8
+  %x6_0 = builtin "zext_Int8_Int64"(%r6) : $Builtin.Int64
+  %e6_0 = integer_literal $Builtin.Int64, 255
+  %b6_0 = integer_literal $Builtin.Int64, 6
+  %f6_0 = apply %expect(%x6_0, %e6_0, %b6_0, %f5_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // shl_Int8(1, 7) is 128
+  %r7 = builtin "shl_Int8"(%i8_1, %i8_7) : $Builtin.Int8
+  %x7_0 = builtin "zext_Int8_Int64"(%r7) : $Builtin.Int64
+  %e7_0 = integer_literal $Builtin.Int64, 128
+  %b7_0 = integer_literal $Builtin.Int64, 7
+  %f7_0 = apply %expect(%x7_0, %e7_0, %b7_0, %f6_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // cmp_ult_Int8(1, 255) is 1
+  %r8 = builtin "cmp_ult_Int8"(%i8_1, %i8_m1) : $Builtin.Int1
+  %x8_0 = builtin "zext_Int1_Int64"(%r8) : $Builtin.Int64
+  %e8_0 = integer_literal $Builtin.Int64, 1
+  %b8_0 = integer_literal $Builtin.Int64, 8
+  %f8_0 = apply %expect(%x8_0, %e8_0, %b8_0, %f7_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // cmp_ule_Int8(255, 255) is 1
+  %r9 = builtin "cmp_ule_Int8"(%i8_m1, %i8_m1) : $Builtin.Int1
+  %x9_0 = builtin "zext_Int1_Int64"(%r9) : $Builtin.Int64
+  %e9_0 = integer_literal $Builtin.Int64, 1
+  %b9_0 = integer_literal $Builtin.Int64, 9
+  %f9_0 = apply %expect(%x9_0, %e9_0, %b9_0, %f8_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // cmp_ugt_Int8(255, 1) is 1
+  %r10 = builtin "cmp_ugt_Int8"(%i8_m1, %i8_1) : $Builtin.Int1
+  %x10_0 = builtin "zext_Int1_Int64"(%r10) : $Builtin.Int64
+  %e10_0 = integer_literal $Builtin.Int64, 1
+  %b10_0 = integer_literal $Builtin.Int64, 10
+  %f10_0 = apply %expect(%x10_0, %e10_0, %b10_0, %f9_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // cmp_uge_Int8(0, 1) is 0
+  %r11 = builtin "cmp_uge_Int8"(%i8_0, %i8_1) : $Builtin.Int1
+  %x11_0 = builtin "zext_Int1_Int64"(%r11) : $Builtin.Int64
+  %e11_0 = integer_literal $Builtin.Int64, 0
+  %b11_0 = integer_literal $Builtin.Int64, 11
+  %f11_0 = apply %expect(%x11_0, %e11_0, %b11_0, %f10_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // cmp_slt_Int8(1, -1) is 0
+  %r12 = builtin "cmp_slt_Int8"(%i8_1, %i8_m1) : $Builtin.Int1
+  %x12_0 = builtin "zext_Int1_Int64"(%r12) : $Builtin.Int64
+  %e12_0 = integer_literal $Builtin.Int64, 0
+  %b12_0 = integer_literal $Builtin.Int64, 12
+  %f12_0 = apply %expect(%x12_0, %e12_0, %b12_0, %f11_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // cmp_ult_Int64(1, 18446744073709551615) is 1
+  %r13 = builtin "cmp_ult_Int64"(%i64_1, %i64_m1) : $Builtin.Int1
+  %x13_0 = builtin "zext_Int1_Int64"(%r13) : $Builtin.Int64
+  %e13_0 = integer_literal $Builtin.Int64, 1
+  %b13_0 = integer_literal $Builtin.Int64, 13
+  %f13_0 = apply %expect(%x13_0, %e13_0, %b13_0, %f12_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // uadd_with_overflow_Int8(200, 100) is (44, 1)
+  %t14 = builtin "uadd_with_overflow_Int8"(%i8_m56, %i8_100, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r14 = tuple_extract %t14, 0
+  %o14 = tuple_extract %t14, 1
+  %x14_0 = builtin "zext_Int8_Int64"(%r14) : $Builtin.Int64
+  %e14_0 = integer_literal $Builtin.Int64, 44
+  %b14_0 = integer_literal $Builtin.Int64, 14
+  %f14_0 = apply %expect(%x14_0, %e14_0, %b14_0, %f13_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x14_1 = builtin "zext_Int1_Int64"(%o14) : $Builtin.Int64
+  %e14_1 = integer_literal $Builtin.Int64, 1
+  %b14_1 = integer_literal $Builtin.Int64, 15
+  %f14_1 = apply %expect(%x14_1, %e14_1, %b14_1, %f14_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // uadd_with_overflow_Int8(100, 100) is (200, 0)
+  %t15 = builtin "uadd_with_overflow_Int8"(%i8_100, %i8_100, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r15 = tuple_extract %t15, 0
+  %o15 = tuple_extract %t15, 1
+  %x15_0 = builtin "zext_Int8_Int64"(%r15) : $Builtin.Int64
+  %e15_0 = integer_literal $Builtin.Int64, 200
+  %b15_0 = integer_literal $Builtin.Int64, 16
+  %f15_0 = apply %expect(%x15_0, %e15_0, %b15_0, %f14_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x15_1 = builtin "zext_Int1_Int64"(%o15) : $Builtin.Int64
+  %e15_1 = integer_literal $Builtin.Int64, 0
+  %b15_1 = integer_literal $Builtin.Int64, 17
+  %f15_1 = apply %expect(%x15_1, %e15_1, %b15_1, %f15_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // usub_with_overflow_Int8(1, 2) is (255, 1)
+  %t16 = builtin "usub_with_overflow_Int8"(%i8_1, %i8_2, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r16 = tuple_extract %t16, 0
+  %o16 = tuple_extract %t16, 1
+  %x16_0 = builtin "zext_Int8_Int64"(%r16) : $Builtin.Int64
+  %e16_0 = integer_literal $Builtin.Int64, 255
+  %b16_0 = integer_literal $Builtin.Int64, 18
+  %f16_0 = apply %expect(%x16_0, %e16_0, %b16_0, %f15_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x16_1 = builtin "zext_Int1_Int64"(%o16) : $Builtin.Int64
+  %e16_1 = integer_literal $Builtin.Int64, 1
+  %b16_1 = integer_literal $Builtin.Int64, 19
+  %f16_1 = apply %expect(%x16_1, %e16_1, %b16_1, %f16_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // usub_with_overflow_Int8(200, 100) is (100, 0)
+  %t17 = builtin "usub_with_overflow_Int8"(%i8_m56, %i8_100, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r17 = tuple_extract %t17, 0
+  %o17 = tuple_extract %t17, 1
+  %x17_0 = builtin "zext_Int8_Int64"(%r17) : $Builtin.Int64
+  %e17_0 = integer_literal $Builtin.Int64, 100
+  %b17_0 = integer_literal $Builtin.Int64, 20
+  %f17_0 = apply %expect(%x17_0, %e17_0, %b17_0, %f16_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x17_1 = builtin "zext_Int1_Int64"(%o17) : $Builtin.Int64
+  %e17_1 = integer_literal $Builtin.Int64, 0
+  %b17_1 = integer_literal $Builtin.Int64, 21
+  %f17_1 = apply %expect(%x17_1, %e17_1, %b17_1, %f17_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // smul_with_overflow_Int8(16, 8) is (-128, 1)
+  %t18 = builtin "smul_with_overflow_Int8"(%i8_16, %i8_8, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r18 = tuple_extract %t18, 0
+  %o18 = tuple_extract %t18, 1
+  %x18_0 = builtin "zext_Int8_Int64"(%r18) : $Builtin.Int64
+  %e18_0 = integer_literal $Builtin.Int64, 128
+  %b18_0 = integer_literal $Builtin.Int64, 22
+  %f18_0 = apply %expect(%x18_0, %e18_0, %b18_0, %f17_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x18_1 = builtin "zext_Int1_Int64"(%o18) : $Builtin.Int64
+  %e18_1 = integer_literal $Builtin.Int64, 1
+  %b18_1 = integer_literal $Builtin.Int64, 23
+  %f18_1 = apply %expect(%x18_1, %e18_1, %b18_1, %f18_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // smul_with_overflow_Int8(-16, 8) is (-128, 0)
+  %t19 = builtin "smul_with_overflow_Int8"(%i8_m16, %i8_8, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r19 = tuple_extract %t19, 0
+  %o19 = tuple_extract %t19, 1
+  %x19_0 = builtin "zext_Int8_Int64"(%r19) : $Builtin.Int64
+  %e19_0 = integer_literal $Builtin.Int64, 128
+  %b19_0 = integer_literal $Builtin.Int64, 24
+  %f19_0 = apply %expect(%x19_0, %e19_0, %b19_0, %f18_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x19_1 = builtin "zext_Int1_Int64"(%o19) : $Builtin.Int64
+  %e19_1 = integer_literal $Builtin.Int64, 0
+  %b19_1 = integer_literal $Builtin.Int64, 25
+  %f19_1 = apply %expect(%x19_1, %e19_1, %b19_1, %f19_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // smul_with_overflow_Int64(-9223372036854775808, -1) is (-9223372036854775808, 1)
+  %t20 = builtin "smul_with_overflow_Int64"(%i64_m9223372036854775808, %i64_m1, %i1_m1) : $(Builtin.Int64, Builtin.Int1)
+  %r20 = tuple_extract %t20, 0
+  %o20 = tuple_extract %t20, 1
+  %e20_0 = integer_literal $Builtin.Int64, -9223372036854775808
+  %b20_0 = integer_literal $Builtin.Int64, 26
+  %f20_0 = apply %expect(%r20, %e20_0, %b20_0, %f19_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x20_1 = builtin "zext_Int1_Int64"(%o20) : $Builtin.Int64
+  %e20_1 = integer_literal $Builtin.Int64, 1
+  %b20_1 = integer_literal $Builtin.Int64, 27
+  %f20_1 = apply %expect(%x20_1, %e20_1, %b20_1, %f20_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // umul_with_overflow_Int8(16, 8) is (128, 0)
+  %t21 = builtin "umul_with_overflow_Int8"(%i8_16, %i8_8, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r21 = tuple_extract %t21, 0
+  %o21 = tuple_extract %t21, 1
+  %x21_0 = builtin "zext_Int8_Int64"(%r21) : $Builtin.Int64
+  %e21_0 = integer_literal $Builtin.Int64, 128
+  %b21_0 = integer_literal $Builtin.Int64, 28
+  %f21_0 = apply %expect(%x21_0, %e21_0, %b21_0, %f20_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x21_1 = builtin "zext_Int1_Int64"(%o21) : $Builtin.Int64
+  %e21_1 = integer_literal $Builtin.Int64, 0
+  %b21_1 = integer_literal $Builtin.Int64, 29
+  %f21_1 = apply %expect(%x21_1, %e21_1, %b21_1, %f21_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // uadd_with_overflow_Int64(18446744073709551615, 1) is (0, 1)
+  %t22 = builtin "uadd_with_overflow_Int64"(%i64_m1, %i64_1, %i1_m1) : $(Builtin.Int64, Builtin.Int1)
+  %r22 = tuple_extract %t22, 0
+  %o22 = tuple_extract %t22, 1
+  %e22_0 = integer_literal $Builtin.Int64, 0
+  %b22_0 = integer_literal $Builtin.Int64, 30
+  %f22_0 = apply %expect(%r22, %e22_0, %b22_0, %f21_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x22_1 = builtin "zext_Int1_Int64"(%o22) : $Builtin.Int64
+  %e22_1 = integer_literal $Builtin.Int64, 1
+  %b22_1 = integer_literal $Builtin.Int64, 31
+  %f22_1 = apply %expect(%x22_1, %e22_1, %b22_1, %f22_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // usub_with_overflow_Int64(0, 1) is (18446744073709551615, 1)
+  %t23 = builtin "usub_with_overflow_Int64"(%i64_0, %i64_1, %i1_m1) : $(Builtin.Int64, Builtin.Int1)
+  %r23 = tuple_extract %t23, 0
+  %o23 = tuple_extract %t23, 1
+  %e23_0 = integer_literal $Builtin.Int64, -1
+  %b23_0 = integer_literal $Builtin.Int64, 32
+  %f23_0 = apply %expect(%r23, %e23_0, %b23_0, %f22_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x23_1 = builtin "zext_Int1_Int64"(%o23) : $Builtin.Int64
+  %e23_1 = integer_literal $Builtin.Int64, 1
+  %b23_1 = integer_literal $Builtin.Int64, 33
+  %f23_1 = apply %expect(%x23_1, %e23_1, %b23_1, %f23_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // umul_with_overflow_Int64(4294967296, 4294967296) is (0, 1)
+  %t24 = builtin "umul_with_overflow_Int64"(%i64_4294967296, %i64_4294967296, %i1_m1) : $(Builtin.Int64, Builtin.Int1)
+  %r24 = tuple_extract %t24, 0
+  %o24 = tuple_extract %t24, 1
+  %e24_0 = integer_literal $Builtin.Int64, 0
+  %b24_0 = integer_literal $Builtin.Int64, 34
+  %f24_0 = apply %expect(%r24, %e24_0, %b24_0, %f23_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x24_1 = builtin "zext_Int1_Int64"(%o24) : $Builtin.Int64
+  %e24_1 = integer_literal $Builtin.Int64, 1
+  %b24_1 = integer_literal $Builtin.Int64, 35
+  %f24_1 = apply %expect(%x24_1, %e24_1, %b24_1, %f24_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // sadd_with_overflow_Int64(9223372036854775807, 1) is (-9223372036854775808, 1)
+  %t25 = builtin "sadd_with_overflow_Int64"(%i64_9223372036854775807, %i64_1, %i1_m1) : $(Builtin.Int64, Builtin.Int1)
+  %r25 = tuple_extract %t25, 0
+  %o25 = tuple_extract %t25, 1
+  %e25_0 = integer_literal $Builtin.Int64, -9223372036854775808
+  %b25_0 = integer_literal $Builtin.Int64, 36
+  %f25_0 = apply %expect(%r25, %e25_0, %b25_0, %f24_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x25_1 = builtin "zext_Int1_Int64"(%o25) : $Builtin.Int64
+  %e25_1 = integer_literal $Builtin.Int64, 1
+  %b25_1 = integer_literal $Builtin.Int64, 37
+  %f25_1 = apply %expect(%x25_1, %e25_1, %b25_1, %f25_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // ssub_with_overflow_Int64(-9223372036854775808, 1) is (9223372036854775807, 1)
+  %t26 = builtin "ssub_with_overflow_Int64"(%i64_m9223372036854775808, %i64_1, %i1_m1) : $(Builtin.Int64, Builtin.Int1)
+  %r26 = tuple_extract %t26, 0
+  %o26 = tuple_extract %t26, 1
+  %e26_0 = integer_literal $Builtin.Int64, 9223372036854775807
+  %b26_0 = integer_literal $Builtin.Int64, 38
+  %f26_0 = apply %expect(%r26, %e26_0, %b26_0, %f25_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x26_1 = builtin "zext_Int1_Int64"(%o26) : $Builtin.Int64
+  %e26_1 = integer_literal $Builtin.Int64, 1
+  %b26_1 = integer_literal $Builtin.Int64, 39
+  %f26_1 = apply %expect(%x26_1, %e26_1, %b26_1, %f26_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // ssub_with_overflow_Int8(-128, 1) is (127, 1)
+  %t27 = builtin "ssub_with_overflow_Int8"(%i8_m128, %i8_1, %i1_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r27 = tuple_extract %t27, 0
+  %o27 = tuple_extract %t27, 1
+  %x27_0 = builtin "zext_Int8_Int64"(%r27) : $Builtin.Int64
+  %e27_0 = integer_literal $Builtin.Int64, 127
+  %b27_0 = integer_literal $Builtin.Int64, 40
+  %f27_0 = apply %expect(%x27_0, %e27_0, %b27_0, %f26_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x27_1 = builtin "zext_Int1_Int64"(%o27) : $Builtin.Int64
+  %e27_1 = integer_literal $Builtin.Int64, 1
+  %b27_1 = integer_literal $Builtin.Int64, 41
+  %f27_1 = apply %expect(%x27_1, %e27_1, %b27_1, %f27_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // s_to_u_checked_trunc_Int64_Int8(-1) is (255, 1)
+  %t28 = builtin "s_to_u_checked_trunc_Int64_Int8"(%i64_m1) : $(Builtin.Int8, Builtin.Int1)
+  %r28 = tuple_extract %t28, 0
+  %o28 = tuple_extract %t28, 1
+  %x28_0 = builtin "zext_Int8_Int64"(%r28) : $Builtin.Int64
+  %e28_0 = integer_literal $Builtin.Int64, 255
+  %b28_0 = integer_literal $Builtin.Int64, 42
+  %f28_0 = apply %expect(%x28_0, %e28_0, %b28_0, %f27_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x28_1 = builtin "zext_Int1_Int64"(%o28) : $Builtin.Int64
+  %e28_1 = integer_literal $Builtin.Int64, 1
+  %b28_1 = integer_literal $Builtin.Int64, 43
+  %f28_1 = apply %expect(%x28_1, %e28_1, %b28_1, %f28_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // s_to_u_checked_trunc_Int64_Int8(255) is (255, 0)
+  %t29 = builtin "s_to_u_checked_trunc_Int64_Int8"(%i64_255) : $(Builtin.Int8, Builtin.Int1)
+  %r29 = tuple_extract %t29, 0
+  %o29 = tuple_extract %t29, 1
+  %x29_0 = builtin "zext_Int8_Int64"(%r29) : $Builtin.Int64
+  %e29_0 = integer_literal $Builtin.Int64, 255
+  %b29_0 = integer_literal $Builtin.Int64, 44
+  %f29_0 = apply %expect(%x29_0, %e29_0, %b29_0, %f28_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x29_1 = builtin "zext_Int1_Int64"(%o29) : $Builtin.Int64
+  %e29_1 = integer_literal $Builtin.Int64, 0
+  %b29_1 = integer_literal $Builtin.Int64, 45
+  %f29_1 = apply %expect(%x29_1, %e29_1, %b29_1, %f29_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // u_to_s_checked_trunc_Int64_Int8(128) is (-128, 1)
+  %t30 = builtin "u_to_s_checked_trunc_Int64_Int8"(%i64_128) : $(Builtin.Int8, Builtin.Int1)
+  %r30 = tuple_extract %t30, 0
+  %o30 = tuple_extract %t30, 1
+  %x30_0 = builtin "zext_Int8_Int64"(%r30) : $Builtin.Int64
+  %e30_0 = integer_literal $Builtin.Int64, 128
+  %b30_0 = integer_literal $Builtin.Int64, 46
+  %f30_0 = apply %expect(%x30_0, %e30_0, %b30_0, %f29_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x30_1 = builtin "zext_Int1_Int64"(%o30) : $Builtin.Int64
+  %e30_1 = integer_literal $Builtin.Int64, 1
+  %b30_1 = integer_literal $Builtin.Int64, 47
+  %f30_1 = apply %expect(%x30_1, %e30_1, %b30_1, %f30_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // u_to_s_checked_trunc_Int64_Int8(127) is (127, 0)
+  %t31 = builtin "u_to_s_checked_trunc_Int64_Int8"(%i64_127) : $(Builtin.Int8, Builtin.Int1)
+  %r31 = tuple_extract %t31, 0
+  %o31 = tuple_extract %t31, 1
+  %x31_0 = builtin "zext_Int8_Int64"(%r31) : $Builtin.Int64
+  %e31_0 = integer_literal $Builtin.Int64, 127
+  %b31_0 = integer_literal $Builtin.Int64, 48
+  %f31_0 = apply %expect(%x31_0, %e31_0, %b31_0, %f30_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x31_1 = builtin "zext_Int1_Int64"(%o31) : $Builtin.Int64
+  %e31_1 = integer_literal $Builtin.Int64, 0
+  %b31_1 = integer_literal $Builtin.Int64, 49
+  %f31_1 = apply %expect(%x31_1, %e31_1, %b31_1, %f31_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // u_to_u_checked_trunc_Int64_Int8(256) is (0, 1)
+  %t32 = builtin "u_to_u_checked_trunc_Int64_Int8"(%i64_256) : $(Builtin.Int8, Builtin.Int1)
+  %r32 = tuple_extract %t32, 0
+  %o32 = tuple_extract %t32, 1
+  %x32_0 = builtin "zext_Int8_Int64"(%r32) : $Builtin.Int64
+  %e32_0 = integer_literal $Builtin.Int64, 0
+  %b32_0 = integer_literal $Builtin.Int64, 50
+  %f32_0 = apply %expect(%x32_0, %e32_0, %b32_0, %f31_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x32_1 = builtin "zext_Int1_Int64"(%o32) : $Builtin.Int64
+  %e32_1 = integer_literal $Builtin.Int64, 1
+  %b32_1 = integer_literal $Builtin.Int64, 51
+  %f32_1 = apply %expect(%x32_1, %e32_1, %b32_1, %f32_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+
+  // u_to_u_checked_trunc_Int64_Int8(255) is (255, 0)
+  %t33 = builtin "u_to_u_checked_trunc_Int64_Int8"(%i64_255) : $(Builtin.Int8, Builtin.Int1)
+  %r33 = tuple_extract %t33, 0
+  %o33 = tuple_extract %t33, 1
+  %x33_0 = builtin "zext_Int8_Int64"(%r33) : $Builtin.Int64
+  %e33_0 = integer_literal $Builtin.Int64, 255
+  %b33_0 = integer_literal $Builtin.Int64, 52
+  %f33_0 = apply %expect(%x33_0, %e33_0, %b33_0, %f32_1) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %x33_1 = builtin "zext_Int1_Int64"(%o33) : $Builtin.Int64
+  %e33_1 = integer_literal $Builtin.Int64, 0
+  %b33_1 = integer_literal $Builtin.Int64, 53
+  %f33_1 = apply %expect(%x33_1, %e33_1, %b33_1, %f33_0) : $@convention(thin) (Builtin.Int64, Builtin.Int64, Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  return %f33_1
+}
+
+//--- shift.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int8 {
+bb0:
+  %0 = integer_literal $Builtin.Int8, 1
+  %1 = integer_literal $Builtin.Int8, 8
+  %2 = builtin "shl_Int8"(%0, %1) : $Builtin.Int8
+  return %2
+}
+
+//--- sdiv.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, -9223372036854775808
+  %1 = integer_literal $Builtin.Int64, -1
+  %2 = builtin "sdiv_Int64"(%0, %1) : $Builtin.Int64
+  return %2
+}
+
+//--- srem.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, -9223372036854775808
+  %1 = integer_literal $Builtin.Int64, -1
+  %2 = builtin "srem_Int64"(%0, %1) : $Builtin.Int64
+  return %2
+}
+
+//--- udiv.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 1
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = builtin "udiv_Int32"(%0, %1) : $Builtin.Int32
+  return %2
+}
+
+//--- sdiv8.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int8 {
+bb0:
+  %0 = integer_literal $Builtin.Int8, -128
+  %1 = integer_literal $Builtin.Int8, -1
+  %2 = builtin "sdiv_Int8"(%0, %1) : $Builtin.Int8
+  return %2
+}
+
+//--- srem32.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, -2147483648
+  %1 = integer_literal $Builtin.Int32, -1
+  %2 = builtin "srem_Int32"(%0, %1) : $Builtin.Int32
+  return %2
+}

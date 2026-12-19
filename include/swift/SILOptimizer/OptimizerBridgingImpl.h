@@ -409,6 +409,42 @@ bool BridgedPassContext::enableMergeableTraps() const {
   return mod->getOptions().MergeableTraps;
 }
 
+bool BridgedPassContext::interpretSIL() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpretSIL;
+}
+
+bool BridgedPassContext::enforceExclusivityDynamic() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().EnforceExclusivityDynamic;
+}
+
+SwiftInt BridgedPassContext::getInterpreterTraceLevel() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpreterTraceLevel;
+}
+
+SwiftInt BridgedPassContext::getInterpreterTraceFunctionCount() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpreterTraceFunctions.size();
+}
+
+BridgedStringRef BridgedPassContext::getInterpreterTraceFunction(SwiftInt index) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return llvm::StringRef(mod->getOptions().InterpreterTraceFunctions[index]);
+}
+
+SwiftInt BridgedPassContext::getInterpreterRecentEvents() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getOptions().InterpreterRecentEvents;
+}
+
+void BridgedPassContext::setInterpretedProgramExitStatus(SwiftInt status,
+                                                         bool trapped) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  mod->setInterpretedProgramExitStatus((int)status, trapped);
+}
+
 bool BridgedPassContext::hasFeature(BridgedFeature feature) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
   return mod->getASTContext().LangOpts.hasFeature(swift::Feature(feature));

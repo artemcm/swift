@@ -1,0 +1,26 @@
+// RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+
+// A loop that never ends stops at the step limit, which counts terminators
+// and calls: the only limit on a run that does not recurse. The loop has an
+// exit the program never takes (the verifier rejects a loop without one).
+
+// CHECK: step_limit.sil:[[@LINE+14]]:3: error: cannot interpret program: step limit of 100000000 reached
+// CHECK: step_limit.sil:[[@LINE+13]]:3: note: in @main
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int1, 0
+  br bb1
+
+bb1:
+  cond_br %0, bb3, bb2
+
+bb2:
+  br bb1
+
+bb3:
+  %5 = integer_literal $Builtin.Int32, 0
+  return %5
+}

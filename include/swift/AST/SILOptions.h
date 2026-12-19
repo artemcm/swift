@@ -186,6 +186,25 @@ public:
   /// and go from OSSA to non-ownership SIL.
   bool StopOptimizationBeforeLoweringOwnership = false;
 
+  /// Run the program by interpreting its SIL (-interpret-sil). The
+  /// sil-interpreter pass then reports the program's exit status to the
+  /// frontend through the SILModule instead of printing it.
+  bool InterpretSIL = false;
+
+  /// How much of its work the SIL interpreter traces on stderr
+  /// (-interpret-sil-trace): 0 none, 1 calls, 2 blocks, 3 instructions,
+  /// 4 memory operations. Each level includes the ones before it.
+  unsigned InterpreterTraceLevel = 0;
+
+  /// Functions inside which the trace has the chosen level, with their
+  /// callees (-interpret-sil-trace-function); elsewhere it is at most calls.
+  /// Empty means everywhere.
+  std::vector<std::string> InterpreterTraceFunctions;
+
+  /// Interpreter events reported after a program stops early
+  /// (-interpret-sil-recent).
+  unsigned InterpreterRecentEvents = 32;
+
   /// Allow recompilation of a non-OSSA module to an OSSA module when imported
   /// from another OSSA module.
   bool EnableRecompilationToOSSAModule = false;

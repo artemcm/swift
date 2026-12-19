@@ -106,7 +106,7 @@ let package = Package(
       swiftSettings: silInterpreterSettings),
     .compilerModuleTarget(
       name: "Optimizer",
-      dependencies: ["Basic", "AST", "SIL"]),
+      dependencies: ["Basic", "AST", "SIL", "SILInterpreter"]),
   ],
   cxxLanguageStandard: .cxx17
 )

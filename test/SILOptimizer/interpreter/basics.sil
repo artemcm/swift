@@ -1,0 +1,219 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M | %FileCheck %s --check-prefix=FRONTEND
+
+// The SIL interpreter runs @main and prints what the program wrote through
+// putchar, then how main ended. This file covers T1 of the interpreter
+// prototype: integers, aggregates, the integer builtins, branches with block
+// arguments, calls, recursion, and the putchar shim.
+
+sil_stage canonical
+
+import Builtin
+import Swift
+
+// CHECK:      6765
+// CHECK-NEXT: 5050
+// CHECK-NEXT: 44
+// CHECK-NEXT: 1
+// CHECK-NEXT: 1
+// CHECK-NEXT: 0
+// CHECK-NEXT: 100
+// CHECK-NEXT: 1
+// CHECK-NEXT: 255
+// CHECK-NEXT: sil-interpreter: main returned 7
+
+// Under swift-frontend -interpret-sil, main's result is the exit status.
+// FRONTEND:      6765
+// FRONTEND:      255
+// FRONTEND-NEXT: exit status: 7
+// FRONTEND-NOT:  sil-interpreter
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Writes one byte.
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+// Writes a non-negative number in decimal, recursively.
+sil [ossa] @printDecimal : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %ten = integer_literal $Builtin.Int64, 10
+  %1 = builtin "cmp_sge_Int64"(%0, %ten) : $Builtin.Int1
+  cond_br %1, bb1, bb3
+
+bb1:
+  %2 = builtin "sdiv_Int64"(%0, %ten) : $Builtin.Int64
+  %3 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%2) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb2
+
+bb3:
+  br bb2
+
+bb2:
+  %5 = builtin "srem_Int64"(%0, %ten) : $Builtin.Int64
+  %zero = integer_literal $Builtin.Int64, 48
+  %6 = builtin "add_Int64"(%5, %zero) : $Builtin.Int64
+  %7 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %8 = apply %7(%6) : $@convention(thin) (Builtin.Int64) -> ()
+  %9 = tuple ()
+  return %9
+}
+
+// Writes a number and a newline.
+sil [ossa] @printLine : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+  %3 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @printFlag : $@convention(thin) (Builtin.Int1) -> () {
+bb0(%0 : $Builtin.Int1):
+  %1 = builtin "zextOrBitCast_Int1_Int64"(%0) : $Builtin.Int64
+  %2 = function_ref @printLine : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %2(%1) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = tuple ()
+  return %4
+}
+
+// fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2), with overflow checks as
+// Swift emits them.
+sil [ossa] @fib : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %two = integer_literal $Builtin.Int64, 2
+  %1 = builtin "cmp_slt_Int64"(%0, %two) : $Builtin.Int1
+  cond_br %1, bb1, bb2
+
+bb1:
+  br bb3(%0)
+
+bb2:
+  %one = integer_literal $Builtin.Int64, 1
+  %check = integer_literal $Builtin.Int1, -1
+  %2 = builtin "ssub_with_overflow_Int64"(%0, %one, %check) : $(Builtin.Int64, Builtin.Int1)
+  %3 = tuple_extract %2, 0
+  %4 = tuple_extract %2, 1
+  cond_fail %4, "arithmetic overflow"
+  %5 = builtin "ssub_with_overflow_Int64"(%0, %two, %check) : $(Builtin.Int64, Builtin.Int1)
+  %6 = tuple_extract %5, 0
+  %f = function_ref @fib : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %7 = apply %f(%3) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %8 = apply %f(%6) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %9 = builtin "sadd_with_overflow_Int64"(%7, %8, %check) : $(Builtin.Int64, Builtin.Int1)
+  %10 = tuple_extract %9, 0
+  %11 = tuple_extract %9, 1
+  cond_fail %11, "arithmetic overflow"
+  br bb3(%10)
+
+bb3(%r : $Builtin.Int64):
+  return %r
+}
+
+// Sum of 1...100 in a loop whose state travels in block arguments.
+sil [ossa] @sumTo100 : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  %1 = integer_literal $Builtin.Int64, 1
+  br bb1(%0, %1)
+
+bb1(%sum : $Builtin.Int64, %i : $Builtin.Int64):
+  %limit = integer_literal $Builtin.Int64, 100
+  %2 = builtin "cmp_sgt_Int64"(%i, %limit) : $Builtin.Int1
+  cond_br %2, bb3, bb2
+
+bb2:
+  %3 = builtin "add_Int64"(%sum, %i) : $Builtin.Int64
+  %one = integer_literal $Builtin.Int64, 1
+  %4 = builtin "add_Int64"(%i, %one) : $Builtin.Int64
+  br bb1(%3, %4)
+
+bb3:
+  return %sum
+}
+
+// A struct and a tuple, built and taken apart.
+sil [ossa] @swapPair : $@convention(thin) (Int, Int) -> (Int, Int) {
+bb0(%0 : $Int, %1 : $Int):
+  %2 = tuple (%1, %0)
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %printLine = function_ref @printLine : $@convention(thin) (Builtin.Int64) -> ()
+  %printFlag = function_ref @printFlag : $@convention(thin) (Builtin.Int1) -> ()
+
+  // 6765
+  %n = integer_literal $Builtin.Int64, 20
+  %fib = function_ref @fib : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %1 = apply %fib(%n) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %2 = apply %printLine(%1) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // 5050
+  %sum = function_ref @sumTo100 : $@convention(thin) () -> Builtin.Int64
+  %3 = apply %sum() : $@convention(thin) () -> Builtin.Int64
+  %4 = apply %printLine(%3) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // 200 + 100 wraps to 44 in 8 bits.
+  %a8 = integer_literal $Builtin.Int8, 200
+  %b8 = integer_literal $Builtin.Int8, 100
+  %5 = builtin "add_Int8"(%a8, %b8) : $Builtin.Int8
+  %6 = builtin "zextOrBitCast_Int8_Int64"(%5) : $Builtin.Int64
+  %7 = apply %printLine(%6) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // 16 * 16 overflows UInt8.
+  %s8 = integer_literal $Builtin.Int8, 16
+  %nocheck = integer_literal $Builtin.Int1, 0
+  %8 = builtin "umul_with_overflow_Int8"(%s8, %s8, %nocheck) : $(Builtin.Int8, Builtin.Int1)
+  %9 = tuple_extract %8, 1
+  %10 = apply %printFlag(%9) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // 300 does not fit in Int8; 100 does.
+  %big = integer_literal $Builtin.Int64, 300
+  %11 = builtin "s_to_s_checked_trunc_Int64_Int8"(%big) : $(Builtin.Int8, Builtin.Int1)
+  %12 = tuple_extract %11, 1
+  %13 = apply %printFlag(%12) : $@convention(thin) (Builtin.Int1) -> ()
+  %small = integer_literal $Builtin.Int64, 100
+  %14 = builtin "s_to_s_checked_trunc_Int64_Int8"(%small) : $(Builtin.Int8, Builtin.Int1)
+  %15 = tuple_extract %14, 1
+  %16 = apply %printFlag(%15) : $@convention(thin) (Builtin.Int1) -> ()
+  %17 = tuple_extract %14, 0
+  %18 = builtin "sextOrBitCast_Int8_Int64"(%17) : $Builtin.Int64
+  %19 = apply %printLine(%18) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // -16 >> 2 == -4 with an arithmetic shift.
+  %m16 = integer_literal $Builtin.Int64, -16
+  %sh = integer_literal $Builtin.Int64, 2
+  %20 = builtin "ashr_Int64"(%m16, %sh) : $Builtin.Int64
+  %m4 = integer_literal $Builtin.Int64, -4
+  %21 = builtin "cmp_eq_Int64"(%20, %m4) : $Builtin.Int1
+  %22 = apply %printFlag(%21) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // A tuple through a call and a struct_extract: swap (255, 9), print the
+  // second element.
+  %x = integer_literal $Builtin.Int64, 9
+  %y = integer_literal $Builtin.Int64, 255
+  %xi = struct $Int (%x)
+  %yi = struct $Int (%y)
+  %swap = function_ref @swapPair : $@convention(thin) (Int, Int) -> (Int, Int)
+  %23 = apply %swap(%yi, %xi) : $@convention(thin) (Int, Int) -> (Int, Int)
+  %24 = tuple_extract %23, 1
+  %25 = struct_extract %24, #Int._value
+  %26 = apply %printLine(%25) : $@convention(thin) (Builtin.Int64) -> ()
+
+  %seven = integer_literal $Builtin.Int32, 7
+  %27 = struct $Int32 (%seven)
+  return %27
+}

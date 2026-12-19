@@ -1,0 +1,66 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/catalyst.sil -parse-stdlib -target arm64-apple-ios14.0-macabi -target-variant arm64-apple-darwin20 2>&1 | %FileCheck %s --check-prefix=CATALYST
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/zippered.sil -parse-stdlib -target arm64-apple-macosx11.0 -target-variant arm64-apple-ios14.0-macabi 2>&1 | %FileCheck %s --check-prefix=ZIPPERED
+// REQUIRES: OS=macosx
+
+// OS version queries are answered as availability checking reads them, for
+// a process running as the -target platform at its deployment target. A
+// "variant" version is always the macCatalyst (iOS) one, whichever of
+// -target and -target-variant names it, and a query with versions for both
+// platforms answers from the -target platform's alone.
+
+//--- catalyst.sil
+// The target is macCatalyst 14, so both variant (iOS) versions 11 and 12
+// are available: 4 + 1 + 2.
+// CATALYST-NOT: error
+// CATALYST: exit status: 7
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 11
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = builtin "targetVariantOSVersionAtLeast"(%0, %1, %1) : $Builtin.Int32
+  %3 = integer_literal $Builtin.Int32, 12
+  %4 = builtin "targetVariantOSVersionAtLeast"(%3, %1, %1) : $Builtin.Int32
+  %5 = integer_literal $Builtin.Int32, 2
+  %6 = builtin "mul_Int32"(%4, %5) : $Builtin.Int32
+  %7 = builtin "add_Int32"(%2, %6) : $Builtin.Int32
+  %8 = integer_literal $Builtin.Int32, 4
+  %9 = builtin "add_Int32"(%7, %8) : $Builtin.Int32
+  return %9
+}
+
+//--- zippered.sil
+// The target is macOS 11: macOS 12 or iOS 13 answers from macOS alone
+// (false), macOS 11 or iOS 99 is true, and the variant query iOS 13 is
+// true for the iOS 14 variant: 4 + 2 * 1 + 8 * 1.
+// ZIPPERED-NOT: error
+// ZIPPERED: exit status: 14
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Int32, 0
+  %v11 = integer_literal $Builtin.Int32, 11
+  %v12 = integer_literal $Builtin.Int32, 12
+  %v13 = integer_literal $Builtin.Int32, 13
+  %v99 = integer_literal $Builtin.Int32, 99
+  %a = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%v12, %z, %z, %v13, %z, %z) : $Builtin.Int32
+  %b = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%v11, %z, %z, %v99, %z, %z) : $Builtin.Int32
+  %c = builtin "targetVariantOSVersionAtLeast"(%v13, %z, %z) : $Builtin.Int32
+  %two = integer_literal $Builtin.Int32, 2
+  %four = integer_literal $Builtin.Int32, 4
+  %eight = integer_literal $Builtin.Int32, 8
+  %b2 = builtin "mul_Int32"(%b, %two) : $Builtin.Int32
+  %c8 = builtin "mul_Int32"(%c, %eight) : $Builtin.Int32
+  %s1 = builtin "add_Int32"(%a, %b2) : $Builtin.Int32
+  %s2 = builtin "add_Int32"(%s1, %c8) : $Builtin.Int32
+  %s3 = builtin "add_Int32"(%s2, %four) : $Builtin.Int32
+  return %s3
+}

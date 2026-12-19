@@ -73,6 +73,8 @@
 #include "swift/Migrator/Migrator.h"
 #include "swift/Option/Options.h"
 #include "swift/PrintAsClang/PrintAsClang.h"
+#include "swift/SILOptimizer/PassManager/PassManager.h"
+#include "swift/SILOptimizer/PassManager/PassPipeline.h"
 #include "swift/SILOptimizer/PassManager/Passes.h"
 #include "swift/Serialization/SerializationOptions.h"
 #include "swift/Serialization/SerializedModuleLoader.h"
@@ -1585,6 +1587,7 @@ static bool performAction(CompilerInstance &Instance, int &ReturnValue,
   case FrontendOptions::ActionType::EmitSILGenOSSA:
   case FrontendOptions::ActionType::EmitSIBGen:
   case FrontendOptions::ActionType::EmitSIL:
+  case FrontendOptions::ActionType::InterpretSIL:
   case FrontendOptions::ActionType::EmitLoweredSIL:
   case FrontendOptions::ActionType::EmitSIB:
   case FrontendOptions::ActionType::EmitModuleOnly:
@@ -2264,6 +2267,57 @@ static bool generateReproducer(CompilerInstance &Instance,
   return false;
 }
 
+namespace {
+/// Records whether any error is diagnosed while it is attached.
+struct ErrorObserver : public DiagnosticConsumer {
+  unsigned errors = 0;
+  bool sawError() const { return errors != 0; }
+  void handleDiagnostic(SourceManager &, const DiagnosticInfo &info) override {
+    if (info.Kind == DiagnosticKind::Error)
+      ++errors;
+  }
+};
+} // end anonymous namespace
+
+/// Runs the program by interpreting its SIL (-interpret-sil). SIL processing
+/// stopped before ownership lowering, so the module is canonical OSSA. The
+/// program's output goes to stdout; a trap is diagnosed as an error.
+///
+/// \returns true if the interpreter could not run the program. Otherwise
+/// \p ReturnValue is the program's exit status: the value main returned, or,
+/// if it failed, the status a shell reports for a native program killed the
+/// same way: by a trap on the target (133 for SIGTRAP, or 132 for SIGILL
+/// where a trap is an undefined instruction, as on x86), or by abort() (134
+/// for SIGABRT), as the runtime ends a program on an exclusivity conflict.
+static bool interpretSIL(SILModule &SM, CompilerInstance &Instance,
+                         int &ReturnValue) {
+  // Only an error-free module is run, so that after the run an error can only
+  // be the pass's diagnostic of a trap (performCompile relies on this).
+  if (SM.getASTContext().hadError())
+    return true;
+  SILPassPipelinePlan plan(SM.getOptions());
+  plan.startPipeline("Interpret SIL");
+  plan.addSILInterpreter();
+  ErrorObserver errorsDuringRun;
+  Instance.getDiags().addConsumer(errorsDuringRun);
+  executePassPipelinePlan(&SM, plan);
+  Instance.getDiags().removeConsumer(errorsDuringRun);
+  std::optional<int> status = SM.getInterpretedProgramExitStatus();
+  if (!status) {
+    // The pass diagnoses every way a run ends without a status; without a
+    // diagnostic, the pass was skipped (-sil-disable-pass, bisection).
+    if (!SM.getASTContext().hadError())
+      SM.getASTContext().Diags.diagnose(SourceLoc(),
+                                        diag::error_interpret_sil_did_not_run);
+    return true;
+  }
+  ReturnValue = *status;
+  // A trap is diagnosed as one error; any other error fails the frontend.
+  Instance.setInterpretedProgramTrapped(SM.interpretedProgramTrapped() &&
+                                        errorsDuringRun.errors == 1);
+  return false;
+}
+
 /// Performs the compile requested by the user.
 /// \param Instance Will be reset after performIRGeneration when the verifier
 ///                 mode is NoVerify and there were no errors.
@@ -2298,9 +2352,23 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
 
   bool hadError =
       performAction(Instance, ReturnValue, observer, CommandLineArgs);
-  auto canIgnoreErrorForExit = [&Instance, &opts]() {
+
+  // A trap in a program run by -interpret-sil is diagnosed as an error, but
+  // the frontend's exit status is the program's. interpretSIL records the
+  // trap only if the module was error-free and the trap's diagnostic was the
+  // run's only error. An error emitted afterwards, by the end-of-pipeline
+  // actions, still fails the frontend.
+  bool interpretedProgramTrapped =
+      Action == FrontendOptions::ActionType::InterpretSIL && !hadError &&
+      Instance.interpretedProgramTrapped();
+  ErrorObserver laterErrors;
+  if (interpretedProgramTrapped)
+    Instance.getDiags().addConsumer(laterErrors);
+
+  auto canIgnoreErrorForExit = [&]() {
     return opts.AllowModuleWithCompilerErrors ||
-      (opts.isTypeCheckAction() && Instance.downgradeInterfaceVerificationErrors());
+      (opts.isTypeCheckAction() && Instance.downgradeInterfaceVerificationErrors()) ||
+      (interpretedProgramTrapped && !laterErrors.sawError());
   };
 
   // We might have freed the ASTContext already, but in that case we would
@@ -2311,6 +2379,8 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
     if (!canIgnoreErrorForExit())
       hadError |= Instance.getASTContext().hadError();
   }
+  if (interpretedProgramTrapped)
+    Instance.getDiags().removeConsumer(laterErrors);
   return hadError;
 }
 
@@ -2769,6 +2839,10 @@ static bool performCompileStepsPostSILGenImpl(
                  SaveSIL, Instance.getOutputBackend()))
       return true;
   }
+
+  // After the extra SIL outputs, which show the SIL that runs.
+  if (Action == FrontendOptions::ActionType::InterpretSIL)
+    return interpretSIL(*SM, Instance, ReturnValue);
 
   assert(Action >= FrontendOptions::ActionType::Immediate &&
          "All actions not requiring IRGen must have been handled!");

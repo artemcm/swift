@@ -1,0 +1,62 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/try.sil > %t/try.out 2> %t/try.err
+// RUN: %FileCheck %s --check-prefix=TRY < %t/try.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/try.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/top.sil > %t/top.out 2> %t/top.err
+// RUN: %FileCheck %s --check-prefix=TOP < %t/top.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/top.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/runtime.sil > %t/runtime.out 2> %t/runtime.err
+// RUN: %FileCheck %s --check-prefix=TOP < %t/runtime.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/runtime.out
+
+// An error that escapes a `try!` or top-level code ends the program with a
+// trap, as the runtime's swift_unexpectedError and swift_errorInMain do. A
+// Swift program cannot get here yet: throwing an `any Error` needs an
+// existential box. So the error here is main's argument, which the
+// interpreter cannot look into but may pass on.
+
+// STATUS: exit status: [[TRAP_STATUS]]
+
+//--- try.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @swift_unexpectedError : $@convention(thin) (@owned any Error, Builtin.RawPointer, Builtin.Word, Builtin.Int1, Builtin.Word) -> ()
+
+// TRY: error: interpreted program trapped: Fatal error: 'try!' expression unexpectedly raised an error
+sil [ossa] @main : $@convention(thin) (@owned any Error, Builtin.RawPointer) -> Int32 {
+bb0(%0 : @owned $any Error, %1 : $Builtin.RawPointer):
+  %2 = function_ref @swift_unexpectedError : $@convention(thin) (@owned any Error, Builtin.RawPointer, Builtin.Word, Builtin.Int1, Builtin.Word) -> ()
+  %3 = integer_literal $Builtin.Word, 0
+  %4 = integer_literal $Builtin.Int1, 0
+  %5 = apply %2(%0, %1, %3, %4, %3) : $@convention(thin) (@owned any Error, Builtin.RawPointer, Builtin.Word, Builtin.Int1, Builtin.Word) -> ()
+  unreachable
+}
+
+//--- top.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// TOP: error: interpreted program trapped: Fatal error: Error raised at top level
+sil [ossa] @main : $@convention(thin) (@owned any Error, Builtin.RawPointer) -> Int32 {
+bb0(%0 : @owned $any Error, %1 : $Builtin.RawPointer):
+  %2 = builtin "errorInMain"(%0) : $()
+  unreachable
+}
+
+//--- runtime.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @swift_errorInMain : $@convention(thin) (@guaranteed any Error) -> ()
+
+sil [ossa] @main : $@convention(thin) (@guaranteed any Error, Builtin.RawPointer) -> Int32 {
+bb0(%0 : @guaranteed $any Error, %1 : $Builtin.RawPointer):
+  %2 = function_ref @swift_errorInMain : $@convention(thin) (@guaranteed any Error) -> ()
+  %3 = apply %2(%0) : $@convention(thin) (@guaranteed any Error) -> ()
+  unreachable
+}

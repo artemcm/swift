@@ -1248,6 +1248,8 @@ def use_malloc : Flag<["-"], "use-malloc">,
            "(for memory debugging)">;
 
 def interpret : Flag<["-"], "interpret">, HelpText<"Immediate mode">, ModeOpt;
+def interpret_sil : Flag<["-"], "interpret-sil">,
+  HelpText<"Run the program by interpreting its SIL">, ModeOpt;
 
 def verify_type_layout : JoinedOrSeparate<["-"], "verify-type-layout">,
   HelpText<"Verify compile-time and runtime type layout information for type">,

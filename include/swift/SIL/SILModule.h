@@ -451,6 +451,15 @@ private:
   /// Action to be executed for serializing the SILModule.
   ActionCallback SerializeSILAction;
 
+  /// The exit status of the program the sil-interpreter pass ran under
+  /// -interpret-sil: the value main returned or, if the program failed, the
+  /// status a shell reports for a native program killed the same way: 133
+  /// (SIGTRAP) or 132 (SIGILL), as the target's trap instruction raises, or
+  /// 134 (SIGABRT) for a failure the runtime reports with abort().
+  std::optional<int> InterpretedProgramExitStatus;
+  /// Whether the interpreted program failed (trapped or aborted).
+  bool InterpretedProgramTrapped = false;
+
   BasicBlockNameMapType basicBlockNames;
 
   // Specialization attributes which need to be added to a function once it is created.
@@ -588,6 +597,16 @@ public:
   /// Set a serialization action.
   void setSerializeSILAction(ActionCallback SerializeSILAction);
   ActionCallback getSerializeSILAction() const;
+
+  /// Set by the sil-interpreter pass under -interpret-sil.
+  void setInterpretedProgramExitStatus(int status, bool trapped) {
+    InterpretedProgramExitStatus = status;
+    InterpretedProgramTrapped = trapped;
+  }
+  std::optional<int> getInterpretedProgramExitStatus() const {
+    return InterpretedProgramExitStatus;
+  }
+  bool interpretedProgramTrapped() const { return InterpretedProgramTrapped; }
 
   /// Set a flag indicating that this module is serialized already.
   void setSerialized() { serialized = true; }

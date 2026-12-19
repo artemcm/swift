@@ -1,0 +1,78 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// Enums in memory: init_enum_data_addr writes a payload and selects its
+// case, inject_enum_addr of that case keeps the payload, switch_enum_addr
+// reads the case, and unchecked_take_enum_data_addr, copy_addr [take] and
+// destroy_addr move values out, all in generic code. (load [take] needs a
+// non-trivial loadable type, which needs classes.)
+
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @wrap : $@convention(thin) <T> (@in T) -> @out Optional<T> {
+bb0(%0 : $*Optional<T>, %1 : $*T):
+  %2 = init_enum_data_addr %0, #Optional.some!enumelt
+  copy_addr [take] %1 to [init] %2
+  inject_enum_addr %0, #Optional.some!enumelt
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @unwrapOr : $@convention(thin) <T> (@in Optional<T>, @in T) -> @out T {
+bb0(%0 : $*T, %1 : $*Optional<T>, %2 : $*T):
+  switch_enum_addr %1, case #Optional.some!enumelt: bb1, case #Optional.none!enumelt: bb2
+
+bb1:
+  %4 = unchecked_take_enum_data_addr %1, #Optional.some!enumelt
+  copy_addr [take] %4 to [init] %0
+  destroy_addr %2
+  br bb3
+
+bb2:
+  copy_addr [take] %2 to [init] %0
+  br bb3
+
+bb3:
+  %10 = tuple ()
+  return %10
+}
+
+// 42 from some(42), then 7 from none with default 7: 42 * 100 + 7.
+// CHECK: sil-interpreter: main returned 4207
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %value = alloc_stack $Int32
+  %fallback = alloc_stack $Int32
+  %optional = alloc_stack $Optional<Int32>
+  %result = alloc_stack $Int32
+  %wrap = function_ref @wrap : $@convention(thin) <T> (@in T) -> @out Optional<T>
+  %unwrap = function_ref @unwrapOr : $@convention(thin) <T> (@in Optional<T>, @in T) -> @out T
+
+  %c42 = integer_literal $Builtin.Int32, 42
+  %i42 = struct $Int32 (%c42)
+  store %i42 to [trivial] %value
+  %c7 = integer_literal $Builtin.Int32, 7
+  %i7 = struct $Int32 (%c7)
+  store %i7 to [trivial] %fallback
+  %w = apply %wrap<Int32>(%optional, %value) : $@convention(thin) <T> (@in T) -> @out Optional<T>
+  %u = apply %unwrap<Int32>(%result, %optional, %fallback) : $@convention(thin) <T> (@in Optional<T>, @in T) -> @out T
+  %first = load [trivial] %result
+
+  inject_enum_addr %optional, #Optional.none!enumelt
+  store %i7 to [trivial] %fallback
+  %u2 = apply %unwrap<Int32>(%result, %optional, %fallback) : $@convention(thin) <T> (@in Optional<T>, @in T) -> @out T
+  %second = load [trivial] %result
+
+  dealloc_stack %result
+  dealloc_stack %optional
+  dealloc_stack %fallback
+  dealloc_stack %value
+  %f = struct_extract %first, #Int32._value
+  %s = struct_extract %second, #Int32._value
+  %c100 = integer_literal $Builtin.Int32, 100
+  %m = builtin "mul_Int32"(%f, %c100) : $Builtin.Int32
+  %sum = builtin "add_Int32"(%m, %s) : $Builtin.Int32
+  %r = struct $Int32 (%sum)
+  return %r
+}

@@ -1,0 +1,111 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/reads.sil -o /dev/null | %FileCheck %s --check-prefix=NO-CONFLICT
+// RUN: not %target-sil-opt -sil-interpreter %t/read_in_modify.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CONFLICT
+// RUN: not %target-sil-opt -sil-interpreter %t/modify_in_read.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CONFLICT
+// RUN: %target-sil-opt -sil-interpreter %t/untracked.sil -o /dev/null | %FileCheck %s --check-prefix=NO-CONFLICT
+// RUN: not %target-sil-opt -sil-interpreter %t/checked.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CONFLICT
+
+// Two dynamic accesses to one address conflict unless both read, as the
+// runtime's swift_beginAccess decides: a read inside a modify, or a modify
+// inside a read. An access marked [no_nested_conflict] is checked against
+// the open accesses but not recorded, so no access inside it conflicts
+// with it.
+
+// NO-CONFLICT: sil-interpreter: main returned 0
+// CONFLICT:    error: interpreted program trapped: Simultaneous accesses
+
+//--- reads.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int32 = {
+  %initval = integer_literal $Builtin.Int32, 0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Builtin.Int32
+  %1 = begin_access [read] [dynamic] %0 : $*Builtin.Int32
+  %2 = begin_access [read] [dynamic] %0 : $*Builtin.Int32
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- read_in_modify.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int32 = {
+  %initval = integer_literal $Builtin.Int32, 0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Builtin.Int32
+  %1 = begin_access [modify] [dynamic] %0 : $*Builtin.Int32
+  %2 = begin_access [read] [dynamic] %0 : $*Builtin.Int32
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- modify_in_read.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int32 = {
+  %initval = integer_literal $Builtin.Int32, 0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Builtin.Int32
+  %1 = begin_access [read] [dynamic] %0 : $*Builtin.Int32
+  %2 = begin_access [modify] [dynamic] %0 : $*Builtin.Int32
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- untracked.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int32 = {
+  %initval = integer_literal $Builtin.Int32, 0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Builtin.Int32
+  %1 = begin_access [modify] [dynamic] [no_nested_conflict] %0 : $*Builtin.Int32
+  %2 = begin_access [modify] [dynamic] %0 : $*Builtin.Int32
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- checked.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int32 = {
+  %initval = integer_literal $Builtin.Int32, 0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Builtin.Int32
+  %1 = begin_access [modify] [dynamic] %0 : $*Builtin.Int32
+  %2 = begin_access [read] [dynamic] [no_nested_conflict] %0 : $*Builtin.Int32
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
