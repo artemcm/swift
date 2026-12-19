@@ -294,6 +294,29 @@ struct BridgedPassContext {
   // IRGen
 
   SwiftInt getStaticSize(BridgedType type) const;
+  /// The answer of an OS version query of kind \p queryKind
+  /// (OSVersionQueryKind) on \p versions (3 or 6 components, as passed to
+  /// the query function) for a process that runs as the `-target` platform
+  /// at its deployment target: 1 or 0, or -1 if the query does not apply.
+  /// Versions are normalized as AvailabilityQuery normalizes them, so a
+  /// "variant" version is the macCatalyst one. For a target whose OS has no
+  /// versioning (neither an Apple OS nor Android), 0, as the standard
+  /// library answers there.
+  SwiftInt isOSVersionQueryTrue(SwiftInt queryKind,
+                                BridgedArrayRef versions) const;
+  /// What getEnumTag returns for case \p caseIndex (in declaration order)
+  /// of the enum type \p enumType: IRGen's tag index, which numbers cases
+  /// with a payload first, where a case whose payload is empty and trivial,
+  /// or which is unavailable, counts as one without a payload. -1 if not
+  /// known: no IRGen module, not an enum, or a C-compatible enum, for which
+  /// compiled code has no consistent answer.
+  SwiftInt getEnumTagIndex(BridgedType enumType, SwiftInt caseIndex) const;
+  /// The exit status a POSIX shell reports for a program killed by a Swift
+  /// trap on the target: 128 plus SIGILL where llvm.trap is an undefined
+  /// instruction (x86 `ud2`, 32-bit ARM `udf`, RISC-V `unimp`, SystemZ),
+  /// plus SIGTRAP where it is a breakpoint (AArch64 `brk`, and others). (A
+  /// Windows process ends with an exception code instead.)
+  SwiftInt getNativeTrapExitStatus() const;
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap
   getWitnessMethodSubstitutions(BridgedInstruction applySite, BridgedFunction witness,
                                 BridgedConformance conformance,

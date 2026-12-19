@@ -32,17 +32,17 @@ struct SimplifyContext : MutatingContext {
 // Those Type APIs get information from IRGenModule, so they are formally not part of SIL and
 // therefore need to be defined here, in the Optimizer module.
 extension Type {
-  func getStaticSize(context: SimplifyContext) -> Int? {
+  func getStaticSize(context: some Context) -> Int? {
     let v = context.bridgedPassContext.getStaticSize(self.bridged)
     return v == -1 ? nil : v
   }
 
-  func getStaticAlignment(context: SimplifyContext) -> Int? {
+  func getStaticAlignment(context: some Context) -> Int? {
     let v = context.bridgedPassContext.getStaticAlignment(self.bridged)
     return v == -1 ? nil : v
   }
 
-  func getStaticStride(context: SimplifyContext) -> Int? {
+  func getStaticStride(context: some Context) -> Int? {
     let v = context.bridgedPassContext.getStaticStride(self.bridged)
     return v == -1 ? nil : v
   }

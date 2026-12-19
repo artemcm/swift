@@ -12,10 +12,14 @@
 
 #include "swift/SILOptimizer/OptimizerBridging.h"
 #include "../../IRGen/GenClass.h"
+#include "../../IRGen/GenEnum.h"
 #include "../../IRGen/IRGenModule.h"
+#include "swift/AST/AvailabilityQuery.h"
+#include "swift/AST/AvailabilityRange.h"
 #include "swift/AST/ConformanceLookup.h"
 #include "swift/AST/SemanticAttrs.h"
 #include "swift/Basic/CodeGenerationModel.h"
+#include "swift/Basic/Platform.h"
 #include "swift/Demangling/ManglingMacros.h"
 #include "swift/SIL/DynamicCasts.h"
 #include "swift/SIL/OSSACompleteLifetime.h"
@@ -195,6 +199,72 @@ BridgedSubstitutionMap BridgedPassContext::getWitnessMethodSubstitutions(
   return swift::getWitnessMethodSubstitutions(
       *mod, swift::ApplySite(applySite.unbridged()), witness.getFunction(),
       conformance.unbridged(), origSubs.unbridged());
+}
+
+SwiftInt
+BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
+                                         BridgedArrayRef versions) const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  swift::ASTContext &ctx = mod->getASTContext();
+  const llvm::Triple &target = ctx.LangOpts.Target;
+  if (!target.isOSDarwin() && !target.isAndroid())
+    return 0;
+  if (queryKind < 0 || queryKind > 2)
+    return -1;
+  llvm::SmallVector<unsigned, 6> components;
+  for (SwiftInt c : versions.unbridged<SwiftInt>()) {
+    if (c < 0)
+      return -1;
+    components.push_back(c);
+  }
+  auto query = swift::AvailabilityQuery::forOSVersionQueryCall(
+      swift::OSVersionQueryKind(queryKind), components, ctx);
+  if (!query)
+    return -1;
+  // The process runs as the -target platform, so a query with a version for
+  // that platform answers from it alone, as compiler-rt's check does.
+  if (auto primary = query->getPrimaryRange())
+    return swift::AvailabilityRange::forDeploymentTarget(ctx).isContainedIn(
+        *primary);
+  if (auto variant = query->getVariantRange()) {
+    if (!ctx.LangOpts.TargetVariant)
+      return -1;
+    return swift::AvailabilityRange(
+               swift::getVersionForTriple(*ctx.LangOpts.TargetVariant))
+        .isContainedIn(*variant);
+  }
+  return -1;
+}
+
+SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
+                                             SwiftInt caseIndex) const {
+  irgen::IRGenModule *IGM = invocation->getIRGenModule();
+  swift::SILType type = enumType.unbridged();
+  auto *decl = type.getEnumDecl();
+  if (!IGM || !decl || caseIndex < 0)
+    return -1;
+  auto elements = decl->getAllElements();
+  if (caseIndex >= (SwiftInt)std::distance(elements.begin(), elements.end()))
+    return -1;
+  swift::EnumElementDecl *element = type.getEnumElement(caseIndex);
+  // Compiled code has no consistent getEnumTag for a C-compatible enum
+  // (IRGen's CCompatibleEnumImplStrategy): the value witness and a direct
+  // call disagree, so there is nothing to match.
+  if (decl->hasClangNode() || decl->isCCompatibleEnum())
+    return -1;
+  return irgen::getEnumImplStrategy(*IGM, type.getObjectType())
+      .getTagIndex(element);
+}
+
+SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  // llvm.trap lowers to an undefined instruction (SIGILL, 4) on x86, 32-bit
+  // ARM, RISC-V and SystemZ, and to a breakpoint (SIGTRAP, 5) elsewhere.
+  const llvm::Triple &target = mod->getASTContext().LangOpts.Target;
+  bool illegalInstruction = target.isX86() || target.isARM() ||
+                            target.isThumb() || target.isRISCV() ||
+                            target.getArch() == llvm::Triple::systemz;
+  return illegalInstruction ? 128 + 4 : 128 + 5;
 }
 
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {
