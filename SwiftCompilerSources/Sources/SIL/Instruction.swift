@@ -1357,6 +1357,13 @@ final public class IntegerLiteralInst : SingleValueInstruction {
     }
     return nil
   }
+
+  /// The number of bits of the literal's two's complement value.
+  public var bitWidth: Int { bridged.IntegerLiteralInst_getBitWidth() }
+
+  /// The 64-bit word at `index` of the literal's two's complement value,
+  /// least significant first; zero past the last word.
+  public func word(at index: Int) -> UInt64 { bridged.IntegerLiteralInst_getWord(index) }
 }
 
 final public class FloatLiteralInst : SingleValueInstruction {
@@ -1366,6 +1373,10 @@ final public class FloatLiteralInst : SingleValueInstruction {
     let b = bridged.FloatLiteralInst_getBits()
     return b.hasValue ? b.value : nil
   }
+
+  /// The bit pattern of a literal of at most 64 bits, zero-extended. Unlike
+  /// `bits`, it covers every Double, including those with bit 62 set.
+  public var bitPattern: UInt64 { bridged.FloatLiteralInst_getBitPattern() }
 }
 
 final public class StringLiteralInst : SingleValueInstruction {
@@ -1474,6 +1485,19 @@ final public class UncheckedBorrowEnumDataAddrInst : UncheckedEnumDataAddrInstBa
 
 final public class SelectEnumInst : SingleValueInstruction {
   public var enumOperand: Operand { operands[0] }
+
+  public var numCases: Int { bridged.SelectEnumInst_getNumCases() }
+
+  /// The enum case index of case `index` of the instruction.
+  public func caseIndex(of index: Int) -> Int { bridged.SelectEnumInst_getCaseIndex(index) }
+
+  /// The result for case `index` of the instruction.
+  public func result(of index: Int) -> Value { operands[1 + index].value }
+
+  /// The result for cases not listed, if any.
+  public var defaultResult: Value? {
+    bridged.SelectEnumInst_hasDefault() ? operands[operands.count - 1].value : nil
+  }
 }
 
 final public class RefElementAddrInst : SingleValueInstruction, UnaryInstruction, VarDeclInstruction {
@@ -2270,6 +2294,10 @@ final public class BeginAccessInst : SingleValueInstruction, UnaryInstruction {
     /// Access to pointers that are signed via pointer authentication.
     case signed = 4
   }
+  /// True if no access nested in this one conflicts with it. A dynamically
+  /// enforced access with this flag is checked but not tracked.
+  public var hasNoNestedConflict: Bool { bridged.BeginAccessInst_hasNoNestedConflict() }
+
   public var enforcement: Enforcement {
     Enforcement(rawValue: bridged.BeginAccessInst_getEnforcement())!
   }
