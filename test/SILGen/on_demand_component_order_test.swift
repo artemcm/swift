@@ -395,7 +395,7 @@ func lazily() {
 }
 
 // GROUPACCESSORS: Closure group for access-enforcement-selection: $s1M7wrappedyyF $s1M7wrappedyyFyyXEfU_ $s1M7wrappedyyF1xL_Sivg $s1M7wrappedyyFyyXEfU0_{{$}}
-// GROUPACCESSORS: Closure group for access-enforcement-selection: $s1M6lazilyyyF $s1M6lazilyyyFyyXEfU_ $s1M6lazilyyyF1lL_SivgSiyXEfU0_ $s1M6lazilyyyF1lL_Sivg $s1M6lazilyyyF1lL_SivgSiyXEfU0_yyXEfU_ $s1M6lazilyyyFyyXEfU1_{{$}}
+// GROUPACCESSORS: Closure group for access-enforcement-selection: $s1M6lazilyyyF $s1M6lazilyyyFyyXEfU_ $s1M6lazilyyyF1lL_SivgSiyXEfU_ $s1M6lazilyyyF1lL_Sivg $s1M6lazilyyyF1lL_SivgSiyXEfU_yyXEfU_ $s1M6lazilyyyFyyXEfU0_{{$}}
 
 // ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M7wrappedyyF{{$}}
 // ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M7wrappedyyFyyXEfU_{{$}}
@@ -403,10 +403,10 @@ func lazily() {
 // ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M7wrappedyyFyyXEfU0_{{$}}
 // ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyF{{$}}
 // ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyFyyXEfU_{{$}}
-// ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyF1lL_SivgSiyXEfU0_{{$}}
+// ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyF1lL_SivgSiyXEfU_{{$}}
 // ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyF1lL_Sivg{{$}}
-// ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyF1lL_SivgSiyXEfU0_yyXEfU_{{$}}
-// ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyFyyXEfU1_{{$}}
+// ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyF1lL_SivgSiyXEfU_yyXEfU_{{$}}
+// ACCESSORS: NoReturnFolding (noreturn-folding), Function: $s1M6lazilyyyFyyXEfU0_{{$}}
 
 //--- Promoted.swift
 
