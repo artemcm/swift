@@ -174,7 +174,10 @@ SILFunctionBodyRequest::evaluate(Evaluator &evaluator,
   // are created via SILGenModule::getFunction and may be queued in
   // pendingForcedFunctions. The drain loop in ASTLoweringRequest handles
   // emitting those bodies.
+  unsigned errorsBefore = SGM->onDemandErrorCount;
   SGM->emitFunctionDefinition(constant, f);
+  if (SGM->onDemandErrorCount != errorsBefore)
+    SGM->bodiesWithErrors.insert(f);
   return f;
 }
 
@@ -254,9 +257,15 @@ static void collectClosureComponent(Evaluator &evaluator, SILFunction *root,
 /// component, so that the closure group passes see each closure with its
 /// scope, then marks the other members canonical, so that their own requests
 /// skip the pipelines. The caller marks \p f.
-static void diagnoseClosureComponent(Evaluator &evaluator, SILFunction *f) {
+/// Runs the function-only diagnostic pipeline over f's closure component and
+/// returns true, or returns false if the component may not be diagnosed: as
+/// legacy runs no SIL pass after SILGen reported an error, a component whose
+/// bodies diagnosed one is left undiagnosed, and so is every component once
+/// seeding diagnosed one (SILGenModule::skipOnDemandDiagnostics).
+static bool diagnoseClosureComponent(Evaluator &evaluator, SILFunction *f) {
   auto &silMod = f->getModule();
-  if (auto *SGM = silMod.getASTContext().getActiveSILGenModule())
+  auto *SGM = silMod.getASTContext().getActiveSILGenModule();
+  if (SGM)
     ASSERT(!SGM->deferCanonicalization &&
            "diagnoseClosureComponent evaluated while canonicalization is deferred");
   llvm::SmallSetVector<SILFunction *, 8> members;
@@ -269,9 +278,19 @@ static void diagnoseClosureComponent(Evaluator &evaluator, SILFunction *f) {
   });
   // The bodies that the members' OnDemandSILLinker would otherwise meet
   // missing (D18).
-  if (auto *SGM = silMod.getASTContext().getActiveSILGenModule())
+  if (SGM)
     for (SILFunction *member : members)
       SGM->emitOnDemandBodiesReferencedBy(member);
+  if (SGM && (SGM->skipOnDemandDiagnostics ||
+              llvm::any_of(members, [&](SILFunction *member) {
+                return SGM->bodiesWithErrors.count(member);
+              }))) {
+    DEBUG_WITH_TYPE("silgen-requests",
+                    llvm::dbgs() << "[component not diagnosed] "
+                                 << f->getName() << "\n");
+    SGM->undiagnosedFunctions.insert(members.begin(), members.end());
+    return false;
+  }
   {
     SILPassManager PM(&silMod, /*isMandatory=*/true, /*IRMod=*/nullptr);
     PM.executePassPipelinePlan(
@@ -282,6 +301,7 @@ static void diagnoseClosureComponent(Evaluator &evaluator, SILFunction *f) {
   for (SILFunction *member : members)
     if (member != f && member->isDefinition())
       member->setFunctionStage(SILStage::Canonical);
+  return true;
 }
 
 SILFunction *
@@ -309,8 +329,11 @@ CanonicalSILFunctionRequest::evaluate(Evaluator &evaluator,
   TraceScope _ts5;
   auto *f = evaluateOrFatal(evaluator,
                             DiagnosedSILFunctionRequest{constant});
-  // Only a function with a body reaches the Canonical stage.
-  if (!f->empty() && !f->isAlreadyCanonical())
+  // Only a function with a body reaches the Canonical stage, and only one
+  // that was diagnosed.
+  auto *SGM = f->getASTContext().getActiveSILGenModule();
+  if (!f->empty() && !f->isAlreadyCanonical() &&
+      !(SGM && SGM->undiagnosedFunctions.count(f)))
     f->setFunctionStage(SILStage::Canonical);
   return f;
 }
@@ -368,8 +391,8 @@ CanonicalSynthesizedFunctionRequest::evaluate(Evaluator &evaluator,
   }
   // A synthesized function can hold user code with closures, such as a
   // global's lazy initializer: its component, as for a declaration's body.
-  diagnoseClosureComponent(evaluator, f);
-  f->setFunctionStage(SILStage::Canonical);
+  if (diagnoseClosureComponent(evaluator, f))
+    f->setFunctionStage(SILStage::Canonical);
   return f;
 }
 

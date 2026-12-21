@@ -227,6 +227,20 @@ public:
 
   /// Set while the on-demand seeder or conformance drain runs (D12, D25).
   bool deferCanonicalization = false;
+
+  /// Errors diagnosed while lowering on demand. Legacy runs no SIL pass once
+  /// SILGen has reported an error, since the SIL may be incomplete; on demand
+  /// the diagnostic pipeline runs between bodies, so it decides per closure
+  /// component instead (SILGenRequests.cpp, diagnoseClosureComponent).
+  unsigned onDemandErrorCount = 0;
+  /// Set when seeding, which emits every top-level body, diagnosed an error
+  /// in whole-file lowering: then, as legacy, no component is diagnosed.
+  bool skipOnDemandDiagnostics = false;
+  /// Bodies whose emission diagnosed an error.
+  llvm::SmallPtrSet<SILFunction *, 4> bodiesWithErrors;
+  /// Members of components that skipped the diagnostic pipeline. They stay
+  /// below Canonical, so no inliner takes their bodies.
+  llvm::SmallPtrSet<SILFunction *, 8> undiagnosedFunctions;
   std::vector<SILDeclRef> deferredCanonicalRefs;
   std::vector<SILFunction *> deferredSynthesizedFunctions;
 

@@ -123,7 +123,10 @@ final class D {
 //--- InlinerAfterError.swift
 
 // The default-argument generator of g is emitted, and calls a transparent
-// function that the gate declines. The inliner asks for its body.
+// function that the gate declines. Since the error, no diagnostic pipeline
+// runs (on_demand_silgen_errors_test.swift), so the inliner never asks for
+// t's body, and t's missing initialization is not diagnosed; before that rule
+// the inliner asked for the body and the gate declined it.
 
 func uses(_ v: Nonexistent) {} // expected-error {{cannot find type 'Nonexistent' in scope}}
 
@@ -134,7 +137,8 @@ func uses(_ v: Nonexistent) {} // expected-error {{cannot find type 'Nonexistent
 
 public func g(x: Int = t()) {}
 
-// INLINER: [declined] #t
+// INLINER: [component not diagnosed] $s4Test1g1xySi_tFfA_
+// INLINER-NOT: SILFunctionBodyRequest: #t
 
 //--- NoError.swift
 

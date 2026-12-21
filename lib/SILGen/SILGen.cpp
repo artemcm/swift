@@ -19,6 +19,7 @@
 #include "swift/AST/ClangModuleLoader.h"
 #include "swift/AST/ConformanceLookup.h"
 #include "swift/AST/Decl.h"
+#include "swift/AST/DiagnosticConsumer.h"
 #include "swift/AST/DiagnosticsFrontend.h"
 #include "swift/AST/DiagnosticsSIL.h"
 #include "swift/AST/Evaluator.h"
@@ -34,6 +35,7 @@
 #include "swift/AST/SILGenRequests.h"
 #include "swift/AST/SourceFile.h"
 #include "swift/AST/TypeCheckRequests.h"
+#include "swift/Basic/Defer.h"
 #include "swift/Basic/Assertions.h"
 #include "swift/Basic/Statistic.h"
 #include "swift/ClangImporter/ClangModule.h"
@@ -3341,6 +3343,22 @@ static void queueForcedFunctions(Lowering::SILGenModule &SGM,
 /// then fire CanonicalSILFunctionRequest (to run the mandatory pipeline).
 /// After all functions are canonicalized, sets the module-level flags
 /// so the legacy pipeline (runSILDiagnosticPasses) is a no-op.
+namespace {
+/// Counts the errors diagnosed while lowering on demand
+/// (SILGenModule::onDemandErrorCount).
+class OnDemandErrorCounter final : public DiagnosticConsumer {
+  SILGenModule &SGM;
+
+public:
+  explicit OnDemandErrorCounter(SILGenModule &SGM) : SGM(SGM) {}
+
+  void handleDiagnostic(SourceManager &, const DiagnosticInfo &info) override {
+    if (info.Kind == DiagnosticKind::Error)
+      ++SGM.onDemandErrorCount;
+  }
+};
+} // end anonymous namespace
+
 static void emitOnDemandViaRequests(Evaluator &evaluator,
                                     ASTLoweringDescriptor desc,
                                     Lowering::SILGenModule &SGM) {
@@ -3404,6 +3422,12 @@ static void emitOnDemandViaRequests(Evaluator &evaluator,
   }
   DEBUG_WITH_TYPE("silgen-requests",
                   llvm::dbgs() << "[seeding complete]\n");
+  // Seeding emitted every top-level body. Legacy runs no SIL pass once
+  // SILGen has reported an error, so in whole-file lowering neither does on
+  // demand. Single-root lowering diagnoses its root whatever else failed, and
+  // decides per component (diagnoseClosureComponent).
+  if (rootSpec.empty() && SGM.onDemandErrorCount != 0)
+    SGM.skipOnDemandDiagnostics = true;
   // The tables of the conformances that seeding used, before the functions
   // deferred while seeding are canonicalized: a thunk's linker needs the
   // table of a synthesized conformance it uses. Then queue what the seeds and
@@ -3450,7 +3474,9 @@ static void emitOnDemandViaRequests(Evaluator &evaluator,
     }
     for (auto &f : SGM.M) {
       auto ref = f.getDeclRef();
-      if (!ref || f.empty() || f.isAlreadyCanonical() || resolved.count(ref))
+      // A component left undiagnosed after a SILGen error is done as well.
+      if (!ref || f.empty() || f.isAlreadyCanonical() || resolved.count(ref) ||
+          SGM.undiagnosedFunctions.count(&f))
         continue;
       // Ask the SILDeclRef, not the function: a function's DeclContext comes
       // from its debug scope, which for a default argument generator is an
@@ -3541,8 +3567,11 @@ static void emitOnDemandViaRequests(Evaluator &evaluator,
   // Commit the floor, so the legacy runSILGenPasses and runSILDiagnosticPasses,
   // which skip a module that hasCommittedCanonical(), become no-ops. This is a
   // second commit point beside runSILDiagnosticPasses: it also advances any
-  // function the request chain did not canonicalize.
-  SGM.M.commitStage(SILStage::Canonical);
+  // function the request chain did not canonicalize. A component left
+  // undiagnosed after a SILGen error stays raw, as legacy leaves the whole
+  // module when the frontend stops after SILGen errors.
+  if (SGM.undiagnosedFunctions.empty())
+    SGM.M.commitStage(SILStage::Canonical);
 }
 
 /// Whether \p desc lowers a module interface: an implicit module build, or
@@ -3607,6 +3636,17 @@ ASTLoweringRequest::evaluate(Evaluator &evaluator,
   SILGenModule SGM(*silMod, silMod->getSwiftModule());
   SGM.emittingOnDemand = onDemand;
   ActiveSILGenModuleScope activeScope(ctx, SGM);
+  // The frontend stops after SILGen errors unless it may emit a module with
+  // errors, and then legacy runs the passes anyway; so count errors only
+  // when it stops.
+  bool countErrors = onDemand && !ctx.LangOpts.AllowModuleWithCompilerErrors;
+  OnDemandErrorCounter errorCounter(SGM);
+  if (countErrors)
+    ctx.Diags.addConsumer(errorCounter);
+  SWIFT_DEFER {
+    if (countErrors)
+      ctx.Diags.removeConsumer(errorCounter);
+  };
 
   // Emit a specific set of SILDeclRefs if needed.
   if (auto Sources = desc.SourcesToEmit) {
