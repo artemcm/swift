@@ -14,6 +14,7 @@ set(driver_sources_and_options
                 swift_symbolgraph_extract_main.cpp
                 swift_synthesize_interface_main.cpp
                 swift_parse_test_main.cpp
+                silint_main.cpp
   LLVM_LINK_COMPONENTS
                 BitstreamReader
                 Plugins)

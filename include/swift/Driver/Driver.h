@@ -171,6 +171,7 @@ public:
     CacheTool,       // swift-cache-tool
     ParseTest,       // swift-parse-test
     SynthesizeInterface,  // swift-synthesize-interface
+    SILInterpreter,  // silint
   };
 
   class InputInfoMap;

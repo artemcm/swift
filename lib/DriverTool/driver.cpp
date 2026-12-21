@@ -87,6 +87,10 @@ extern int swift_llvm_opt_main(ArrayRef<const char *> argv, void *MainAddr);
 extern int autolink_extract_main(ArrayRef<const char *> Args, const char *Argv0,
                                  void *MainAddr);
 
+/// Run 'silint': run a program by interpreting its SIL.
+extern int silint_main(ArrayRef<const char *> Args, const char *Argv0,
+                       void *MainAddr);
+
 extern int modulewrap_main(ArrayRef<const char *> Args, const char *Argv0,
                            void *MainAddr);
 
@@ -537,6 +541,9 @@ static int run_driver(StringRef ExecName,
   case Driver::DriverKind::ParseTest:
     return swift_parse_test_main(argv, argv[0],
                                  (void *)(intptr_t)getExecutablePath);
+  case Driver::DriverKind::SILInterpreter:
+    return silint_main(TheDriver.getArgsWithoutProgramNameAndDriverMode(argv),
+                       argv[0], (void *)(intptr_t)getExecutablePath);
   default:
     break;
   }
