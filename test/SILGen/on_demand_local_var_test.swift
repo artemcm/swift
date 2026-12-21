@@ -14,16 +14,17 @@
 // RUN: %FileCheck --implicit-check-not='[unknown]' %s < %t/ondemand.sil
 
 // A box captured by a closure that is stored in a local `let` but never
-// escapes: legacy MandatoryAllocBoxToStack specializes the closure, promotes
-// the box, makes the accesses [static], and deletes the unspecialized closure.
-// On demand, the function pass AllocBoxToStack specializes the closure too,
-// but the accesses stay [dynamic] and the unspecialized closure stays. Known
-// difference, recorded here so that a fix shows up.
+// escapes: MandatoryAllocBoxToStack specializes the closure, promotes the box,
+// makes the accesses [static], and deletes the unspecialized closure. On
+// demand its function form OnDemandAllocBoxToStack does the same, and the
+// scoped pass manager deletes the unspecialized closure (D30).
 // RUN: %target-swift-emit-sil -parse-as-library -module-name M \
-// RUN:   %t/NonEscaping.swift | %FileCheck %s --check-prefix=NONESC-LEGACY
+// RUN:   %t/NonEscaping.swift -o %t/nonesc.legacy.sil
 // RUN: %target-swift-emit-sil -parse-as-library -module-name M \
 // RUN:   %t/NonEscaping.swift -Xllvm -sil-on-demand-emission -sil-verify-all \
-// RUN:   | %FileCheck %s --check-prefix=NONESC-ONDEMAND
+// RUN:   -o %t/nonesc.ondemand.sil
+// RUN: diff %t/nonesc.legacy.sil %t/nonesc.ondemand.sil
+// RUN: %FileCheck %s --check-prefix=NONESC < %t/nonesc.ondemand.sil
 
 // Static enforcement: a local var that no closure captures.
 // CHECK-LABEL: sil hidden @$s1M1fyS2iF :
@@ -55,21 +56,13 @@
 // CHECK:         begin_access [read] [dynamic]
 // CHECK-LABEL: } // end sil function '$s1M7counterySiycSiFSiycfU_'
 
-// NONESC-LEGACY-LABEL: sil hidden @$s1M7captureyS2iF :
-// NONESC-LEGACY:         begin_access [read] [static]
-// NONESC-LEGACY-LABEL: } // end sil function '$s1M7captureyS2iF'
-// NONESC-LEGACY-LABEL: sil private [closure] @$s1M7captureyS2iFySicfU_Tf0ns_n :
-// NONESC-LEGACY:         begin_access [modify] [static]
-// NONESC-LEGACY-LABEL: } // end sil function '$s1M7captureyS2iFySicfU_Tf0ns_n'
-// NONESC-LEGACY-NOT:   sil private [closure] @$s1M7captureyS2iFySicfU_ :
-
-// NONESC-ONDEMAND-LABEL: sil hidden @$s1M7captureyS2iF :
-// NONESC-ONDEMAND:         begin_access [read] [dynamic]
-// NONESC-ONDEMAND-LABEL: } // end sil function '$s1M7captureyS2iF'
-// NONESC-ONDEMAND-LABEL: sil private [closure] @$s1M7captureyS2iFySicfU_Tf0ns_n :
-// NONESC-ONDEMAND:         begin_access [modify] [dynamic]
-// NONESC-ONDEMAND-LABEL: } // end sil function '$s1M7captureyS2iFySicfU_Tf0ns_n'
-// NONESC-ONDEMAND-LABEL: sil private [closure] @$s1M7captureyS2iFySicfU_ :
+// NONESC-LABEL: sil hidden @$s1M7captureyS2iF :
+// NONESC:         begin_access [read] [static]
+// NONESC-LABEL: } // end sil function '$s1M7captureyS2iF'
+// NONESC-LABEL: sil private [closure] @$s1M7captureyS2iFySicfU_Tf0ns_n :
+// NONESC:         begin_access [modify] [static]
+// NONESC-LABEL: } // end sil function '$s1M7captureyS2iFySicfU_Tf0ns_n'
+// NONESC-NOT:   sil private [closure] @$s1M7captureyS2iFySicfU_ :
 
 //--- Parity.swift
 func f(_ x: Int) -> Int { var y = x; y += 1; return y }

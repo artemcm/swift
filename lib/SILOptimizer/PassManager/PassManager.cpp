@@ -1415,6 +1415,66 @@ getBottomUpOrder(llvm::ArrayRef<SILFunction *> members) {
   return std::move(walk.order);
 }
 
+/// The semantics attribute with which OnDemandAllocBoxToStack marks the
+/// originals of the closures it specializes. Must match
+/// `eraseIfDeadOnDemandAttribute` in AllocBoxToStack.swift.
+static constexpr llvm::StringLiteral EraseIfDeadOnDemandAttr =
+    "sil.on_demand.erase_if_dead";
+
+/// The functions that `functions` reference with function_ref.
+static llvm::SmallSetVector<SILFunction *, 8>
+getReferencedFunctions(llvm::ArrayRef<SILFunction *> functions) {
+  llvm::SmallSetVector<SILFunction *, 8> referenced;
+  for (SILFunction *F : functions)
+    for (SILBasicBlock &block : *F)
+      for (SILInstruction &inst : block)
+        if (auto *fri = dyn_cast<FunctionRefBaseInst>(&inst))
+          if (SILFunction *callee = fri->getInitiallyReferencedFunction())
+            referenced.insert(callee);
+  return referenced;
+}
+
+/// MandatoryAllocBoxToStack erases the originals of the closures it
+/// specialized once nothing references them (eraseIfDead, ignoring debugger
+/// preservation), so that later diagnostic passes do not see the unpromoted
+/// closure. Its function form OnDemandAllocBoxToStack cannot erase other
+/// functions; it marks the originals, and this erases them after the span that
+/// ran it, with the same rule. Boxes reach only the closures that capture them,
+/// so the originals are members of the component or functions the members
+/// referenced before the span. A marked function that stays alive loses the
+/// mark.
+static void eraseDeadOriginalsOfSpecializations(
+    SILPassManager &pm, llvm::SmallSetVector<SILFunction *, 8> &covered,
+    const llvm::SmallSetVector<SILFunction *, 8> &callees) {
+  llvm::SmallSetVector<SILFunction *, 8> marked;
+  for (SILFunction *F : covered)
+    if (F->hasSemanticsAttr(EraseIfDeadOnDemandAttr))
+      marked.insert(F);
+  for (SILFunction *F : callees)
+    if (F->hasSemanticsAttr(EraseIfDeadOnDemandAttr))
+      marked.insert(F);
+  if (marked.empty())
+    return;
+
+  bool erasedAny = true;
+  while (erasedAny) {
+    erasedAny = false;
+    for (SILFunction *F : llvm::to_vector(marked)) {
+      bool usedExternally = F->isPossiblyUsedExternally() &&
+                            F->getLinkage() != SILLinkage::Private;
+      if (usedExternally || F->getRefCount() != 0)
+        continue;
+      marked.remove(F);
+      covered.remove(F);
+      pm.notifyWillDeleteFunction(F);
+      pm.getModule()->eraseFunction(F);
+      erasedAny = true;
+    }
+  }
+  for (SILFunction *F : marked)
+    F->removeSemanticsAttr(EraseIfDeadOnDemandAttr);
+}
+
 void SILPassManager::executeScoped(llvm::ArrayRef<SILFunction *> members) {
   // Recursive request evaluation during the pipeline may add new functions
   // to the module that this PM's verifier analysis never saw at
@@ -1448,9 +1508,12 @@ void SILPassManager::executeScoped(llvm::ArrayRef<SILFunction *> members) {
     if (Idx > FirstFuncTrans) {
       llvm::SmallVector<SILFunction *, 8> current =
           getBottomUpOrder(covered.getArrayRef());
+      llvm::SmallSetVector<SILFunction *, 8> callees =
+          getReferencedFunctions(current);
       for (SILFunction *F : current)
         if (F->isDefinition() && !F->isAlreadyCanonical())
           runFunctionPassesOnFunction(FirstFuncTrans, Idx, F);
+      eraseDeadOriginalsOfSpecializations(*this, covered, callees);
     }
 
     unsigned FirstGroupTrans = Idx;

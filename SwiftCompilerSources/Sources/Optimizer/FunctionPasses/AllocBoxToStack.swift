@@ -61,6 +61,30 @@ let allocBoxToStack = FunctionPass(name: "allocbox-to-stack") {
   _ = tryConvertBoxesToStack(in: function, isMandatory: false, context)
 }
 
+/// The mandatory promotion, one function at a time, for the function-only mandatory pipeline
+/// that on-demand SIL generation runs per closure component. Like `mandatoryAllocBoxToStack` it
+/// promotes only boxes whose accesses can then be checked statically, and makes their accesses
+/// static. A function pass may not delete other functions, so instead of erasing the originals of
+/// the closures it specializes, it marks them; the scoped pass manager erases the marked functions
+/// that are unreferenced once the pass has run on every member of the closure component
+/// (`SILPassManager::executeScoped`), with the rule `eraseIfDead` applies here.
+let onDemandAllocBoxToStack = FunctionPass(name: "on-demand-allocbox-to-stack") {
+  (function: Function, context: FunctionPassContext) in
+
+  guard function.hasOwnership else {
+    return
+  }
+
+  let specFns = tryConvertBoxesToStack(in: function, isMandatory: true, context)
+  for original in specFns.originalFunctions
+      where !original.hasSemanticsAttribute(eraseIfDeadOnDemandAttribute) {
+    original.addSemanticsAttribute(eraseIfDeadOnDemandAttribute, context)
+  }
+}
+
+/// Must match `EraseIfDeadOnDemandAttr` in lib/SILOptimizer/PassManager/PassManager.cpp.
+private let eraseIfDeadOnDemandAttribute: StaticString = "sil.on_demand.erase_if_dead"
+
 /// The "mandatory" version of the pass, which runs in the mandatory pipeline.
 /// In contrast to the regular version, it is a module pass because it deletes the originals
 /// of specialized closures, so that successive diagnostic passes don't report errors for

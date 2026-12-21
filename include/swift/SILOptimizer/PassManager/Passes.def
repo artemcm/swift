@@ -61,6 +61,8 @@
 
 PASS(AllocBoxToStack, "allocbox-to-stack",
      "stack promotion of box objects")
+PASS(OnDemandAllocBoxToStack, "on-demand-allocbox-to-stack",
+     "Mandatory stack promotion of box objects, one function at a time")
 PASS(CodeSinking, "code-sinking",
      "Sinks side-effect free instructions closer to their users")
 PASS(CopySinking, "copy-sinking",

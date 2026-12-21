@@ -405,8 +405,9 @@ addFunctionOnlyMandatoryDiagnosticOptPipeline(SILPassPipelinePlan &P) {
   P.addNestedSemanticFunctionCheck();
   P.addCapturePromotion();
   P.addAccessEnforcementSelection();
-  // MandatoryAllocBoxToStack: module pass, replaced by the function pass.
-  P.addAllocBoxToStack();
+  // MandatoryAllocBoxToStack: module pass, replaced by its function form,
+  // which cannot erase the originals of the closures it specializes.
+  P.addOnDemandAllocBoxToStack();
   P.addDiagnoseStaticExclusivity();
 
   P.addNoReturnFolding();

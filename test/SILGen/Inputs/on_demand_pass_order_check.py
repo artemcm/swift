@@ -19,7 +19,7 @@ REPLACED = {
     'OnDemandMandatoryInlining': 'MandatoryInlining',
     'OnDemandInlineAlwaysInlining': 'InlineAlwaysInlining',
     'OnDemandSILLinker': 'MandatorySILLinker',
-    'AllocBoxToStack': 'MandatoryAllocBoxToStack',
+    'OnDemandAllocBoxToStack': 'MandatoryAllocBoxToStack',
 }
 RUN = re.compile(r'^\s+Run .*?, stage (.*?), pass (\d+): (\w+) ')
 
