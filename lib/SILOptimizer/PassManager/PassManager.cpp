@@ -454,6 +454,34 @@ public:
   void didDeserialize(ModuleDecl *mod, SILFunction *fn) override {
     pm.get()->notifyAnalysisOfFunction(fn);
   }
+
+  /// Observe that we deserialized a function body. While a scoped function
+  /// block that links on demand runs a pass, record the function so that it
+  /// joins the rest of the block (SILPassManager::runFunctionPassesOnFunction).
+  /// Nested pass managers all hear the notification; only the innermost one
+  /// that is recording takes the function, so it joins exactly one block.
+  void didDeserializeFunctionBody(ModuleDecl *mod, SILFunction *fn) override {
+    if (!recordingBodies)
+      return;
+    PassManagerDeserializationNotificationHandler *innermost = nullptr;
+    for (DeserializationNotificationHandler *handler :
+         pm.get()->getModule()->getDeserializationHandlers()) {
+      if (handler->getName() != getName())
+        continue;
+      auto *pmHandler =
+          static_cast<PassManagerDeserializationNotificationHandler *>(handler);
+      if (pmHandler->recordingBodies)
+        innermost = pmHandler;
+    }
+    if (innermost == this)
+      deserializedBodies.push_back(fn);
+  }
+
+  /// Set while a pass runs whose block contains OnDemandSILLinker.
+  bool recordingBodies = false;
+
+  /// Functions whose bodies were deserialized while recording.
+  llvm::SmallVector<SILFunction *, 4> deserializedBodies;
 };
 
 } // end anonymous namespace
@@ -1460,6 +1488,24 @@ void SILPassManager::runFunctionPassesOnFunction(unsigned FromTransIdx,
   assert(FunctionWorklist.empty() && "Expected empty function worklist!");
   FunctionWorklist.push_back(targetFn);
 
+  // Legacy links in the MandatorySILLinker module pass, so every body it
+  // deserializes runs the function passes that follow it, which have no skip
+  // check for canonical input. Here the linker is a function pass inside the
+  // block, so a body deserialized during the block (by the linker, or by the
+  // inliner before it) joins the block after the linker instead: as a
+  // function created mid-block, it runs only the passes ahead of it.
+  unsigned linkerIdx = ToTransIdx;
+  for (unsigned Idx = FromTransIdx; Idx < ToTransIdx; ++Idx) {
+    if (Transformations[Idx]->getPassKind() == PassKind::OnDemandSILLinker) {
+      linkerIdx = Idx;
+      break;
+    }
+  }
+  auto *bodyHandler =
+      static_cast<PassManagerDeserializationNotificationHandler *>(
+          deserializationNotificationHandler);
+  bool joinDeserializedBodies = linkerIdx < ToTransIdx;
+
   DerivationLevels.clear();
 
   const unsigned MaxNumRestarts = 20;
@@ -1480,7 +1526,10 @@ void SILPassManager::runFunctionPassesOnFunction(unsigned FromTransIdx,
     assert(!shouldRestartPipeline() &&
         "Did not expect function pipeline set up to restart!");
 
+    bool wasRecording = bodyHandler->recordingBodies;
+    bodyHandler->recordingBodies = joinDeserializedBodies;
     runPassOnFunction(FromTransIdx + PipelineIdx, F);
+    bodyHandler->recordingBodies = wasRecording;
 
     // Note: Don't get entry reference prior to runPassOnFunction().
     // A pass can push a new function to the worklist which may cause a
@@ -1493,6 +1542,19 @@ void SILPassManager::runFunctionPassesOnFunction(unsigned FromTransIdx,
       ++Entry.PipelineIdx;
     }
     clearRestartPipeline();
+
+    if (bodyHandler->deserializedBodies.empty())
+      continue;
+    unsigned joinIdx = std::max(FromTransIdx + PipelineIdx, linkerIdx) + 1;
+    llvm::SmallVector<SILFunction *, 4> joined;
+    std::swap(joined, bodyHandler->deserializedBodies);
+    for (SILFunction *G : joined) {
+      if (!G->isDefinition() || joinIdx >= ToTransIdx)
+        continue;
+      WorklistEntry JoinEntry(G);
+      JoinEntry.PipelineIdx = joinIdx - FromTransIdx;
+      FunctionWorklist.push_back(JoinEntry);
+    }
   }
 }
 
