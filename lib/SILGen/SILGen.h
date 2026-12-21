@@ -238,6 +238,10 @@ public:
   bool skipOnDemandDiagnostics = false;
   /// Bodies whose emission diagnosed an error.
   llvm::SmallPtrSet<SILFunction *, 4> bodiesWithErrors;
+  /// Members of the closure components whose diagnostic pipelines are
+  /// running. A closure's other scope among them is mid-pipeline, not a
+  /// scope to add (collectClosureComponent).
+  llvm::SmallPtrSet<SILFunction *, 8> functionsInRunningComponents;
   /// Members of components that skipped the diagnostic pipeline. They stay
   /// below Canonical, so no inliner takes their bodies.
   llvm::SmallPtrSet<SILFunction *, 8> undiagnosedFunctions;

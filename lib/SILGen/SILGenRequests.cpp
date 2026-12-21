@@ -25,6 +25,7 @@
 #include "swift/AST/SourceFile.h"
 #include "swift/SIL/SILModule.h"
 #include "swift/Basic/Assertions.h"
+#include "swift/Basic/Defer.h"
 #include "swift/SIL/SILDifferentiabilityWitness.h"
 #include "swift/SIL/SILFunction.h"
 #include "swift/SIL/SILModule.h"
@@ -220,14 +221,29 @@ static bool isClosureOrLocalFunction(SILDeclRef ref) {
          ref.getDecl()->getDeclContext()->isLocalContext();
 }
 
+/// Adds \p ref's function to \p members once its body is cleaned, unless
+/// it has no body or is already canonical.
+static void addCleanedMember(Evaluator &evaluator, SILDeclRef ref,
+                             llvm::SmallSetVector<SILFunction *, 8> &members) {
+  auto *f = evaluateOrFatal(evaluator, CleanedSILFunctionRequest{ref});
+  if (f->isDefinition() && !f->isAlreadyCanonical())
+    members.insert(f);
+}
+
 /// The closure component of \p root, as far as it can be found from \p root
 /// on demand: \p root, then each closure and local function that a member
-/// references, transitively. Each member's body is emitted and run through the
-/// SILGen pipeline. A closure that another root's run already canonicalized is
-/// not a member.
+/// references, transitively, and each other function that references such a
+/// closure, since a closure link joins both ends. A closure can have several
+/// scopes: a @backDeployed function's body and its fallback both reference
+/// the closures in it. A function's references are counted, so the module is
+/// searched for the other scopes only when the members don't account for all
+/// of a closure's references. Each member's body is emitted and run through
+/// the SILGen pipeline. A closure that another root's run already
+/// canonicalized is not a member.
 static void collectClosureComponent(Evaluator &evaluator, SILFunction *root,
                                     llvm::SmallSetVector<SILFunction *, 8> &members) {
   members.insert(root);
+  llvm::SmallDenseMap<SILFunction *, unsigned, 8> refsFromMembers;
   for (unsigned i = 0; i < members.size(); ++i) {
     SILFunction *member = members[i];
     for (auto &block : *member) {
@@ -236,17 +252,55 @@ static void collectClosureComponent(Evaluator &evaluator, SILFunction *root,
         if (!ref)
           continue;
         SILFunction *callee = ref->getInitiallyReferencedFunction();
+        ++refsFromMembers[callee];
         if (members.count(callee) || callee->isAlreadyCanonical())
           continue;
         SILDeclRef calleeRef = callee->getDeclRef();
         if (!calleeRef || !isClosureOrLocalFunction(calleeRef))
           continue;
-        auto *closure =
-            evaluateOrFatal(evaluator, CleanedSILFunctionRequest{calleeRef});
-        if (closure->isDefinition() && !closure->isAlreadyCanonical())
-          members.insert(closure);
+        addCleanedMember(evaluator, calleeRef, members);
       }
     }
+    if (i + 1 < members.size())
+      continue;
+    // Every member is scanned. Find the closures referenced from outside.
+    llvm::SmallPtrSet<SILFunction *, 4> outsideRefs;
+    for (SILFunction *closure : members) {
+      SILDeclRef closureRef = closure->getDeclRef();
+      if (closureRef && isClosureOrLocalFunction(closureRef) &&
+          closure->getRefCount() > refsFromMembers.lookup(closure))
+        outsideRefs.insert(closure);
+    }
+    if (outsideRefs.empty())
+      break;
+    // Collect first: cleaning a scope can add functions to the module.
+    llvm::SmallVector<SILDeclRef, 4> scopes;
+    auto *SGM = root->getASTContext().getActiveSILGenModule();
+    for (SILFunction &scope : root->getModule()) {
+      if (SGM && SGM->functionsInRunningComponents.count(&scope))
+        continue;
+      if (members.count(&scope) || !scope.isDefinition() ||
+          scope.isAlreadyCanonical() || !scope.getDeclRef())
+        continue;
+      bool references = false;
+      for (auto &block : scope) {
+        for (auto &inst : block)
+          if (auto *ref = dyn_cast<FunctionRefBaseInst>(&inst))
+            if (outsideRefs.count(ref->getInitiallyReferencedFunction())) {
+              references = true;
+              break;
+            }
+        if (references)
+          break;
+      }
+      if (references)
+        scopes.push_back(scope.getDeclRef());
+    }
+    for (SILDeclRef scope : scopes)
+      addCleanedMember(evaluator, scope, members);
+    // Stop unless a scope was added; its own references are scanned next.
+    if (i + 1 == members.size())
+      break;
   }
   // A capture edge from a member to a definition outside the component
   // would make a group pass read or write outside its group; the passes'
@@ -292,6 +346,15 @@ static bool diagnoseClosureComponent(Evaluator &evaluator, SILFunction *f) {
     return false;
   }
   {
+    llvm::SmallVector<SILFunction *, 8> entered;
+    if (SGM)
+      for (SILFunction *member : members)
+        if (SGM->functionsInRunningComponents.insert(member).second)
+          entered.push_back(member);
+    SWIFT_DEFER {
+      for (SILFunction *member : entered)
+        SGM->functionsInRunningComponents.erase(member);
+    };
     SILPassManager PM(&silMod, /*isMandatory=*/true, /*IRMod=*/nullptr);
     PM.executePassPipelinePlan(
         SILPassPipelinePlan::getFunctionOnlyDiagnosticPassPipeline(
