@@ -2809,6 +2809,155 @@ static bool isNaturallyFullyAbstractedType(SILGenFunction &SGF,
   return isFullyAbstractedLowering(SGF, formalType, SGF.getLoweredType(formalType));
 }
 
+/// Iteratively peel/look-through transparent wrappers (raw-SIL bindBorrow
+/// notional copies, borrows, unchecked_ownership)
+static SILValue peelTransparentWrappers(SILValue v) {
+  while (true) {
+    // Peel non-consumable notional copies (owned in raw SIL before
+    // MoveOnlyChecker) before checking guaranteed ownership.
+    if (auto *mark = dyn_cast<MarkUnresolvedNonCopyableValueInst>(v)) {
+      if (mark->getCheckKind() !=
+          MarkUnresolvedNonCopyableValueInst::CheckKind::NoConsumeOrAssign)
+        return SILValue();
+      SILValue op = mark->getOperand();
+      if (auto *copy = dyn_cast<CopyValueInst>(op))
+        v = copy->getOperand();
+      else
+        v = op;
+      continue;
+    }
+    if (v->getOwnershipKind() != OwnershipKind::Guaranteed)
+      return SILValue();
+    if (auto *borrow = dyn_cast<BeginBorrowInst>(v)) {
+      // Stop at a [var_decl] begin_borrow: it introduces a local binding
+      // (such as a `borrowing` binding or `for-in` element) rather than a
+      // transparent borrow of an outer storage root, and we intentionally do
+      // not emit value_to_address on [var_decl] roots here.
+      if (borrow->isFromVarDecl())
+        return SILValue();
+      v = borrow->getOperand();
+      continue;
+    }
+    if (auto *uo = dyn_cast<UncheckedOwnershipInst>(v)) {
+      // Calling a borrow accessor inside another borrow accessor wraps the
+      // apply result in unchecked_ownership; it forwards the same storage.
+      v = uo->getOperand();
+      continue;
+    }
+    break;
+  }
+  return v;
+}
+
+/// Recursively walk up the SSA use-def chain of a borrowed opaque subobject
+/// \p v across guaranteed in-place projections (and raw-SIL notional copies) to
+/// a stable storage root accepted by `value_to_address`, emitting
+/// `value_to_address` at the root and replaying address projections on unwind.
+/// Only single-predecessor `SwitchEnumInst` payload phis are followed, so the
+/// walk is acyclic.
+static SILValue emitBorrowedSubobjectAddress(SILGenFunction &SGF, SILValue v,
+                                             SILLocation curLoc) {
+  v = peelTransparentWrappers(v);
+  if (!v)
+    return SILValue();
+
+  // Check for storage root accepted by value_to_address.
+  bool isRoot = false;
+  if (auto *arg = dyn_cast<SILFunctionArgument>(v)) {
+    isRoot = !arg->isClosureCapture() &&
+             arg->getArgumentConvention() ==
+                 SILArgumentConvention::Indirect_In_Guaranteed;
+  } else if (auto *apply = dyn_cast<ApplyInst>(v)) {
+    // Loadable roots are only accepted by value_to_address when they are
+    // guaranteed indirect function arguments.
+    isRoot = apply->getSubstCalleeType()->hasGuaranteedAddressResult() &&
+             v->getType().isAddressOnly(SGF.F);
+  }
+  if (isRoot) {
+    // Bail out if the root is not move-only (e.g. a copyable C++ struct with a
+    // move-only field). We require a move-only type.
+    if (!v->getType().isMoveOnly())
+      return SILValue();
+    SILValue addr = SGF.B.createValueToAddress(curLoc, v);
+    return SGF.B.createMarkUnresolvedNonCopyableValueInst(
+        curLoc, addr,
+        MarkUnresolvedNonCopyableValueInst::CheckKind::NoConsumeOrAssign);
+  }
+
+  // Stored struct field: `struct_extract` implies a non-resilient layout, so
+  // the field lives in place (`struct_element_addr`).
+  if (auto *se = dyn_cast<StructExtractInst>(v)) {
+    SILValue base = emitBorrowedSubobjectAddress(SGF, se->getOperand(), curLoc);
+    return base ? SGF.B.createStructElementAddr(curLoc, base, se->getField())
+                : SILValue();
+  }
+
+  // Tuple element: destructuring emits `tuple_extract` or `destructure_tuple`;
+  // Elements live at fixed offsets (`tuple_element_addr`).
+  SILValue tupleOp;
+  unsigned tupleIdx = 0;
+  if (auto *te = dyn_cast<TupleExtractInst>(v)) {
+    tupleOp = te->getOperand();
+    tupleIdx = te->getFieldIndex();
+  } else if (auto *mvr = isaResultOf<DestructureTupleInst>(v)) {
+    tupleOp = cast<DestructureTupleInst>(mvr->getParent())->getOperand();
+    tupleIdx = mvr->getIndex();
+  }
+  if (tupleOp) {
+    // SILVerifier forbids tuple_element_addr on tuples containing pack
+    // expansions.
+    if (tupleOp->getType().castTo<TupleType>()->containsPackExpansionType())
+      return SILValue();
+    SILValue base = emitBorrowedSubobjectAddress(SGF, tupleOp, curLoc);
+    return base ? SGF.B.createTupleElementAddr(curLoc, base, tupleIdx)
+                : SILValue();
+  }
+
+  // Enum payload: single-predecessor `switch_enum` phi guarantees a unique
+  // dominating case for in-place projection.
+  auto *phi = dyn_cast<SILPhiArgument>(v);
+  if (!phi)
+    return SILValue();
+  auto *sw = dyn_cast_or_null<SwitchEnumInst>(phi->getTerminatorForResult());
+  if (!sw)
+    return SILValue();
+  SILValue enumVal = sw->getOperand();
+  // unchecked_inplace_enum_data_addr is only valid when projecting the
+  // payload does not overwrite or copy the enum's representation.
+  if (UncheckedEnumDataAddrInstBase::isDestructive(
+          enumVal->getType().getEnumDecl(), &SGF.F))
+    return SILValue();
+  auto matchedElt = sw->getUniqueCaseForDestination(phi->getParent());
+  if (!matchedElt)
+    return SILValue();
+  SILValue base = emitBorrowedSubobjectAddress(SGF, enumVal, curLoc);
+  return base ? SGF.B.createUncheckedInPlaceEnumDataAddr(curLoc, base,
+                                                         matchedElt.get())
+              : SILValue();
+}
+
+/// If \p varValue is an immutable address-only move-only opaque binding derived
+/// solely through in-place subobject projections (and raw-SIL notional copies)
+/// from a stable storage root accepted by `value_to_address`, emit
+/// `value_to_address` on that root and project down to \p varValue's address at
+/// \p curLoc.
+static SILValue tryEmitBorrowedSubobjectAddress(SILGenFunction &SGF,
+                                                SILValue varValue,
+                                                SILType fullyAbstractedTy,
+                                                SILLocation curLoc) {
+  if (SGF.F.hasLoweredAddresses() || !varValue ||
+      !varValue->getType().isObject() ||
+      varValue->getType().getASTType() != fullyAbstractedTy.getASTType() ||
+      !varValue->getType().isMoveOnly(/*orWrapped=*/false) ||
+      !varValue->getType().isAddressOnly(SGF.F))
+    return SILValue();
+
+  SILValue addr = emitBorrowedSubobjectAddress(SGF, varValue, curLoc);
+  assert(!addr || addr->getType().getObjectType() ==
+                      varValue->getType().getObjectType());
+  return addr;
+}
+
 SILValue
 SILGenFunction::getVariableAddressableBuffer(VarDecl *decl,
                                              SILLocation curLoc,
@@ -2891,6 +3040,14 @@ SILGenFunction::getVariableAddressableBuffer(VarDecl *decl,
   // Check whether the in-memory representation has already been forced.
   if (state) {
     return state->storeBorrow;
+  }
+
+  // If this immutable binding borrows a subobject of a stable opaque-value
+  // storage root (an indirect argument or borrow accessor result), project its
+  // address directly from value_to_address of that root.
+  if (SILValue addr = tryEmitBorrowedSubobjectAddress(
+          *this, value, fullyAbstractedTy, curLoc)) {
+    return addr;
   }
   
   // Otherwise, force the addressable representation.
