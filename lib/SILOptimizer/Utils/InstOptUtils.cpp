@@ -271,7 +271,8 @@ bool swift::hasOnlyEndOfScopeOrEndOfLifetimeUses(SILInstruction *inst) {
 unsigned swift::getNumInOutArguments(FullApplySite applySite) {
   assert(applySite);
   auto substConv = applySite.getSubstCalleeConv();
-  unsigned numIndirectResults = substConv.getNumIndirectSILResults();
+  unsigned numIndirectResults = substConv.getNumIndirectSILResults() +
+                                substConv.getNumIndirectSILErrorResults();
   unsigned numInOutArguments = 0;
   for (unsigned argIndex = 0; argIndex < applySite.getNumArguments();
        argIndex++) {

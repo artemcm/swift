@@ -1164,7 +1164,7 @@ static SymbolicValue getIndexedElement(SymbolicValue aggregate,
   } else {
     elt = aggregate.getAggregateMembers()[elementNo];
     if (auto *decl = type->getStructDecl()) {
-      eltType = decl->getStoredProperties()[elementNo]->getTypeInContext();
+      eltType = type->getTypeOfMember(decl->getStoredProperties()[elementNo]);
     } else if (auto tuple = type->getAs<TupleType>()) {
       assert(elementNo < tuple->getNumElements() && "invalid index");
       eltType = tuple->getElement(elementNo).getType();
@@ -1240,7 +1240,7 @@ static SymbolicValue setIndexedElement(SymbolicValue aggregate,
   } else {
     oldElts = aggregate.getAggregateMembers();
     if (auto *decl = type->getStructDecl()) {
-      eltType = decl->getStoredProperties()[elementNo]->getTypeInContext();
+      eltType = type->getTypeOfMember(decl->getStoredProperties()[elementNo]);
     } else if (auto tuple = type->getAs<TupleType>()) {
       assert(elementNo < tuple->getNumElements() && "invalid index");
       eltType = tuple->getElement(elementNo).getType();

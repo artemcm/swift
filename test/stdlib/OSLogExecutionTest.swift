@@ -727,3 +727,18 @@ InterpolationTestSuite.test("Floats and Doubles") {
         })
   }
 }
+
+InterpolationTestSuite.test("String privacy with masks") {
+  let secret = "sensitive"
+  _osLogTestHelper(
+    """
+    private: \(secret, privacy: .private(mask: .hash)) \
+    auto: \(secret, privacy: .auto(mask: .hash)) \
+    plain: \(secret, privacy: .auto(mask: .none))
+    """) {
+    (formatString, buffer) in
+      expectEqual(
+        "private: %{private,mask.hash}s auto: %{mask.hash}s plain: %s",
+        formatString)
+  }
+}

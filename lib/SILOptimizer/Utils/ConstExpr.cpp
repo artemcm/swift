@@ -22,6 +22,7 @@
 #include "swift/SIL/DynamicCasts.h"
 #include "swift/SIL/FormalLinkage.h"
 #include "swift/SIL/InstructionUtils.h"
+#include "swift/SIL/MemAccessUtils.h"
 #include "swift/SIL/SILConstants.h"
 #include "swift/SIL/SILInstruction.h"
 #include "swift/SIL/TerminatorUtils.h"
@@ -155,6 +156,152 @@ SymbolicValue ConstExprFunctionState::createMemoryObject(SILValue addr, Symbolic
   auto result = SymbolicValue::getAddress(memObject);
   setValue(addr, result);
   return result;
+}
+
+void ConstExprFunctionState::initializeAllocStack(AllocStackInst *asi) {
+  // If a struct with no stored properties is genuinely empty (not resilient
+  // and without unreferenceable storage such as a C union or bitfield-only
+  // C struct), no initialization is needed. Create an empty aggregate as the
+  // initial value. Keep `getStoredProperties().empty()` so structs containing
+  // empty stored properties still get a properly sized aggregate on write.
+  CanType structType = asi->getElementType().getASTType();
+  StructDecl *structDecl = structType.getStructDecl();
+
+  if (structDecl && structDecl->getStoredProperties().empty() &&
+      (!fn || asi->getElementType().isEmpty(*fn))) {
+    createMemoryObject(asi, SymbolicValue::getAggregate(
+                                ArrayRef<SymbolicValue>(),
+                                substituteGenericParamsAndSimplify(structType),
+                                evaluator.getAllocator()));
+    return;
+  }
+  createMemoryObject(asi, SymbolicValue::getUninitMemory());
+}
+
+/// If \p inst is an address projection modeled by `ConstExpr` through which a
+/// hoisted `alloc_stack` may be initialized, return its base address operand.
+static SILValue getTrackedAddressProjectionBase(SILInstruction *inst) {
+  if (!inst)
+    return SILValue();
+  if (isa<StructElementAddrInst>(inst) || isa<TupleElementAddrInst>(inst))
+    return inst->getOperand(0);
+  if (auto *bai = dyn_cast<BeginAccessInst>(inst)) {
+    if (bai->getAccessKind() == SILAccessKind::Modify ||
+        bai->getAccessKind() == SILAccessKind::Init)
+      return bai->getOperand();
+    return SILValue();
+  }
+  if (auto *mdi = dyn_cast<MarkDependenceInst>(inst)) {
+    if (mdi->getType().isAddress())
+      return mdi->getValue();
+    return SILValue();
+  }
+  return SILValue();
+}
+
+bool ConstExprFunctionState::trackUntrackedAllocStackAddress(SILValue addr) {
+  if (auto existing = lookupValue(addr))
+    return existing->getKind() == SymbolicValue::Address;
+
+  if (auto *asi = dyn_cast<AllocStackInst>(addr)) {
+    initializeAllocStack(asi);
+    return true;
+  }
+
+  SILValue base =
+      getTrackedAddressProjectionBase(addr->getDefiningInstruction());
+  if (!base || !trackUntrackedAllocStackAddress(base))
+    return false;
+
+  auto result = computeConstantValue(addr);
+  if (result.getKind() != SymbolicValue::Address)
+    return false;
+  setValue(addr, result);
+  return true;
+}
+
+std::optional<SymbolicValue>
+ConstExprFunctionState::resolveTrackedAddress(SILValue addr) {
+  if (auto existing = lookupValue(addr)) {
+    if (existing->getKind() == SymbolicValue::Address)
+      return existing;
+    if (!addr->getType().isAddress() &&
+        !addr->getType().is<BuiltinRawPointerType>())
+      return existing;
+  }
+  if (!addr->getType().isAddress() &&
+      !addr->getType().is<BuiltinRawPointerType>())
+    return std::nullopt;
+
+  // Walk upward one projection/cast step at a time, stopping at the nearest
+  // tracked Address so instructions like `unchecked_take_enum_data_addr` (which
+  // bind their own SymbolicValueMemoryObject) are found before their outer
+  // container. Preserve field-level precision while stepping through
+  // ConstExpr-modeled projections; once any unmodeled projection or storage
+  // cast (including `address_to_pointer`) is crossed, discard field indices so
+  // the entire nearest tracked memory object is conservatively invalidated.
+  SmallVector<unsigned, 4> reverseIndices;
+  bool precisePath = true;
+  SILValue cur = addr;
+  while (cur) {
+    if (auto existing = lookupValue(cur)) {
+      if (existing->getKind() == SymbolicValue::Address) {
+        if (!precisePath || reverseIndices.empty())
+          return existing;
+        SmallVector<unsigned, 4> accessPath;
+        auto *memObj = existing->getAddressValue(accessPath);
+        accessPath.append(reverseIndices.rbegin(), reverseIndices.rend());
+        return SymbolicValue::getAddress(memObj, accessPath,
+                                         evaluator.getAllocator());
+      }
+    }
+
+    if (auto *sea = dyn_cast<StructElementAddrInst>(cur)) {
+      if (precisePath)
+        reverseIndices.push_back(sea->getFieldIndex());
+      cur = sea->getOperand();
+      continue;
+    }
+    if (auto *tea = dyn_cast<TupleElementAddrInst>(cur)) {
+      if (precisePath)
+        reverseIndices.push_back(tea->getFieldIndex());
+      cur = tea->getOperand();
+      continue;
+    }
+    if (auto *bai = dyn_cast<BeginAccessInst>(cur)) {
+      cur = bai->getOperand();
+      continue;
+    }
+    if (auto *mdi = dyn_cast<MarkDependenceInst>(cur)) {
+      cur = mdi->getValue();
+      continue;
+    }
+
+    precisePath = false;
+    reverseIndices.clear();
+
+    if (auto *svi = dyn_cast<SingleValueInstruction>(cur)) {
+      if (Operand *projOp = getAccessProjectionOperand(svi)) {
+        cur = projOp->get();
+        continue;
+      }
+      if (isAccessStorageCast(svi)) {
+        cur = svi->getAllOperands()[0].get();
+        continue;
+      }
+    }
+
+    if (SILValue base = getAccessBase(cur)) {
+      if (base != cur) {
+        if (auto existing = lookupValue(base)) {
+          if (existing->getKind() == SymbolicValue::Address)
+            return existing;
+        }
+      }
+    }
+    break;
+  }
+  return std::nullopt;
 }
 
 /// Simplify the specified type based on knowledge of substitutions if we have
@@ -1119,6 +1266,38 @@ ConstExprFunctionState::computeWellKnownCallResult(ApplyInst *apply,
   llvm_unreachable("unhandled WellKnownFunction");
 }
 
+/// Resolve \p addrVal's memory object along its aggregate access path.
+/// Returns the reached symbolic value and whether the entire access path was
+/// consumed.
+static std::pair<SymbolicValue, bool>
+resolveAddressValue(SymbolicValue addrVal) {
+  SmallVector<unsigned, 4> accessPath;
+  auto *memoryObject = addrVal.getAddressValue(accessPath);
+  auto objectVal = memoryObject->getValue();
+
+  unsigned idx = 0, end = accessPath.size();
+  while (idx != end && objectVal.getKind() == SymbolicValue::Aggregate) {
+    objectVal = objectVal.getAggregateMembers()[accessPath[idx]];
+    ++idx;
+  }
+  return {objectVal, idx == end};
+}
+
+/// Return true if \p val is `UninitMemory` or an aggregate/enum containing
+/// `UninitMemory`.
+static bool containsUninitMemory(SymbolicValue val) {
+  switch (val.getKind()) {
+  case SymbolicValue::UninitMemory:
+    return true;
+  case SymbolicValue::Aggregate:
+    return llvm::any_of(val.getAggregateMembers(), containsUninitMemory);
+  case SymbolicValue::EnumWithPayload:
+    return containsUninitMemory(val.getEnumPayloadValue());
+  default:
+    return false;
+  }
+}
+
 /// Given a call to a function, determine whether it is a call to a constexpr
 /// function.  If so, collect its arguments as constants, fold it and return
 /// None.  If not, mark the results as Unknown, and return an Unknown with
@@ -1139,14 +1318,39 @@ ConstExprFunctionState::computeCallResult(ApplyInst *apply) {
 
   // Verify that we can fold all of the arguments to the call.
   SmallVector<SymbolicValue, 4> paramConstants;
+  unsigned numIndirectResults = apply->getNumIndirectResults();
+  auto makeCallArgUnknown = [&](unsigned formalArgIdx) {
+    // CallArgumentUnknown's diagnostic formatting requires a direct callee
+    // (ApplyInst::getCalleeFunction() is null for witness_method calls).
+    if (apply->getCalleeFunction())
+      return evaluator.getUnknown(
+          apply, UnknownReason::createCallArgumentUnknown(formalArgIdx));
+    return getUnknown(evaluator, apply, UnknownReason::InvalidOperandValue);
+  };
   for (unsigned i = 0, e = apply->getNumOperands() - 1; i != e; ++i) {
     // If any of the arguments is a non-constant value, then we can't fold this
     // call.
     auto op = apply->getOperand(i + 1);
     SymbolicValue argValue = getConstantValue(op);
     if (!argValue.isConstant()) {
-      return evaluator.getUnknown(apply,
-                                  UnknownReason::createCallArgumentUnknown(i));
+      // Preserve the underlying reason for an indirect result (@out or
+      // @error_indirect) rather than misreporting it as a non-constant formal
+      // argument.
+      if (i < numIndirectResults) {
+        if (argValue.isUnknown())
+          return argValue;
+        return getUnknown(evaluator, apply, UnknownReason::InvalidOperandValue);
+      }
+      return makeCallArgUnknown(i - numIndirectResults);
+    }
+    // Reject indirect input/inout arguments pointing to uninitialized memory
+    // (for example, a lazily-tracked alloc_stack initialized before the
+    // evaluated slice and never overwritten within it).
+    if (i >= numIndirectResults &&
+        argValue.getKind() == SymbolicValue::Address &&
+        resolveAddressValue(argValue).first.getKind() ==
+            SymbolicValue::UninitMemory) {
+      return makeCallArgUnknown(i - numIndirectResults);
     }
     paramConstants.push_back(argValue);
   }
@@ -1578,22 +1782,13 @@ SymbolicValue ConstExprFunctionState::getConstAddrAndLoadResult(SILValue addr) {
 /// `addrVal`. On error, return a message based on `addr`.
 SymbolicValue ConstExprFunctionState::loadAddrValue(SILValue addr,
                                                     SymbolicValue addrVal) {
-  SmallVector<unsigned, 4> accessPath;
-  auto *memoryObject = addrVal.getAddressValue(accessPath);
+  auto [objectVal, reachedLeaf] = resolveAddressValue(addrVal);
 
-  // If this is a derived address, then we are digging into an aggregate
-  // value.
-  auto objectVal = memoryObject->getValue();
-
-  // Try digging through the aggregate to get to our value.
-  unsigned idx = 0, end = accessPath.size();
-  while (idx != end && objectVal.getKind() == SymbolicValue::Aggregate) {
-    objectVal = objectVal.getAggregateMembers()[accessPath[idx]];
-    ++idx;
-  }
-
-  // If we successfully indexed down to our value, then we're done.
-  if (idx == end)
+  // If we successfully indexed down to a fully initialized value, then we're
+  // done. Never let UninitMemory escape memory into SSA values (either directly
+  // or nested inside an aggregate), since callers expect either a constant or
+  // an Unknown diagnostic value.
+  if (reachedLeaf && !containsUninitMemory(objectVal))
     return objectVal;
 
   // If the memory object had a reason, return it.
@@ -1602,6 +1797,62 @@ SymbolicValue ConstExprFunctionState::loadAddrValue(SILValue addr,
 
   // Otherwise, return a generic failure.
   return getUnknown(evaluator, addr, UnknownReason::InvalidOperandValue);
+}
+
+/// Return true if \p accessPath can be validly traversed by
+/// `SymbolicValueMemoryObject::setIndexedElement` on \p val / \p type.
+static bool canSetIndexedElement(SymbolicValue val,
+                                 ArrayRef<unsigned> accessPath, Type type) {
+  for (unsigned idx : accessPath) {
+    if (val.getKind() == SymbolicValue::Unknown)
+      return true;
+    if (val.getKind() == SymbolicValue::UninitMemory) {
+      if (auto *decl = type->getStructDecl()) {
+        auto props = decl->getStoredProperties();
+        if (idx >= props.size())
+          return false;
+        type = type->getTypeOfMember(props[idx]);
+        continue;
+      }
+      if (auto tuple = type->getAs<TupleType>()) {
+        if (idx >= tuple->getNumElements())
+          return false;
+        type = tuple->getElement(idx).getType();
+        continue;
+      }
+      return false;
+    }
+    if (val.getKind() == SymbolicValue::Aggregate) {
+      auto members = val.getAggregateMembers();
+      if (idx >= members.size())
+        return false;
+      val = members[idx];
+      if (auto *decl = type->getStructDecl()) {
+        auto props = decl->getStoredProperties();
+        if (idx >= props.size())
+          return false;
+        type = type->getTypeOfMember(props[idx]);
+      } else if (auto tuple = type->getAs<TupleType>()) {
+        if (idx >= tuple->getNumElements())
+          return false;
+        type = tuple->getElement(idx).getType();
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (val.getKind() == SymbolicValue::ArrayStorage) {
+      CanType elemTy;
+      auto elems = val.getStoredElements(elemTy);
+      if (idx >= elems.size())
+        return false;
+      val = elems[idx];
+      type = elemTy;
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 /// Evaluate a flow sensitive store to the specified pointer address.
@@ -1616,6 +1867,9 @@ ConstExprFunctionState::computeFSStore(SymbolicValue storedCst, SILValue dest) {
 
   SmallVector<unsigned, 4> accessPath;
   auto *memoryObject = it->second.getAddressValue(accessPath);
+  if (!canSetIndexedElement(memoryObject->getValue(), accessPath,
+                            memoryObject->getType()))
+    return getUnknown(evaluator, dest, UnknownReason::InvalidOperandValue);
   memoryObject->setIndexedElement(accessPath, storedCst,
                                   evaluator.getAllocator());
   return std::nullopt;
@@ -1689,19 +1943,7 @@ ConstExprFunctionState::evaluateFlowSensitive(SILInstruction *inst) {
   // If this is a special flow-sensitive instruction like a stack allocation,
   // store, copy_addr, etc, we handle it specially here.
   if (auto asi = dyn_cast<AllocStackInst>(inst)) {
-    // If a struct with no stored properties is created, no initialization is
-    // needed. Hence, create a empty aggregate as the initial value.
-    CanType structType = asi->getElementType().getASTType();
-    StructDecl *structDecl = structType.getStructDecl();
-
-    if (structDecl && structDecl->getStoredProperties().empty()) {
-      createMemoryObject(asi, SymbolicValue::getAggregate(
-                                  ArrayRef<SymbolicValue>(),
-                                  substituteGenericParamsAndSimplify(structType),
-                                  evaluator.getAllocator()));
-      return std::nullopt;
-    }
-    createMemoryObject(asi, SymbolicValue::getUninitMemory());
+    initializeAllocStack(asi);
     return std::nullopt;
   }
 
@@ -1754,6 +1996,11 @@ ConstExprFunctionState::evaluateFlowSensitive(SILInstruction *inst) {
   }
 
   if (auto *injectEnumInst = dyn_cast<InjectEnumAddrInst>(inst)) {
+    // Only payloadless enum cases can be modeled directly by inject_enum_addr;
+    // payload cases require init_enum_data_addr, which ConstExpr does not model.
+    if (injectEnumInst->getElement()->hasAssociatedValues())
+      return getUnknown(evaluator, injectEnumInst,
+                        UnknownReason::UnsupportedInstruction);
     return computeFSStore(SymbolicValue::getEnum(injectEnumInst->getElement()),
                           injectEnumInst->getOperand());
   }
@@ -2074,17 +2321,43 @@ ConstExprStepEvaluator::ConstExprStepEvaluator(SymbolicValueAllocator &alloc,
 
 ConstExprStepEvaluator::~ConstExprStepEvaluator() { delete internalState; }
 
+void ConstExprStepEvaluator::trackHoistedAllocStacksForInst(
+    SILInstruction *inst) {
+  if (auto *apply = dyn_cast<ApplyInst>(inst)) {
+    for (SILValue result : apply->getIndirectSILResults())
+      internalState->trackUntrackedAllocStackAddress(result);
+    return;
+  }
+  if (isa<StoreInst>(inst) || isa<StoreBorrowInst>(inst) ||
+      isa<CopyAddrInst>(inst)) {
+    internalState->trackUntrackedAllocStackAddress(inst->getOperand(1));
+    return;
+  }
+  if (auto *inject = dyn_cast<InjectEnumAddrInst>(inst)) {
+    if (!inject->getElement()->hasAssociatedValues())
+      internalState->trackUntrackedAllocStackAddress(inject->getOperand());
+    return;
+  }
+  if (SILValue base = getTrackedAddressProjectionBase(inst))
+    internalState->trackUntrackedAllocStackAddress(base);
+}
+
 std::pair<std::optional<SILBasicBlock::iterator>, std::optional<SymbolicValue>>
 ConstExprStepEvaluator::evaluate(SILBasicBlock::iterator instI) {
   // Reset `stepsEvaluated` to zero.
   stepsEvaluated = 0;
+  trackHoistedAllocStacksForInst(&*instI);
   return internalState->evaluateInstructionAndGetNext(instI, visitedBlocks);
 }
 
 void ConstExprStepEvaluator::setMutableAddressesToUnknown(
     SILInstruction *inst) {
   for (auto &operand : inst->getAllOperands()) {
-    auto constValOpt = lookupConstValue(operand.get());
+    // Type-dependent operands (e.g., opened existential archetypes on witness
+    // calls) carry type metadata dependencies, not mutable memory operands.
+    if (operand.isTypeDependent())
+      continue;
+    auto constValOpt = internalState->resolveTrackedAddress(operand.get());
     if (!constValOpt) {
       continue;
     }
@@ -2116,6 +2389,8 @@ void ConstExprStepEvaluator::setMutableAddressesToUnknown(
     // can be no mutation through this address. Therefore, ignore it.
     if (ApplyInst *applyInst = dyn_cast<ApplyInst>(inst)) {
       ApplySite applySite(applyInst);
+      if (!applySite.isArgumentOperand(operand))
+        continue;
       SILArgumentConvention convention =
         applySite.getArgumentConvention(operand);
       if (convention == SILArgumentConvention::Indirect_In_Guaranteed) {
@@ -2123,7 +2398,10 @@ void ConstExprStepEvaluator::setMutableAddressesToUnknown(
       }
     }
 
-    // Write an unknown value into the address.
+    // Write an unknown value into the address. Walk down `accessPath` only
+    // while each level is a modeled Aggregate (stopping at atomic leaf
+    // representations such as String/Array so we invalidate the whole field
+    // without violating setIndexedElement's precondition).
     SmallVector<unsigned, 4> accessPath;
     auto *memoryObject = constVal.getAddressValue(accessPath);
     auto unknownValue = SymbolicValue::getUnknown(
@@ -2131,10 +2409,21 @@ void ConstExprStepEvaluator::setMutableAddressesToUnknown(
         UnknownReason::create(UnknownReason::MutatedByUnevaluatedInstruction),
         {}, evaluator.getAllocator());
 
-    auto memoryContent = memoryObject->getValue();
-    if (memoryContent.getKind() == SymbolicValue::Aggregate) {
-      memoryObject->setIndexedElement(accessPath, unknownValue,
-                                      evaluator.getAllocator());
+    unsigned validDepth = 0;
+    SymbolicValue curVal = memoryObject->getValue();
+    while (validDepth < accessPath.size() &&
+           curVal.getKind() == SymbolicValue::Aggregate) {
+      auto members = curVal.getAggregateMembers();
+      unsigned idx = accessPath[validDepth];
+      if (idx >= members.size())
+        break;
+      curVal = members[idx];
+      ++validDepth;
+    }
+    if (validDepth > 0) {
+      memoryObject->setIndexedElement(
+          ArrayRef<unsigned>(accessPath).take_front(validDepth), unknownValue,
+          evaluator.getAllocator());
     } else {
       memoryObject->setValue(unknownValue);
     }
@@ -2270,5 +2559,6 @@ bool swift::isReadOnlyConstantEvaluableCall(FullApplySite applySite) {
     return false;
 
   return !applySite.hasSubstitutions() && !getNumInOutArguments(applySite)
-         && !applySite.getNumIndirectSILResults();
+         && !applySite.getNumIndirectSILResults()
+         && !applySite.getNumIndirectSILErrorResults();
 }

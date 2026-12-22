@@ -1,0 +1,562 @@
+//===--- OSLogHoistedAllocStackDiagnostics.sil ----------------------------===//
+//
+// This source file is part of the Swift.org open source project
+//
+// Copyright (c) 2014 - 2026 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+// See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+//
+//===----------------------------------------------------------------------===//
+
+// RUN: %target-sil-opt %s -os-log-optimization -o /dev/null -verify
+
+// Verify that lazily tracking hoisted alloc_stack instructions does not
+// falsely evaluate pre-slice values or crash on uninitialized reads.
+
+import Swift
+import Builtin
+
+struct InterpStub {
+  var formatString: String
+}
+
+struct MessageStub {
+  var interpolation: InterpStub
+}
+
+struct TwoInts {
+  var a: Builtin.Int64
+  var b: Builtin.Int64
+}
+
+sil [serialized] [heuristic_always_inline] [readonly] [_semantics "string.makeUTF8"] @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] [_semantics "oslog.message.init_stub"] @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub {
+bb0(%0 : @owned $InterpStub):
+  %1 = struct $MessageStub (%0 : $InterpStub)
+  return %1 : $MessageStub
+}
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @readIndirectInt : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> () {
+bb0(%0 : $*Builtin.Int64, %1 : $*InterpStub):
+  %2 = load [trivial] %0 : $*Builtin.Int64
+  %3 = tuple ()
+  return %3 : $()
+}
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @readIndirectPair : $@convention(thin) (@in_guaranteed TwoInts, @inout InterpStub) -> () {
+bb0(%0 : $*TwoInts, %1 : $*InterpStub):
+  %2 = load [trivial] %0 : $*TwoInts
+  %3 = struct_extract %2 : $TwoInts, #TwoInts.b
+  %4 = tuple ()
+  return %4 : $()
+}
+
+// A pre-slice alloc_stack projected by struct_element_addr and passed
+// @in_guaranteed without being written in the slice must be rejected as a
+// non-constant argument (not crash on UninitMemory).
+sil [ossa] @testPreSliceProjectedReadRejected : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> () {
+bb0(%arg0 : $Builtin.Int64, %arg1 : $Builtin.Int64):
+  %pre = alloc_stack $TwoInts
+  %preVal = struct $TwoInts (%arg0 : $Builtin.Int64, %arg1 : $Builtin.Int64)
+  store %preVal to [trivial] %pre : $*TwoInts
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %proj = struct_element_addr %pre : $*TwoInts, #TwoInts.a
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readIndirectInt : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> ()
+  %res = apply %readFn(%proj, %acc) : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readIndirectInt' failed evaluation}}
+  // expected-note @-2 {{encountered call to 'readIndirectInt' where the 1st argument is not a constant}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %pre : $*TwoInts
+  %ret = tuple ()
+  return %ret : $()
+}
+
+// A pre-slice alloc_stack where only one field is overwritten inside the slice
+// must still fail cleanly when the unwritten field is extracted inside a
+// constant_evaluable callee (not crash on UninitMemory).
+sil [ossa] @testPreSlicePartialWriteUnwrittenFieldRejected : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> () {
+bb0(%arg0 : $Builtin.Int64, %arg1 : $Builtin.Int64):
+  %pre = alloc_stack $TwoInts
+  %preVal = struct $TwoInts (%arg0 : $Builtin.Int64, %arg1 : $Builtin.Int64)
+  store %preVal to [trivial] %pre : $*TwoInts
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  // Only overwrite field `a`; field `b` remains from before the slice.
+  %projA = struct_element_addr %pre : $*TwoInts, #TwoInts.a
+  %c1 = integer_literal $Builtin.Int64, 1
+  store %c1 to [trivial] %projA : $*Builtin.Int64
+
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readIndirectPair : $@convention(thin) (@in_guaranteed TwoInts, @inout InterpStub) -> ()
+  %res = apply %readFn(%pre, %acc) : $@convention(thin) (@in_guaranteed TwoInts, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readIndirectPair' failed evaluation}}
+  // expected-note @-2 {{operation with invalid operands encountered during evaluation}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %pre : $*TwoInts
+  %ret = tuple ()
+  return %ret : $()
+}
+
+sil @unknownMutator : $@convention(thin) (@inout Builtin.Int64) -> ()
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @readIndirectPairA : $@convention(thin) (@in_guaranteed TwoInts, @inout InterpStub) -> () {
+bb0(%0 : $*TwoInts, %1 : $*InterpStub):
+  %2 = load [trivial] %0 : $*TwoInts
+  %3 = struct_extract %2 : $TwoInts, #TwoInts.a
+  %4 = tuple ()
+  return %4 : $()
+}
+
+// A hoisted alloc_stack lazily bound inside the slice and then mutated through
+// an untracked pre-slice address projection by a skipped (non-constant-
+// evaluable) call must be invalidated rather than retaining the stale constant.
+sil [ossa] @testPreSliceProjectionInvalidatedBySkippedCall : $@convention(thin) () -> () {
+bb0:
+  %hoisted = alloc_stack $TwoInts
+  %preProj = struct_element_addr %hoisted : $*TwoInts, #TwoInts.a
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  // Lazily track %hoisted with constant fields (1, 2).
+  %c1 = integer_literal $Builtin.Int64, 1
+  %c2 = integer_literal $Builtin.Int64, 2
+  %pair = struct $TwoInts (%c1 : $Builtin.Int64, %c2 : $Builtin.Int64)
+  store %pair to [trivial] %hoisted : $*TwoInts
+
+  // Skipped call mutates %hoisted.a via the pre-slice projection %preProj.
+  %mutFn = function_ref @unknownMutator : $@convention(thin) (@inout Builtin.Int64) -> ()
+  %mres = apply %mutFn(%preProj) : $@convention(thin) (@inout Builtin.Int64) -> () // expected-note {{value mutable by an unevaluated instruction is not a constant}}
+
+  // Reading %hoisted.a inside a constant_evaluable callee must observe the
+  // invalidation, not the stale constant 1.
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readIndirectPairA : $@convention(thin) (@in_guaranteed TwoInts, @inout InterpStub) -> ()
+  %res = apply %readFn(%hoisted, %acc) : $@convention(thin) (@in_guaranteed TwoInts, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readIndirectPairA' failed evaluation}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %hoisted : $*TwoInts
+  %ret = tuple ()
+  return %ret : $()
+}
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @transformIndirectInt : $@convention(thin) (@in_guaranteed Builtin.Int64) -> @out Builtin.Int64 {
+bb0(%0 : $*Builtin.Int64, %1 : $*Builtin.Int64):
+  %2 = load [trivial] %1 : $*Builtin.Int64
+  store %2 to [trivial] %0 : $*Builtin.Int64
+  %3 = tuple ()
+  return %3 : $()
+}
+
+// Verify that when a constant_evaluable function has an @out indirect result,
+// a non-constant 1st formal argument is reported as the "1st argument" (not
+// "2nd argument").
+sil [ossa] @testIndirectResultCallArgumentOrdinal : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%arg0 : $Builtin.Int64):
+  %out = alloc_stack $Builtin.Int64
+  %in = alloc_stack $Builtin.Int64
+  store %arg0 to [trivial] %in : $*Builtin.Int64
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %txFn = function_ref @transformIndirectInt : $@convention(thin) (@in_guaranteed Builtin.Int64) -> @out Builtin.Int64
+  %txRes = apply %txFn(%out, %in) : $@convention(thin) (@in_guaranteed Builtin.Int64) -> @out Builtin.Int64 // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'transformIndirectInt' failed evaluation}}
+  // expected-note @-2 {{encountered call to 'transformIndirectInt' where the 1st argument is not a constant}}
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %in : $*Builtin.Int64
+  dealloc_stack %out : $*Builtin.Int64
+  %ret = tuple ()
+  return %ret : $()
+}
+
+//===----------------------------------------------------------------------===//
+// Regression tests for nested String subfields, payload inject_enum_addr,
+// open_existential_addr type-dependent operands, address_to_pointer,
+// unchecked_take_enum_data_addr invalidation, and witness_method diagnostics.
+//===----------------------------------------------------------------------===//
+
+struct StringHolder {
+  var s: String
+}
+
+sil @mutateStringGuts : $@convention(thin) (@inout _StringGuts) -> ()
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @readStringHolder : $@convention(thin) (@in_guaranteed StringHolder, @inout InterpStub) -> () {
+bb0(%0 : $*StringHolder, %1 : $*InterpStub):
+  %2 = load [copy] %0 : $*StringHolder
+  %3 = begin_borrow %2 : $StringHolder
+  %4 = struct_extract %3 : $StringHolder, #StringHolder.s
+  end_borrow %3 : $StringHolder
+  destroy_value %2 : $StringHolder
+  %5 = tuple ()
+  return %5 : $()
+}
+
+// A skipped mutator taking an untracked nested projection into #String._guts
+// must invalidate the String field without crashing setIndexedElement.
+sil [ossa] @testSkippedMutationThroughStringSubfieldProjection : $@convention(thin) () -> () {
+bb0:
+  %holder = alloc_stack $StringHolder
+  %preS = struct_element_addr %holder : $*StringHolder, #StringHolder.s
+  %preGuts = struct_element_addr %preS : $*String, #String._guts
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %hStr = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %hVal = struct $StringHolder (%hStr : $String)
+  store %hVal to [init] %holder : $*StringHolder
+
+  %mutGuts = function_ref @mutateStringGuts : $@convention(thin) (@inout _StringGuts) -> ()
+  %mres = apply %mutGuts(%preGuts) : $@convention(thin) (@inout _StringGuts) -> () // expected-note {{value mutable by an unevaluated instruction is not a constant}}
+
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readStringHolder : $@convention(thin) (@in_guaranteed StringHolder, @inout InterpStub) -> ()
+  %res = apply %readFn(%holder, %acc) : $@convention(thin) (@in_guaranteed StringHolder, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readStringHolder' failed evaluation}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  destroy_addr %holder : $*StringHolder
+  dealloc_stack %holder : $*StringHolder
+  %ret = tuple ()
+  return %ret : $()
+}
+
+enum PayloadEnumStub {
+  case none
+  case value(Builtin.Int64)
+}
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @readPayloadEnum : $@convention(thin) (@in_guaranteed PayloadEnumStub, @inout InterpStub) -> () {
+bb0(%0 : $*PayloadEnumStub, %1 : $*InterpStub):
+  %2 = load [trivial] %0 : $*PayloadEnumStub
+  %3 = unchecked_enum_data %2 : $PayloadEnumStub, #PayloadEnumStub.value!enumelt
+  %4 = tuple ()
+  return %4 : $()
+}
+
+// inject_enum_addr for an enum case with an associated payload must not store
+// a payloadless RK_Enum or crash on later payload extraction.
+sil [ossa] @testHoistedAllocStackInjectEnumAddrWithPayload : $@convention(thin) () -> () {
+bb0:
+  %hoisted = alloc_stack $PayloadEnumStub
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %p = init_enum_data_addr %hoisted : $*PayloadEnumStub, #PayloadEnumStub.value!enumelt
+  %c1 = integer_literal $Builtin.Int64, 1
+  store %c1 to [trivial] %p : $*Builtin.Int64
+  inject_enum_addr %hoisted : $*PayloadEnumStub, #PayloadEnumStub.value!enumelt
+
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readPayloadEnum : $@convention(thin) (@in_guaranteed PayloadEnumStub, @inout InterpStub) -> ()
+  %res = apply %readFn(%hoisted, %acc) : $@convention(thin) (@in_guaranteed PayloadEnumStub, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readPayloadEnum' failed evaluation}}
+  // expected-note @-2 {{encountered call to 'readPayloadEnum' where the 1st argument is not a constant}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %hoisted : $*PayloadEnumStub
+  %ret = tuple ()
+  return %ret : $()
+}
+
+protocol ExistentialStub {
+  static func touch()
+}
+
+struct ConformingStub : ExistentialStub {
+  static func touch()
+}
+
+// A skipped witness call whose trailing type-dependent operand is an
+// open_existential_addr off a tracked alloc_stack must not crash
+// ApplySite::getArgumentConvention.
+sil [ossa] @testSkippedWitnessCallWithOpenExistentialTypeDependentOperand : $@convention(thin) () -> () {
+bb0:
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %ex = alloc_stack $any ExistentialStub
+  %exInit = init_existential_addr %ex : $*any ExistentialStub, $ConformingStub
+  %c = struct $ConformingStub ()
+  store %c to [trivial] %exInit : $*ConformingStub
+  %opened = open_existential_addr immutable_access %ex : $*any ExistentialStub to $*@opened(1, any ExistentialStub) Self
+  %mt = metatype $@thick (@opened(1, any ExistentialStub) Self).Type
+  %wm = witness_method $@opened(1, any ExistentialStub) Self, #ExistentialStub.touch : <Self where Self : ExistentialStub> (Self.Type) -> () -> (), %opened : $*@opened(1, any ExistentialStub) Self : $@convention(witness_method: ExistentialStub) <τ_0_0 where τ_0_0 : ExistentialStub> (@thick τ_0_0.Type) -> ()
+  %wres = apply %wm<@opened(1, any ExistentialStub) Self>(%mt) : $@convention(witness_method: ExistentialStub) <τ_0_0 where τ_0_0 : ExistentialStub> (@thick τ_0_0.Type) -> ()
+  destroy_addr %ex : $*any ExistentialStub
+  dealloc_stack %ex : $*any ExistentialStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  %ret = tuple ()
+  return %ret : $()
+}
+
+sil @mutateRawPtr : $@convention(thin) (Builtin.RawPointer) -> ()
+
+// A skipped mutating call taking a Builtin.RawPointer from address_to_pointer
+// off a tracked alloc_stack must invalidate that alloc_stack.
+sil [ossa] @testAddressToPointerInvalidatedBySkippedCall : $@convention(thin) () -> () {
+bb0:
+  %hoisted = alloc_stack $Builtin.Int64
+  %raw = address_to_pointer %hoisted : $*Builtin.Int64 to $Builtin.RawPointer
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %c1 = integer_literal $Builtin.Int64, 1
+  store %c1 to [trivial] %hoisted : $*Builtin.Int64
+
+  %mutRaw = function_ref @mutateRawPtr : $@convention(thin) (Builtin.RawPointer) -> ()
+  %mres = apply %mutRaw(%raw) : $@convention(thin) (Builtin.RawPointer) -> () // expected-note {{value mutable by an unevaluated instruction is not a constant}}
+
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readIndirectInt : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> ()
+  %res = apply %readFn(%hoisted, %acc) : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readIndirectInt' failed evaluation}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %hoisted : $*Builtin.Int64
+  %ret = tuple ()
+  return %ret : $()
+}
+
+// A skipped mutator writing through an unmodeled cast off an
+// unchecked_take_enum_data_addr must invalidate the payload's own memory
+// object rather than skipping past it to the outer enum alloc_stack.
+sil [ossa] @testUncheckedTakeEnumDataAddrInvalidatedThroughCast : $@convention(thin) () -> () {
+bb0:
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  %enumAddr = alloc_stack $PayloadEnumStub
+  %c1 = integer_literal $Builtin.Int64, 1
+  %eVal = enum $PayloadEnumStub, #PayloadEnumStub.value!enumelt, %c1 : $Builtin.Int64
+  store %eVal to [trivial] %enumAddr : $*PayloadEnumStub
+  %payloadAddr = unchecked_take_enum_data_addr %enumAddr : $*PayloadEnumStub, #PayloadEnumStub.value!enumelt
+  %castAddr = unchecked_addr_cast %payloadAddr : $*Builtin.Int64 to $*Builtin.Int64
+
+  %mutFn = function_ref @unknownMutator : $@convention(thin) (@inout Builtin.Int64) -> ()
+  %mres = apply %mutFn(%castAddr) : $@convention(thin) (@inout Builtin.Int64) -> () // expected-note {{value mutable by an unevaluated instruction is not a constant}}
+
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %readFn = function_ref @readIndirectInt : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> ()
+  %res = apply %readFn(%payloadAddr, %acc) : $@convention(thin) (@in_guaranteed Builtin.Int64, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'readIndirectInt' failed evaluation}}
+  end_access %acc : $*InterpStub
+
+  dealloc_stack %enumAddr : $*PayloadEnumStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  %ret = tuple ()
+  return %ret : $()
+}
+
+protocol IntReaderStub {
+  func readIndirect()
+}
+
+struct IntBoxStub : IntReaderStub {
+  var v: Builtin.Int64
+  func readIndirect()
+}
+
+struct GenericBoxPair<T> {
+  var a: Builtin.Int64
+  var b: T
+}
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @intReaderWitness : $@convention(witness_method: IntReaderStub) (@in_guaranteed IntBoxStub) -> () {
+bb0(%0 : $*IntBoxStub):
+  %1 = load [trivial] %0 : $*IntBoxStub
+  %2 = tuple ()
+  return %2 : $()
+}
+
+sil_witness_table IntBoxStub: IntReaderStub module OSLogHoistedAllocStackDiagnostics {
+  method #IntReaderStub.readIndirect: <Self where Self : IntReaderStub> (Self) -> () -> () : @intReaderWitness
+}
+
+sil [ossa] [Onone] [_semantics "constant_evaluable"] @projectAndCallWitness : $@convention(thin) <T where T : IntReaderStub> (@in_guaranteed GenericBoxPair<T>, @inout InterpStub) -> () {
+bb0(%0 : $*GenericBoxPair<T>, %1 : $*InterpStub):
+  %projB = struct_element_addr %0 : $*GenericBoxPair<T>, #GenericBoxPair.b
+  %wm = witness_method $T, #IntReaderStub.readIndirect : <Self where Self : IntReaderStub> (Self) -> () -> () : $@convention(witness_method: IntReaderStub) <τ_0_0 where τ_0_0 : IntReaderStub> (@in_guaranteed τ_0_0) -> ()
+  %res = apply %wm<T>(%projB) : $@convention(witness_method: IntReaderStub) <τ_0_0 where τ_0_0 : IntReaderStub> (@in_guaranteed τ_0_0) -> () // expected-note {{operation with invalid operands encountered here}}
+  %ret = tuple ()
+  return %ret : $()
+}
+
+// A witness_method apply whose indirect argument points to UninitMemory must
+// diagnose cleanly without crashing emitUnknownDiagnosticNotes on a null
+// getCalleeFunction().
+sil [ossa] @testWitnessMethodUninitArgDoesNotCrashDiagnostics : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> () {
+bb0(%arg0 : $Builtin.Int64, %arg1 : $Builtin.Int64):
+  %pre = alloc_stack $GenericBoxPair<IntBoxStub>
+  %box = struct $IntBoxStub (%arg1 : $Builtin.Int64)
+  %preVal = struct $GenericBoxPair<IntBoxStub> (%arg0 : $Builtin.Int64, %box : $IntBoxStub)
+  store %preVal to [trivial] %pre : $*GenericBoxPair<IntBoxStub>
+
+  %interp = alloc_stack $InterpStub
+  %s0 = string_literal utf8 "init"
+  %s1 = integer_literal $Builtin.Word, 4
+  %s2 = integer_literal $Builtin.Int1, -1
+  %s3 = metatype $@thin String.Type
+  %sfn = function_ref @$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %str = apply %sfn(%s0, %s1, %s2, %s3) : $@convention(method) (Builtin.RawPointer, Builtin.Word, Builtin.Int1, @thin String.Type) -> @owned String
+  %initStruct = struct $InterpStub (%str : $String)
+  store %initStruct to [init] %interp : $*InterpStub
+
+  // Partially write field `a` so `%pre` is tracked with Aggregate([1, UninitMemory]),
+  // then pass `%pre` into the generic helper which projects field `b` (UninitMemory)
+  // and invokes a witness_method call on it.
+  %projA = struct_element_addr %pre : $*GenericBoxPair<IntBoxStub>, #GenericBoxPair.a
+  %c1 = integer_literal $Builtin.Int64, 1
+  store %c1 to [trivial] %projA : $*Builtin.Int64
+
+  %acc = begin_access [modify] [static] %interp : $*InterpStub
+  %callFn = function_ref @projectAndCallWitness : $@convention(thin) <T where T : IntReaderStub> (@in_guaranteed GenericBoxPair<T>, @inout InterpStub) -> ()
+  %res = apply %callFn<IntBoxStub>(%pre, %acc) : $@convention(thin) <T where T : IntReaderStub> (@in_guaranteed GenericBoxPair<T>, @inout InterpStub) -> () // expected-error {{invalid log message; extending types defined in the os module is not supported}}
+  // expected-note @-1 {{'projectAndCallWitness' failed evaluation}}
+  // expected-note @-2 {{operation with invalid operands encountered during evaluation}}
+  end_access %acc : $*InterpStub
+
+  %loaded = load [copy] %interp : $*InterpStub
+  destroy_addr %interp : $*InterpStub
+  dealloc_stack %interp : $*InterpStub
+  %msgInit = function_ref @messageInit : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  %msg = apply %msgInit(%loaded) : $@convention(thin) (@owned InterpStub) -> @owned MessageStub
+  destroy_value %msg : $MessageStub
+  dealloc_stack %pre : $*GenericBoxPair<IntBoxStub>
+  %ret = tuple ()
+  return %ret : $()
+}

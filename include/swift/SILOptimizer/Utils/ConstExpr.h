@@ -194,6 +194,18 @@ public:
   /// as a key.
   SymbolicValue createMemoryObject(SILValue addr, SymbolicValue initialValue);
 
+  /// If \p addr is an untracked `alloc_stack` (or a chain of address
+  /// projections rooted at one), lazily bind the `alloc_stack` to an
+  /// uninitialized memory object and compute the projection addresses.
+  /// Returns true if \p addr is bound to an address symbolic value.
+  bool trackUntrackedAllocStackAddress(SILValue addr);
+
+  /// If \p addr is tracked in `calculatedValues` as an `Address`, return it.
+  /// Otherwise, if \p addr is an address projection rooted at an already-
+  /// tracked `Address`, resolve and return that derived (or base) `Address`
+  /// without creating new memory objects or mutating `calculatedValues`.
+  std::optional<SymbolicValue> resolveTrackedAddress(SILValue addr);
+
   /// Return the SymbolicValue for the specified SIL value. If the SIL value is
   /// not in \c calculatedValues, try computing the SymbolicValue recursively
   /// if \c recursivelyComputeValueIfNotInState flag is set.
@@ -253,6 +265,7 @@ public:
                                               SILValue dest);
 
 private:
+  void initializeAllocStack(AllocStackInst *asi);
   std::optional<SymbolicValue> initializeAddressFromSingleWriter(SILValue addr);
 };
 
@@ -278,6 +291,11 @@ private:
   /// Set all addresses that could be mutated by the instruction to an
   /// unknown symbolic value if it is not already so.
   void setMutableAddressesToUnknown(SILInstruction *inst);
+
+  /// Lazily track any untracked `alloc_stack` (or projection chain rooted at
+  /// one) that \p inst initializes or projects from. This handles stack
+  /// allocations hoisted before the evaluated slice (e.g., by AddressLowering).
+  void trackHoistedAllocStacksForInst(SILInstruction *inst);
 
 public:
   /// Constructs a step evaluator given an allocator and a non-null pointer to a
