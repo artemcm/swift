@@ -29,3 +29,92 @@ bb0(%0 : @guaranteed $T):
   %8 = tuple ()
   return %8 : $()
 }
+
+struct Box<T> {
+  var value: T
+}
+
+sil @borrowBox : $@convention(method) <T> (@in_guaranteed Box<T>) -> @guaranteed_address T
+
+// CHECK-LABEL: sil [ossa] [opaque] @readBorrowAccessorResult : $@convention(thin) <T> (@in_guaranteed Box<T>) -> () {
+// CHECK:       bb0(%0 : @guaranteed $Box<T>):
+// CHECK:         [[BORROW:%[^,]+]] = apply %{{[0-9]+}}<T>(%0)
+// CHECK-NEXT:    [[ADDR:%[^,]+]] = value_to_address [[BORROW]] : $T
+// CHECK-NEXT:    [[WRAPPED:%[^,]+]] = copyable_to_moveonlywrapper_addr [[ADDR]] : $*T
+// CHECK-NEXT:    load_borrow [[WRAPPED]] : $*@moveOnly T
+// CHECK-NOT:     mark_unresolved_non_copyable_value
+// CHECK-LABEL: } // end sil function 'readBorrowAccessorResult'
+sil [ossa] @readBorrowAccessorResult : $@convention(thin) <T> (@in_guaranteed Box<T>) -> () {
+bb0(%0 : @guaranteed $Box<T>):
+  %1 = function_ref @borrowBox : $@convention(method) <T> (@in_guaranteed Box<T>) -> @guaranteed_address T
+  %2 = apply %1<T>(%0) : $@convention(method) <T> (@in_guaranteed Box<T>) -> @guaranteed_address T
+  %3 = value_to_address %2 : $T
+  %4 = copyable_to_moveonlywrapper_addr %3 : $*T
+  %5 = mark_unresolved_non_copyable_value [no_consume_or_assign] %4 : $*@moveOnly T
+  %6 = load_borrow %5 : $*@moveOnly T
+  %7 = moveonlywrapper_to_copyable [guaranteed] %6 : $@moveOnly T
+  %8 = function_ref @take : $@convention(thin) <T> (@in_guaranteed T) -> ()
+  %9 = apply %8<T>(%7) : $@convention(thin) <T> (@in_guaranteed T) -> ()
+  end_borrow %6 : $@moveOnly T
+  end_borrow %2 : $T
+  %10 = tuple ()
+  return %10 : $()
+}
+
+// Nested non-var_decl begin_borrow around a borrow accessor result.
+//
+// CHECK-LABEL: sil [ossa] [opaque] @readNestedBorrowAccessorResult : $@convention(thin) <T> (@in_guaranteed Box<T>) -> () {
+// CHECK:       bb0(%0 : @guaranteed $Box<T>):
+// CHECK:         [[BORROW:%[^,]+]] = apply %{{[0-9]+}}<T>(%0)
+// CHECK-NEXT:    [[NESTED:%[^,]+]] = begin_borrow [[BORROW]] : $T
+// CHECK-NEXT:    [[ADDR:%[^,]+]] = value_to_address [[NESTED]] : $T
+// CHECK-NEXT:    [[WRAPPED:%[^,]+]] = copyable_to_moveonlywrapper_addr [[ADDR]] : $*T
+// CHECK-NEXT:    load_borrow [[WRAPPED]] : $*@moveOnly T
+// CHECK-NOT:     mark_unresolved_non_copyable_value
+// CHECK-LABEL: } // end sil function 'readNestedBorrowAccessorResult'
+sil [ossa] @readNestedBorrowAccessorResult : $@convention(thin) <T> (@in_guaranteed Box<T>) -> () {
+bb0(%0 : @guaranteed $Box<T>):
+  %1 = function_ref @borrowBox : $@convention(method) <T> (@in_guaranteed Box<T>) -> @guaranteed_address T
+  %2 = apply %1<T>(%0) : $@convention(method) <T> (@in_guaranteed Box<T>) -> @guaranteed_address T
+  %3 = begin_borrow %2 : $T
+  %4 = value_to_address %3 : $T
+  %5 = copyable_to_moveonlywrapper_addr %4 : $*T
+  %6 = mark_unresolved_non_copyable_value [no_consume_or_assign] %5 : $*@moveOnly T
+  %7 = load_borrow %6 : $*@moveOnly T
+  %8 = moveonlywrapper_to_copyable [guaranteed] %7 : $@moveOnly T
+  %9 = function_ref @take : $@convention(thin) <T> (@in_guaranteed T) -> ()
+  %10 = apply %9<T>(%8) : $@convention(thin) <T> (@in_guaranteed T) -> ()
+  end_borrow %7 : $@moveOnly T
+  end_borrow %3 : $T
+  end_borrow %2 : $T
+  %11 = tuple ()
+  return %11 : $()
+}
+
+// Trivial address-only @guaranteed_address result has OwnershipKind::None.
+sil @borrowTrivialBox : $@convention(method) <T where T : _Trivial> (@in_guaranteed Box<T>) -> @guaranteed_address T
+sil @takeTrivial : $@convention(thin) <T where T : _Trivial> (@in_guaranteed T) -> ()
+
+// CHECK-LABEL: sil [ossa] [opaque] @readTrivialBorrowAccessorResult : $@convention(thin) <T where T : _Trivial> (@in_guaranteed Box<T>) -> () {
+// CHECK:       bb0(%0 : $Box<T>):
+// CHECK:         [[BORROW:%[^,]+]] = apply %{{[0-9]+}}<T>(%0)
+// CHECK-NEXT:    [[ADDR:%[^,]+]] = value_to_address [[BORROW]] : $T
+// CHECK-NEXT:    [[WRAPPED:%[^,]+]] = copyable_to_moveonlywrapper_addr [[ADDR]] : $*T
+// CHECK-NEXT:    load_borrow [[WRAPPED]] : $*@moveOnly T
+// CHECK-NOT:     mark_unresolved_non_copyable_value
+// CHECK-LABEL: } // end sil function 'readTrivialBorrowAccessorResult'
+sil [ossa] @readTrivialBorrowAccessorResult : $@convention(thin) <T where T : _Trivial> (@in_guaranteed Box<T>) -> () {
+bb0(%0 : $Box<T>):
+  %1 = function_ref @borrowTrivialBox : $@convention(method) <T where T : _Trivial> (@in_guaranteed Box<T>) -> @guaranteed_address T
+  %2 = apply %1<T>(%0) : $@convention(method) <T where T : _Trivial> (@in_guaranteed Box<T>) -> @guaranteed_address T
+  %3 = value_to_address %2 : $T
+  %4 = copyable_to_moveonlywrapper_addr %3 : $*T
+  %5 = mark_unresolved_non_copyable_value [no_consume_or_assign] %4 : $*@moveOnly T
+  %6 = load_borrow %5 : $*@moveOnly T
+  %7 = moveonlywrapper_to_copyable [guaranteed] %6 : $@moveOnly T
+  %8 = function_ref @takeTrivial : $@convention(thin) <T where T : _Trivial> (@in_guaranteed T) -> ()
+  %9 = apply %8<T>(%7) : $@convention(thin) <T where T : _Trivial> (@in_guaranteed T) -> ()
+  end_borrow %6 : $@moveOnly T
+  %10 = tuple ()
+  return %10 : $()
+}

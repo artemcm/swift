@@ -1108,13 +1108,13 @@ addressBeginsInitialized(MarkUnresolvedNonCopyableValueInst *address) {
     if (auto *c = dyn_cast<CopyableToMoveOnlyWrapperAddrInst>(operand))
       operand = c->getOperand();
 
-    // Under opaque values, an address-only argument that has not been address
-    // lowered yet is an object, and its address is formed with
-    // `value_to_address`. Its convention is still the function type's `@in` or
-    // `@in_guaranteed`, so it is initialized for the whole function exactly
-    // like the in/in_guaranteed arguments below.
+    // Under opaque values, an address-only argument or @guaranteed_address
+    // borrow accessor result that has not been address lowered yet is an
+    // object, and its address is formed with `value_to_address`. Its storage
+    // is already initialized across the borrow scope.
     if (auto *vta = dyn_cast<ValueToAddressInst>(operand)) {
-      if (auto *fArg = dyn_cast<SILFunctionArgument>(vta->getOperand())) {
+      SILValue vtaOp = getValueToAddressStorage(vta);
+      if (auto *fArg = dyn_cast<SILFunctionArgument>(vtaOp)) {
         auto convention = fArg->getArgumentConvention();
         if (convention == swift::SILArgumentConvention::Indirect_In ||
             convention ==
@@ -1123,6 +1123,18 @@ addressBeginsInitialized(MarkUnresolvedNonCopyableValueInst *address) {
                      << "Found value_to_address of an opaque in/in_guaranteed "
                         "argument... adding mark_unresolved_non_copyable_value "
                         "as init!\n");
+          return true;
+        }
+      } else if (auto *apply = dyn_cast<ApplyInst>(vtaOp)) {
+        if (address->getCheckKind() ==
+                MarkUnresolvedNonCopyableValueInst::CheckKind::
+                    NoConsumeOrAssign &&
+            apply->getSubstCalleeType()->hasGuaranteedAddressResult()) {
+          LLVM_DEBUG(
+              llvm::dbgs()
+              << "Found value_to_address of an opaque @guaranteed_address "
+                 "borrow accessor result... adding "
+                 "mark_unresolved_non_copyable_value as init!\n");
           return true;
         }
       }
