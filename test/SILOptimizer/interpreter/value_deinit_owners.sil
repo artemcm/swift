@@ -1,0 +1,290 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/escaping.sil > %t/escaping.out 2> %t/escaping.err
+// RUN: cat %t/escaping.out %t/escaping.err | %FileCheck %s --check-prefix=ESCAPING
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/once.sil > %t/once.out 2> %t/once.err
+// RUN: cat %t/once.out %t/once.err | %FileCheck %s --check-prefix=ONCE
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/borrowed.sil > %t/borrowed.out 2> %t/borrowed.err
+// RUN: cat %t/borrowed.out %t/borrowed.err | %FileCheck %s --check-prefix=BORROWED
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/aliasable.sil > %t/aliasable.out 2> %t/aliasable.err
+// RUN: cat %t/aliasable.out %t/aliasable.err | %FileCheck %s --check-prefix=ALIASABLE
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/once_closure.sil > %t/once_closure.out 2> %t/once_closure.err
+// RUN: %FileCheck %s --check-prefix=ONCE-CLOSURE < %t/once_closure.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/once_closure.err
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/cxx.sil > %t/cxx.out 2> %t/cxx.err
+// RUN: cat %t/cxx.out %t/cxx.err | %FileCheck %s --check-prefix=CXX
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter -enable-library-evolution -module-name M %t/resilient.sil -o /dev/null > %t/resilient.out 2> %t/resilient.err
+// RUN: cat %t/resilient.out %t/resilient.err | %FileCheck %s --check-prefix=RESILIENT
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/case_index.sil > %t/case_index.out 2> %t/case_index.err
+// RUN: cat %t/case_index.out %t/case_index.err | %FileCheck %s --check-prefix=CASE-INDEX
+
+// Destroys whose deinits the interpreter cannot see from the value's own
+// type (value_deinits.sil has those it can). A closure's context owns what
+// it captures and destroys it when the context is released, which the
+// interpreter does not track, so a capture whose destroy runs a deinit
+// stops the run where the closure is made; a capture the closure only
+// borrows does not, and a closure is no deinit itself. A C++ type runs a
+// destructor the interpreter cannot see, a resilient type has fields it
+// cannot know, and a value that does not fit its type cannot be taken apart,
+// so destroying one stops the run too.
+
+// ESCAPING:      exit status: 1
+// ESCAPING-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
+// ESCAPING-NEXT: {{^}}  %3 = partial_apply [callee_guaranteed] %2(%1){{.*$}}
+
+// ONCE:      exit status: 1
+// ONCE-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
+// ONCE-NEXT: {{^}}  %5 = partial_apply [callee_guaranteed] [on_stack] [called_at_most_once] %4(%2){{.*$}}
+
+// BORROWED:      exit status: 1
+// BORROWED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
+// BORROWED-NEXT: {{^}}  destroy_value %1{{$}}
+
+// ALIASABLE:      exit status: 1
+// ALIASABLE-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
+// ALIASABLE-NEXT: {{^}}  destroy_addr %2{{$}}
+
+// ONCE-CLOSURE: exit status: 7
+// QUIET-NOT: {{.}}
+
+// CXX:      exit status: 1
+// CXX-NEXT: error: cannot interpret program: the deinits that destroying NonCopyable runs are not known
+
+// RESILIENT:      exit status: 1
+// RESILIENT-NEXT: error: cannot interpret program: the deinits that destroying R runs are not known
+
+// CASE-INDEX:      exit status: 1
+// CASE-INDEX-NEXT: error: cannot interpret program: the deinits that destroying E runs are not known
+
+//--- escaping.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @use : $@convention(thin) (@guaranteed S) -> () {
+bb0(%0 : @guaranteed $S):
+  %1 = tuple ()
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = function_ref @use : $@convention(thin) (@guaranteed S) -> ()
+  %3 = partial_apply [callee_guaranteed] %2(%1) : $@convention(thin) (@guaranteed S) -> ()
+  destroy_value %3
+  return %0
+}
+
+//--- once.sil
+// The closure's context owns the `@in` capture until a call consumes it.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @take : $@convention(thin) (@in S) -> () {
+bb0(%0 : $*S):
+  destroy_addr %0
+  %2 = tuple ()
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = alloc_stack $S
+  store %1 to [init] %2
+  %4 = function_ref @take : $@convention(thin) (@in S) -> ()
+  %5 = partial_apply [callee_guaranteed] [on_stack] [called_at_most_once] %4(%2) : $@convention(thin) (@in S) -> ()
+  destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> ()
+  dealloc_stack %2
+  return %0
+}
+
+//--- borrowed.sil
+// The run goes on past the closure and its call, and stops where the value
+// itself is destroyed.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @use : $@convention(thin) (@guaranteed S) -> () {
+bb0(%0 : @guaranteed $S):
+  %1 = tuple ()
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = function_ref @use : $@convention(thin) (@guaranteed S) -> ()
+  %3 = begin_borrow %1
+  %4 = partial_apply [callee_guaranteed] [on_stack] %2(%3) : $@convention(thin) (@guaranteed S) -> ()
+  %5 = apply %4() : $@noescape @callee_guaranteed () -> ()
+  destroy_value %4
+  end_borrow %3
+  destroy_value %1
+  return %0
+}
+
+//--- aliasable.sil
+// An escaping closure borrows the address it captures `@inout_aliasable`,
+// so the run stops only where the value itself is destroyed.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @peek : $@convention(thin) (@inout_aliasable S) -> () {
+bb0(%0 : $*S):
+  %1 = tuple ()
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = alloc_stack $S
+  store %1 to [init] %2
+  %4 = function_ref @peek : $@convention(thin) (@inout_aliasable S) -> ()
+  %5 = partial_apply [callee_guaranteed] %4(%2) : $@convention(thin) (@inout_aliasable S) -> ()
+  %6 = apply %5() : $@callee_guaranteed () -> ()
+  destroy_value %5
+  destroy_addr %2
+  dealloc_stack %2
+  return %0
+}
+
+//--- once_closure.sil
+// A closure called at most once has a noncopyable type, and destroying it
+// runs no deinit.
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @f : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = tuple ()
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = function_ref @f : $@convention(thin) (Builtin.Int32) -> ()
+  %2 = partial_apply [callee_guaranteed] [on_stack] [called_at_most_once] %1(%0) : $@convention(thin) (Builtin.Int32) -> ()
+  destroy_value %2 : $@noescape @callable(once) @callee_guaranteed () -> ()
+  return %0
+}
+
+//--- nc.h
+struct NonCopyable {
+  int x;
+  NonCopyable(const NonCopyable &) = delete;
+  NonCopyable(NonCopyable &&) = default;
+  ~NonCopyable() {}
+};
+
+//--- module.modulemap
+module NC {
+  header "nc.h"
+  requires cplusplus
+}
+
+//--- cxx.sil
+sil_stage canonical
+import Builtin
+import Swift
+import NC
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $NonCopyable
+  %1 = struct_element_addr %0, #NonCopyable.x
+  %2 = integer_literal $Builtin.Int32, 7
+  %3 = struct $Int32 (%2)
+  store %3 to [trivial] %1
+  destroy_addr %0
+  dealloc_stack %0
+  return %2
+}
+
+//--- resilient.sil
+// `main` is serialized, so it cannot see the fields of R, which another
+// version of the module may change.
+sil_stage canonical
+import Builtin
+import Swift
+
+public struct R: ~Copyable {
+  var x: Int
+}
+
+sil [ossa] @make : $@convention(thin) () -> @out R {
+bb0(%0 : $*R):
+  %1 = struct_element_addr %0, #R.x
+  %2 = integer_literal $Builtin.Int64, 7
+  %3 = struct $Int (%2)
+  store %3 to [trivial] %1
+  %5 = tuple ()
+  return %5
+}
+
+sil [serialized] [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $R
+  %1 = function_ref @make : $@convention(thin) () -> @out R
+  %2 = apply %1(%0) : $@convention(thin) () -> @out R
+  destroy_addr %0
+  dealloc_stack %0
+  %5 = integer_literal $Builtin.Int32, 0
+  return %5
+}
+
+//--- case_index.sil
+// Passes a case of a six-case enum where a two-case enum is expected, which
+// valid SIL does not do; -sil-verify-none keeps a verifier from rejecting
+// it first.
+sil_stage canonical
+import Builtin
+import Swift
+
+enum Big { case a, b, c, d, e, f }
+
+enum E: ~Copyable {
+  case x
+  case y
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = enum $Big, #Big.f!enumelt
+  br bb1(%0 : $Big)
+bb1(%2 : @owned $E):
+  destroy_value %2
+  %4 = integer_literal $Builtin.Int32, 0
+  return %4
+}

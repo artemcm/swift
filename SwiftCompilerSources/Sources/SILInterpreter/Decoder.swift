@@ -116,8 +116,10 @@ enum Op {
   /// result as its argument, and a throw at `error`.
   case tryApply(callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap,
                 normal: Int, error: Int)
+  /// `owned`: the captures the closure's context owns that may run a deinit
+  /// when the context is released, which the engine checks first.
   case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
-                    substitutions: SubstitutionMap)
+                    substitutions: SubstitutionMap, owned: [OwnedCapture])
   case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
                   site: Instruction, substitutions: SubstitutionMap)
   case endApply(dst: Slot, token: Slot)
@@ -262,6 +264,15 @@ func instructionText(_ inst: Instruction) -> String {
   let start = body.firstIndex(where: { $0 != " " }) ?? body.endIndex
   let last = body.lastIndex(where: { $0 != " " }).map { body.index(after: $0) } ?? start
   return String(body[start..<max(start, last)])
+}
+
+/// A capture that a closure's context owns: its slot, its type in the
+/// function's generic context, and whether the slot holds the address of the
+/// value (an `@in` or `@in_guaranteed` capture) rather than the value.
+struct OwnedCapture {
+  let slot: Slot
+  let type: CanonicalType
+  let isAddress: Bool
 }
 
 /// A global's static initializer, decoded: its ops in order, and the slot of
@@ -595,7 +606,7 @@ struct Decoder {
                        error: index(of: i.errorBlock))
     case let i as PartialApplyInst:
       return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
-                           site: i, substitutions: i.substitutionMap)
+                           site: i, substitutions: i.substitutionMap, owned: try ownedCaptures(of: i))
     case let i as BeginApplyInst:
       if i.isCalleeAllocated { return nil }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
@@ -753,12 +764,32 @@ struct Decoder {
 
   /// The type a destroy of a `type` value checks for deinits, or nil if it
   /// has none to check: only a noncopyable struct or enum can have a deinit
-  /// or hold one that has, and the interpreter has no classes yet. The type
-  /// is the operand's, in the function's generic context, so a generic
-  /// `T: ~Copyable` gets the check and the engine decides it for the type
-  /// that `T` stands for.
+  /// or hold one that has, and the interpreter has no classes yet. (A
+  /// closure's context can hold one too; `ownedCaptures(of:)` checks those
+  /// where the closure is made.) The type is the operand's, in the
+  /// function's generic context, so a generic `T: ~Copyable` gets the check
+  /// and the engine decides it for the type that `T` stands for.
   private static func deinitCheck(_ type: SIL.`Type`) -> CanonicalType? {
     type.isMoveOnly ? type.canonicalType : nil
+  }
+
+  /// The captures of a closure that its context owns, and so destroys when
+  /// it is released, and that may run a deinit then: values of a noncopyable
+  /// type, or of a generic `T: ~Copyable`. An escaping closure owns what it
+  /// captures, except an address it only borrows (`@inout_aliasable`); an
+  /// on-stack closure owns only what its callee consumes, as a
+  /// `[called_at_most_once]` closure's `@in` capture.
+  private func ownedCaptures(of i: PartialApplyInst) throws -> [OwnedCapture] {
+    var owned: [OwnedCapture] = []
+    for operand in i.argumentOperands {
+      guard let convention = i.convention(of: operand), !convention.isInout,
+            convention.isConsumed || !i.isOnStack,
+            let type = Decoder.deinitCheck(operand.value.type) else {
+        continue
+      }
+      owned.append(OwnedCapture(slot: try slot(operand.value), type: type, isAddress: operand.value.type.isAddress))
+    }
+    return owned
   }
 
   private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {

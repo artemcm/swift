@@ -185,6 +185,9 @@ public struct Engine<Host: InterpreterHost> {
   /// `sizeof`, `strideof` and `alignof` results and runtime enum tags, per
   /// instruction and concrete type (and case, for a tag).
   private var typeQueries: [TypeQueryKey: Int] = [:]
+  /// The types destroys check for deinits, per function, type and
+  /// substitutions (`moveOnlyType`).
+  private var deinitTypes: [DeinitTypeKey: SIL.`Type`?] = [:]
   /// Whether a shim answers for a function the module does not define.
   private var shims: [Function: Shim?] = [:]
   /// Bytes the program wrote through `putchar` that the host does not have
@@ -369,16 +372,16 @@ public struct Engine<Host: InterpreterHost> {
           }
         case .store(let source, let address, let destroyed):
           let a = try toAddress(frame.slots[address])
-          if let destroyed {
-            try checkDeinits(destroying: try Memory.read(a), of: destroyed, in: frame)
+          if let destroyed, let whole = moveOnlyType(destroyed, in: frame) {
+            try checkDeinits(destroying: try Memory.read(a), of: whole, in: frame.code.function)
           }
           try Memory.write(a, frame.slots[source])
           traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
         case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
-          if let destroyed {
-            try checkDeinits(destroying: try Memory.read(to), of: destroyed, in: frame)
+          if let destroyed, let whole = moveOnlyType(destroyed, in: frame) {
+            try checkDeinits(destroying: try Memory.read(to), of: whole, in: frame.code.function)
           }
           let value = try Memory.read(from)
           try Memory.write(to, value)
@@ -390,13 +393,15 @@ public struct Engine<Host: InterpreterHost> {
           }
         case .destroyAddr(let address, let destroyed):
           let a = try toAddress(frame.slots[address])
-          if let destroyed {
-            try checkDeinits(destroying: try Memory.read(a), of: destroyed, in: frame)
+          if let destroyed, let whole = moveOnlyType(destroyed, in: frame) {
+            try checkDeinits(destroying: try Memory.read(a), of: whole, in: frame.code.function)
           }
           try Memory.write(a, .uninitialized)
           traceMemory("destroy \(Tracer.format(a))", in: frame)
         case .destroyValue(let source, let type):
-          try checkDeinits(destroying: frame.slots[source], of: type, in: frame)
+          if let whole = moveOnlyType(type, in: frame) {
+            try checkDeinits(destroying: frame.slots[source], of: whole, in: frame.code.function)
+          }
         case .injectEnum(let address, let caseIndex):
           // init_enum_data_addr may already have selected the case and written
           // its payload; otherwise this is a case without a payload.
@@ -425,7 +430,16 @@ public struct Engine<Host: InterpreterHost> {
             enter(block: normal, argument: result, in: frame)
           }
           continue
-        case .partialApply(let dst, let callee, let arguments, let site, let substitutions):
+        case .partialApply(let dst, let callee, let arguments, let site, let substitutions, let owned):
+          // The interpreter does not track when a closure's context is
+          // released, so a capture whose destroy would run a deinit then
+          // stops the run where the closure is made.
+          for capture in owned {
+            guard let whole = moveOnlyType(capture.type, in: frame) else { continue }
+            let held = frame.slots[capture.slot]
+            let value = capture.isAddress ? try Memory.read(try toAddress(held)) : held
+            try checkDeinits(destroying: value, of: whole, in: frame.code.function, releasingClosure: true)
+          }
           let captured = arguments.map { frame.slots[$0] }
           let depth = 1 + captured.reduce(0) { max($0, $1.closureDepth) }
           if depth > limits.closureDepth {
@@ -654,34 +668,52 @@ public struct Engine<Host: InterpreterHost> {
     return true
   }
 
-  /// Stops the run if destroying `value`, of `type` in the frame's generic
-  /// context, runs a deinit. Compiled code runs it (at -Onone, through the
-  /// type's value witness), and the interpreter does not run deinits yet.
+  /// `type`, of a value a destroy checks for deinits, in the frame's generic
+  /// context and lowered; nil if that type is copyable, so the destroy runs
+  /// no deinit. Cached per function, type and substitutions, since a generic
+  /// `T: ~Copyable` mostly stands for a copyable type.
+  private mutating func moveOnlyType(_ type: CanonicalType, in frame: Frame) -> SIL.`Type`? {
+    let key = DeinitTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
+    if let known = deinitTypes[key] {
+      return known
+    }
+    let lowered = frame.substitute(type).loweredType(in: frame.code.function)
+    let whole = lowered.isMoveOnly ? lowered : nil
+    deinitTypes[key] = whole
+    return whole
+  }
+
+  /// Stops the run if destroying `value`, of the noncopyable type `whole`
+  /// (from `moveOnlyType`), runs a deinit; or, with `releasingClosure`, if
+  /// releasing a closure's context that owns `value` does. Compiled code runs
+  /// it (at -Onone, through the type's value witness), and the interpreter
+  /// does not run deinits yet.
   ///
   /// The walk follows the value as the deinit devirtualizer
   /// (`Optimizer/Utilities/Devirtualization.swift`) follows the type: a
   /// struct or enum with a deinit runs it; one without destroys its fields,
   /// or the payload of the case the value holds, and a tuple its elements;
-  /// a copyable type has no deinit to run. So destroying an `Optional` that
-  /// holds `nil` runs none. A value the walk cannot take apart stops too.
-  private func checkDeinits(destroying value: InterpValue, of type: CanonicalType, in frame: Frame) throws {
-    let function = frame.code.function
-    let whole = frame.substitute(type).loweredType(in: function)
-    try checkDeinits(destroying: value, of: whole, in: function, whole: whole)
+  /// a copyable type has no deinit to run, and neither has a closure, whose
+  /// captures were checked when it was made. So destroying an `Optional`
+  /// that holds `nil` runs none. A value the walk cannot take apart stops
+  /// too.
+  private func checkDeinits(destroying value: InterpValue, of whole: SIL.`Type`, in function: Function,
+                            releasingClosure: Bool = false) throws {
+    let subject = DeinitSubject(whole: whole, releasingClosure: releasingClosure)
+    try checkDeinits(destroying: value, of: whole, in: function, subject)
   }
 
   private func checkDeinits(destroying value: InterpValue, of type: SIL.`Type`, in function: Function,
-                            whole: SIL.`Type`) throws {
-    guard type.isMoveOnly else { return }
-    let name = whole.canonicalType.printedName
+                            _ subject: DeinitSubject) throws {
+    guard type.isMoveOnly, !type.isLoweredFunction else { return }
     if let nominal = type.nominal {
       // A C++ type runs its destructor, which the interpreter cannot see.
       guard !nominal.hasClangNode else {
-        throw limitation("the deinits that destroying \(name) runs are not known")
+        throw limitation("the deinits that \(subject.text) runs are not known")
       }
       if nominal.valueTypeDestructor != nil {
-        let runs = type == whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
-        throw limitation("destroying \(name) runs \(runs), which the interpreter does not run yet")
+        let runs = type == subject.whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
+        throw limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
       }
     }
     switch value {
@@ -689,7 +721,7 @@ public struct Engine<Host: InterpreterHost> {
       let elements = type.tupleElements
       if elements.count == parts.count {
         for (part, partType) in zip(parts, elements) {
-          try checkDeinits(destroying: part, of: partType, in: function, whole: whole)
+          try checkDeinits(destroying: part, of: partType, in: function, subject)
         }
         return
       }
@@ -697,17 +729,18 @@ public struct Engine<Host: InterpreterHost> {
       // No fields for a resilient type, whose fields are not all known.
       if let fields = type.getNominalFields(in: function), fields.count == parts.count {
         for (part, partType) in zip(parts, fields) {
-          try checkDeinits(destroying: part, of: partType, in: function, whole: whole)
+          try checkDeinits(destroying: part, of: partType, in: function, subject)
         }
         return
       }
     case .enumCase(let caseIndex, let payload) where type.isEnum:
-      if type.getEnumCases(in: function) != nil {
-        guard let payloadType = type.getEnumCasePayload(of: caseIndex, in: function) else {
+      // No cases for a resilient enum; no case for an index the enum lacks.
+      if let enumCase = type.getEnumCases(in: function)?[caseIndex] {
+        guard let payloadType = enumCase.payload else {
           return
         }
         if let payload {
-          try checkDeinits(destroying: payload, of: payloadType, in: function, whole: whole)
+          try checkDeinits(destroying: payload, of: payloadType, in: function, subject)
           return
         }
       }
@@ -716,7 +749,7 @@ public struct Engine<Host: InterpreterHost> {
     }
     // A builtin array's elements, a resilient type's parts, or a value that
     // does not fit its type, such as uninitialized memory.
-    throw limitation("the deinits that destroying \(name) runs are not known")
+    throw limitation("the deinits that \(subject.text) runs are not known")
   }
 
   /// The runtime tag of an enum value, which compiled code's `getEnumTag`
@@ -1177,6 +1210,24 @@ private struct OpenAccess {
 
 /// A layout or enum-tag query at one instruction, for one concrete type (and
 /// for an enum tag, one case).
+private struct DeinitTypeKey: Hashable {
+  let function: Function
+  let type: CanonicalType
+  let substitutions: SubstitutionMap
+}
+
+/// What the deinit walk's messages say runs the deinits: destroying the
+/// value of type `whole`, or releasing a closure that owns it.
+private struct DeinitSubject {
+  let whole: SIL.`Type`
+  let releasingClosure: Bool
+
+  var text: String {
+    let name = whole.canonicalType.printedName
+    return releasingClosure ? "releasing a closure that owns \(name)" : "destroying \(name)"
+  }
+}
+
 private struct TypeQueryKey: Hashable {
   let site: ObjectIdentifier
   let type: CanonicalType
