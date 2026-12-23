@@ -125,9 +125,11 @@ enum Op {
   /// `defersOwned`, for an on-stack closure called at most once, where the
   /// closure is destroyed without a call taking them. `moved`: the indices
   /// in `arguments` of the addresses whose values the context owns, which
-  /// the engine moves into the context.
-  case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
-                    substitutions: SubstitutionMap, owned: [OwnedCapture], defersOwned: Bool, moved: [Int])
+  /// the engine moves into the context. (Boxed, so that its fields do not
+  /// make every op larger.)
+  indirect case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
+                             substitutions: SubstitutionMap, owned: [OwnedCapture], defersOwned: Bool,
+                             moved: [Int])
   case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
                   site: Instruction, substitutions: SubstitutionMap)
   case endApply(dst: Slot, token: Slot)
@@ -855,18 +857,8 @@ struct Decoder {
     if let nominal = type.nominal, nominal.hasClangNode {
       return type.isStruct && !type.isLoadable(in: function) ? type.canonicalType : nil
     }
-    var parts: [SIL.`Type`] = []
-    if let partTypes = type.partTypes(in: function) {
-      parts = partTypes
-    } else if type.isEnum, let cases = type.getEnumCases(in: function) {
-      parts = cases.compactMap(\.payload)
-    }
-    for part in parts {
-      if let value = cxxValue(in: part, function) {
-        return value
-      }
-    }
-    return nil
+    let parts = type.partTypes(in: function) ?? type.getEnumCases(in: function)?.compactMap(\.payload) ?? []
+    return parts.lazy.compactMap { cxxValue(in: $0, function) }.first
   }
 
   private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {

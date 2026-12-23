@@ -797,8 +797,9 @@ public struct Engine<Host: InterpreterHost> {
         }
         return nil
       }
-    case .enumCase(let caseIndex, let payload) where type.isEnum:
-      // No cases for a resilient enum; no case for an index the enum lacks.
+    case .enumCase(let caseIndex, let payload):
+      // No cases for a type that is no enum, or a resilient enum; no case
+      // for an index the enum lacks.
       if let enumCase = type.getEnumCases(in: function)?[caseIndex] {
         // A case without a payload, or with a copyable one, runs no deinit.
         guard let payloadType = enumCase.payload, payloadType.isMoveOnly else {

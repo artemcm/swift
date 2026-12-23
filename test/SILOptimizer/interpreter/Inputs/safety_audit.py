@@ -229,11 +229,9 @@ def is_regex_start(text, i, out):
 def raw_identifier_end(text, i):
     """The index past the raw identifier at text[i] == '`', which ends at the
     next backtick on its line, or None if none does."""
-    end = text.find("`", i + 1)
     line_end = text.find("\n", i)
-    if end < 0 or 0 <= line_end < end:
-        return None
-    return end + 1
+    end = text.find("`", i + 1, len(text) if line_end < 0 else line_end)
+    return None if end < 0 else end + 1
 
 
 def bare_regex_end(text, i):
