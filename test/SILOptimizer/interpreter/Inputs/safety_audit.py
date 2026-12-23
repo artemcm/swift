@@ -141,10 +141,15 @@ def code_only(text):
     while i < n:
         c = text[i]
         top = stack[-1]
+        # What may begin at text[i] in code, probed only at a character
+        # that can begin it (without assignment expressions, which the
+        # Python 3.6 that the build requires lacks).
         in_code = not comments and top[0] == "code"
-        extended = extended_regex.match(text, i) if in_code else None
-        bare_end = bare_regex_end(text, i) if in_code and is_regex_start(text, i, out) else None
-        literal = literal_start.match(text, i) if in_code else None
+        raw_end = raw_identifier_end(text, i) if in_code and c == "`" else None
+        extended = extended_regex.match(text, i) if in_code and c == "#" else None
+        bare_end = (bare_regex_end(text, i) if in_code and c == "/" and is_regex_start(text, i, out)
+                    else None)
+        literal = literal_start.match(text, i) if in_code and c in '#"' else None
         if c == "\n":
             out.append("\n")
             # A single-line literal ends on its line, and so does all in it.
@@ -187,10 +192,9 @@ def code_only(text):
         elif text.startswith("/*", i):
             comments += 1
             i += 2
-        elif c == "`" and raw_identifier_end(text, i) is not None:
-            end = raw_identifier_end(text, i)
-            out.append(text[i:end])
-            i = end
+        elif raw_end is not None:
+            out.append(text[i:raw_end])
+            i = raw_end
         elif extended:
             close = "/" + extended.group(1)
             end = text.find(close, extended.end())

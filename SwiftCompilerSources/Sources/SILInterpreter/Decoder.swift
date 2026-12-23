@@ -613,12 +613,10 @@ struct Decoder {
                        substitutions: i.substitutionMap, normal: index(of: i.normalBlock),
                        error: index(of: i.errorBlock))
     case let i as PartialApplyInst:
-      let moved = i.argumentOperands.enumerated().compactMap { index, operand in
-        operand.value.type.isAddress && Decoder.contextOwns(operand, of: i) ? index : nil
-      }
+      let captures = try ownedCaptures(of: i)
       return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
-                           site: i, substitutions: i.substitutionMap, owned: try ownedCaptures(of: i),
-                           defersOwned: i.isOnStack && i.type.isMoveOnly, moved: moved)
+                           site: i, substitutions: i.substitutionMap, owned: captures.owned,
+                           defersOwned: i.isOnStack && i.type.isMoveOnly, moved: captures.moved)
     case let i as BeginApplyInst:
       if i.isCalleeAllocated { return nil }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
@@ -788,21 +786,24 @@ struct Decoder {
     type.isMoveOnly ? type.canonicalType : nil
   }
 
-  /// The captures of a closure that its context owns, and so destroys when
-  /// it is released, and that may run a deinit then: values of a noncopyable
-  /// type, or of a generic `T: ~Copyable`. An escaping closure owns what it
-  /// captures, except an address it only borrows (`@inout_aliasable`); an
-  /// on-stack closure owns only what its callee consumes, as a
-  /// `[called_at_most_once]` closure's `@in` capture, until a call takes it.
-  private func ownedCaptures(of i: PartialApplyInst) throws -> [OwnedCapture] {
+  /// Of the captures that the context of the closure `i` makes owns
+  /// (`contextOwns`): `owned`, those that may run a deinit when the context
+  /// is released, values of a noncopyable type or of a generic
+  /// `T: ~Copyable`; and `moved`, the indices of the addresses, whose
+  /// values `partial_apply` takes into the context.
+  private func ownedCaptures(of i: PartialApplyInst) throws -> (owned: [OwnedCapture], moved: [Int]) {
     var owned: [OwnedCapture] = []
-    for operand in i.argumentOperands {
-      guard Decoder.contextOwns(operand, of: i), let type = Decoder.deinitCheck(operand.value.type) else {
-        continue
+    var moved: [Int] = []
+    for (index, operand) in i.argumentOperands.enumerated() where Decoder.contextOwns(operand, of: i) {
+      let isAddress = operand.value.type.isAddress
+      if isAddress {
+        moved.append(index)
       }
-      owned.append(OwnedCapture(slot: try slot(operand.value), type: type, isAddress: operand.value.type.isAddress))
+      if let type = Decoder.deinitCheck(operand.value.type) {
+        owned.append(OwnedCapture(slot: try slot(operand.value), type: type, isAddress: isAddress))
+      }
     }
-    return owned
+    return (owned, moved)
   }
 
   /// Whether the context of the closure `i` makes owns the argument of

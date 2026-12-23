@@ -43,6 +43,7 @@ Exit status 1 if a site has neither; changes nothing. stop_coverage.test
 runs it on this checkout.
 """
 import argparse
+import collections
 import os
 import re
 import sys
@@ -65,7 +66,7 @@ class Site:
         self.kind = kind
         self.tokens = tokens    # ("text", str) or ("hole", None), in order
         self.tests = []
-        self.checks = []        # the first covering check line of each test
+        self.check = None       # the first check line that covers it
         self.note = None
 
     @property
@@ -245,10 +246,6 @@ def labeled(arguments, label):
     return None
 
 
-def line_of(text, index):
-    return text.count("\n", 0, index) + 1
-
-
 def diagnostic_formats():
     """The format strings of the interpreter's diagnostics, by name."""
     with open(os.path.join(SWIFT, DIAGNOSTICS)) as f:
@@ -257,12 +254,10 @@ def diagnostic_formats():
             re.findall(r"(?:ERROR|NOTE|WARNING)\((sil_interpreter_\w+),\s*none,\s*\"((?:[^\"\\]|\\.)*)\"", text)}
 
 
-def message_constants(paths):
+def message_constants(texts):
     """The `static let` string constants of the sources, by name."""
     constants = {}
-    for path in paths:
-        with open(os.path.join(SWIFT, path)) as f:
-            text = f.read()
+    for text in texts:
         for m in re.finditer(r"\bstatic let (\w+)\s*=\s*(?=\")", text):
             _, tokens = scan_string(text, m.end())
             constants[m.group(1)] = tokens
@@ -277,15 +272,15 @@ CALL = re.compile(r"(?<![\w.])(?:engine\.)?(limitation|programTrap|programAbort)
                   r"\.(diagnose)\(")
 
 
-def find_sites(path, formats, constants):
-    with open(os.path.join(SWIFT, path)) as f:
-        text = f.read()
+def find_sites(path, text, formats, constants):
     lines = text.split("\n")
     sites = []
+    line, counted = 1, 0  # the line of text[counted]; matches come in order
     for m in CALL.finditer(text):
         kind = next(g for g in m.groups() if g)
         start = m.start()
-        line = line_of(text, start)
+        line += text.count("\n", counted, start)
+        counted = start
         source_line = lines[line - 1]
         before = source_line[:start - (text.rfind("\n", 0, start) + 1)]
         if "//" in before or re.search(r"\bfunc\s*$", before):
@@ -298,18 +293,14 @@ def find_sites(path, formats, constants):
         arguments = split_arguments(strip_comments(text[open_paren + 1:end - 1]))
         if kind in ("limitation", "programTrap", "programAbort"):
             message = arguments[0] if arguments else ""
-        elif kind in ("MemoryError", "BuiltinError", "OperandError", "DecodeError"):
-            message = labeled(arguments, "message")
+        elif kind in ("MemoryError", "BuiltinError", "OperandError", "DecodeError", "typeQuery"):
+            message = labeled(arguments, "else" if kind == "typeQuery" else "message")
             if message is None:
                 continue  # not made with a message here
         elif kind in ("unsupported", "trap", "fatalError"):
             if not arguments or re.match(r"(let|var)\b", arguments[0]):
                 continue  # a pattern, not a stop
             message = arguments[0]
-        elif kind == "typeQuery":
-            message = labeled(arguments, "else")
-            if message is None:
-                continue
         else:  # diagnose
             if path != PASS or not arguments:
                 continue
@@ -395,10 +386,14 @@ def main():
     formats = diagnostic_formats()
     module = os.path.join(SWIFT, MODULE)
     sources = sorted(os.path.join(MODULE, name) for name in os.listdir(module) if name.endswith(".swift"))
-    constants = message_constants(sources)
+    texts = {}
+    for path in sources + [PASS]:
+        with open(os.path.join(SWIFT, path)) as f:
+            texts[path] = f.read()
+    constants = message_constants(texts[path] for path in sources)
     sites = []
     for path in sources + [PASS]:
-        sites.extend(find_sites(path, formats, constants))
+        sites.extend(find_sites(path, texts[path], formats, constants))
     if len(sites) < 20:
         print(f"stop_coverage: found only {len(sites)} stop sites; has the source layout changed?")
         return 1
@@ -418,7 +413,8 @@ def main():
                 found = next((c for c in checks if pattern.search(c)), None)
                 if found is not None:
                     site.tests.append(name)
-                    site.checks.append(found)
+                    if site.check is None:
+                        site.check = found
         if site.note:
             for named in NOTE_TEST.findall(site.note):
                 if named not in tests:
@@ -439,14 +435,12 @@ def main():
         else:
             covered = "NOT COVERED" if site.fragments else "NOT COVERED (no literal words: needs a note)"
         print(f"{os.path.basename(site.path)}:{site.line}  {site.kind}  \"{site.shape}\"  {covered}")
-        if args.v and site.checks:
-            print(f"    {site.checks[0]}")
+        if args.v and site.check:
+            print(f"    {site.check}")
     for problem in problems:
         print(f"- {problem}")
     # How many sites of each kind, so a test can see that none was lost.
-    kinds = {}
-    for site in sites:
-        kinds[site.kind] = kinds.get(site.kind, 0) + 1
+    kinds = collections.Counter(site.kind for site in sites)
     print("stop_coverage: kinds: " + ", ".join(f"{kind} {kinds[kind]}" for kind in sorted(kinds)))
     print(f"stop_coverage: {len(sites)} sites: {len(with_test)} with a test, {len(with_note)} with a note, "
           f"{len(neither)} with neither")

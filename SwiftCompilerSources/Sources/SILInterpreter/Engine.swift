@@ -188,9 +188,9 @@ public struct Engine<Host: InterpreterHost> {
   /// The types destroys check for deinits, per function, type and
   /// substitutions (`moveOnlyType`).
   private var deinitTypes: [FrameTypeKey: SIL.`Type`?] = [:]
-  /// The stops of allocations that would hold C++ values, per function, type
-  /// and substitutions (`checkCxxValues`).
-  private var cxxStops: [FrameTypeKey: Trap?] = [:]
+  /// The C++ values that allocations would hold, per function, type and
+  /// substitutions (`checkCxxValues`).
+  private var cxxValues: [FrameTypeKey: CxxValue?] = [:]
   /// Whether a shim answers for a function the module does not define.
   private var shims: [Function: Shim?] = [:]
   /// Bytes the program wrote through `putchar` that the host does not have
@@ -381,17 +381,13 @@ public struct Engine<Host: InterpreterHost> {
           }
         case .store(let source, let address, let destroyed):
           let a = try toAddress(frame.slots[address])
-          if let destroyed, let whole = moveOnlyType(destroyed, in: frame) {
-            try checkDeinits(destroying: try Memory.read(a), of: whole, in: frame.code.function)
-          }
+          try checkDeinits(destroyed, destroying: try Memory.read(a), in: frame)
           try Memory.write(a, frame.slots[source])
           traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
         case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
-          if let destroyed, let whole = moveOnlyType(destroyed, in: frame) {
-            try checkDeinits(destroying: try Memory.read(to), of: whole, in: frame.code.function)
-          }
+          try checkDeinits(destroyed, destroying: try Memory.read(to), in: frame)
           let value = try Memory.read(from)
           try Memory.write(to, value)
           traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
@@ -402,15 +398,11 @@ public struct Engine<Host: InterpreterHost> {
           }
         case .destroyAddr(let address, let destroyed):
           let a = try toAddress(frame.slots[address])
-          if let destroyed, let whole = moveOnlyType(destroyed, in: frame) {
-            try checkDeinits(destroying: try Memory.read(a), of: whole, in: frame.code.function)
-          }
+          try checkDeinits(destroyed, destroying: try Memory.read(a), in: frame)
           try Memory.write(a, .uninitialized)
           traceMemory("destroy \(Tracer.format(a))", in: frame)
         case .destroyValue(let source, let type):
-          if let whole = moveOnlyType(type, in: frame) {
-            try checkDeinits(destroying: frame.slots[source], of: whole, in: frame.code.function)
-          }
+          try checkDeinits(type, destroying: frame.slots[source], in: frame)
         case .injectEnum(let address, let caseIndex):
           // init_enum_data_addr may already have selected the case and written
           // its payload; otherwise this is a case without a payload.
@@ -702,22 +694,13 @@ public struct Engine<Host: InterpreterHost> {
   /// would hold a C++ value whose copies, moves, and destroys run C++ code
   /// (`Decoder.cxxValue`). Cached per function, type and substitutions.
   private mutating func checkCxxValues(_ type: CanonicalType, in frame: Frame) throws {
-    let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
-    let stop: Trap?
-    if let known = cxxStops[key] {
-      stop = known
-    } else {
-      let lowered = frame.substitute(type).loweredType(in: frame.code.function)
-      stop = Decoder.cxxValue(in: lowered, frame.code.function).map { value in
-        let holder = lowered.canonicalType
-        let holds = value == holder ? "" : " (\(holder.printedName) holds one)"
-        return limitation("C++ code copies, moves, and destroys values of C++ type \(value.printedName), "
-                          + "and the interpreter does not run C++ code\(holds)")
-      }
-      cxxStops[key] = stop
+    let found = Self.frameType(type, in: frame, cache: &cxxValues) { lowered in
+      Decoder.cxxValue(in: lowered, frame.code.function).map { CxxValue(value: $0, holder: lowered.canonicalType) }
     }
-    if let stop {
-      throw stop
+    if let found {
+      let holds = found.value == found.holder ? "" : " (\(found.holder.printedName) holds one)"
+      throw limitation("C++ code copies, moves, and destroys values of C++ type \(found.value.printedName), "
+                       + "and the interpreter does not run C++ code\(holds)")
     }
   }
 
@@ -726,21 +709,33 @@ public struct Engine<Host: InterpreterHost> {
   /// no deinit. Cached per function, type and substitutions, since a generic
   /// `T: ~Copyable` mostly stands for a copyable type.
   private mutating func moveOnlyType(_ type: CanonicalType, in frame: Frame) -> SIL.`Type`? {
-    let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
-    if let known = deinitTypes[key] {
-      return known
-    }
-    let lowered = frame.substitute(type).loweredType(in: frame.code.function)
-    let whole = lowered.isMoveOnly ? lowered : nil
-    deinitTypes[key] = whole
-    return whole
+    Self.frameType(type, in: frame, cache: &deinitTypes) { $0.isMoveOnly ? $0 : nil }
   }
 
-  /// Stops the run if destroying `value`, of the noncopyable type `whole`
-  /// (from `moveOnlyType`), runs a deinit (`deinitStop`).
-  private func checkDeinits(destroying value: InterpValue, of whole: SIL.`Type`, in function: Function) throws {
+  /// What `compute` makes of `type` in the frame's generic context, lowered,
+  /// from `cache` if it holds the answer for the frame's function, type, and
+  /// substitutions.
+  private static func frameType<T>(_ type: CanonicalType, in frame: Frame, cache: inout [FrameTypeKey: T],
+                                   _ compute: (SIL.`Type`) -> T) -> T {
+    let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
+    if let known = cache[key] {
+      return known
+    }
+    let answer = compute(frame.substitute(type).loweredType(in: frame.code.function))
+    cache[key] = answer
+    return answer
+  }
+
+  /// Stops the run if destroying the value that `value` reads, of `type` in
+  /// the frame's generic context, runs a deinit (`deinitStop`). Nothing is
+  /// read for a type that is copyable there, which runs none.
+  private mutating func checkDeinits(_ type: CanonicalType?, destroying value: @autoclosure () throws -> InterpValue,
+                                     in frame: Frame) throws {
+    guard let type, let whole = moveOnlyType(type, in: frame) else {
+      return
+    }
     let subject = DeinitSubject(whole: whole, releasingClosure: false)
-    if let stop = deinitStop(destroying: value, of: whole, in: function, subject) {
+    if let stop = deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject) {
       throw stop
     }
   }
@@ -781,26 +776,17 @@ public struct Engine<Host: InterpreterHost> {
         // stop-coverage: an allocation of a C++ value stops first (cxx_values.test); this stays for the allocations T5 adds, such as boxes
         return limitation("the deinits that \(subject.text) runs are not known")
       }
-      if nominal.valueTypeDestructor != nil {
+      if type.isValueTypeWithDeinit {
         let runs = type == subject.whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
         return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
       }
     }
     switch value {
-    case .aggregate(let parts) where type.isTuple:
-      let elements = type.tupleElements
-      if elements.count == parts.count {
-        for (part, partType) in zip(parts, elements) {
-          if let stop = deinitStop(destroying: part, of: partType, in: function, subject) {
-            return stop
-          }
-        }
-        return nil
-      }
-    case .aggregate(let parts) where type.isStruct:
+    case .aggregate(let parts) where type.isTuple || type.isStruct:
       // No fields for a resilient type, whose fields are not all known.
-      if let fields = type.getNominalFields(in: function), fields.count == parts.count {
-        for (part, partType) in zip(parts, fields) {
+      let partTypes = type.isTuple ? Array(type.tupleElements) : type.getNominalFields(in: function).map(Array.init)
+      if let partTypes, partTypes.count == parts.count {
+        for (part, partType) in zip(parts, partTypes) {
           if let stop = deinitStop(destroying: part, of: partType, in: function, subject) {
             return stop
           }
@@ -1289,6 +1275,13 @@ private struct FrameTypeKey: Hashable {
   let function: Function
   let type: CanonicalType
   let substitutions: SubstitutionMap
+}
+
+/// The C++ type of a value that memory of type `holder` would hold
+/// (`Decoder.cxxValue`).
+private struct CxxValue {
+  let value: CanonicalType
+  let holder: CanonicalType
 }
 
 /// What the deinit walk's messages say runs the deinits: destroying the
