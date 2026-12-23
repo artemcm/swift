@@ -101,16 +101,16 @@ enum Op {
   case load(dst: Slot, address: Slot, take: Bool)
   /// `destroyed`: for a `store [assign]` of a noncopyable type, the type of
   /// the value it destroys, which the engine checks for deinits first.
-  case store(source: Slot, address: Slot, destroyed: CanonicalType?)
+  case store(source: Slot, address: Slot, destroyed: DeinitCheck?)
   /// `destroyed`: as for `store`, for a `copy_addr` that assigns rather than
   /// initializes its destination.
-  case copyAddr(source: Slot, destination: Slot, take: Bool, destroyed: CanonicalType?)
+  case copyAddr(source: Slot, destination: Slot, take: Bool, destroyed: DeinitCheck?)
   /// `destroyed`: the type of a noncopyable value, which the engine checks
   /// for deinits first; nil for a copyable one.
-  case destroyAddr(address: Slot, destroyed: CanonicalType?)
+  case destroyAddr(address: Slot, destroyed: DeinitCheck?)
   /// A `destroy_value` of a noncopyable type, which the engine checks for
   /// deinits. (Other destroys of values are `nop`s.)
-  case destroyValue(source: Slot, type: CanonicalType)
+  case destroyValue(source: Slot, type: DeinitCheck)
   case injectEnum(address: Slot, caseIndex: Int)
 
   // Calls and control flow
@@ -281,8 +281,16 @@ func instructionText(_ inst: Instruction) -> String {
 /// value (an `@in` or `@in_guaranteed` capture) rather than the value.
 struct OwnedCapture {
   let slot: Slot
-  let type: CanonicalType
+  let type: DeinitCheck
   let isAddress: Bool
+}
+
+/// The type of a value that a destroy checks for deinits: a noncopyable
+/// type, lowered; or a generic type, which the engine lowers in each
+/// activation, since it may stand for a copyable type there.
+enum DeinitCheck {
+  case concrete(SIL.`Type`)
+  case generic(CanonicalType)
 }
 
 /// A global's static initializer, decoded: its ops in order, and the slot of
@@ -784,8 +792,11 @@ struct Decoder {
   /// operand's, in the function's generic context, so a generic
   /// `T: ~Copyable` gets the check and the engine decides it for the type
   /// that `T` stands for.
-  private static func deinitCheck(_ type: SIL.`Type`) -> CanonicalType? {
-    type.isMoveOnly ? type.canonicalType : nil
+  private static func deinitCheck(_ type: SIL.`Type`) -> DeinitCheck? {
+    guard type.isMoveOnly else {
+      return nil
+    }
+    return type.hasArchetype ? .generic(type.canonicalType) : .concrete(type.objectType)
   }
 
   /// Of the captures that the context of the closure `i` makes owns
@@ -830,15 +841,18 @@ struct Decoder {
   }
 
   /// The type an allocation of `type` checks for C++ values: a generic
-  /// type, which the engine decides for the type it stands for, or one that
-  /// holds a C++ value (`cxxValue`); nil for any other, such as a trivial
-  /// type, which is trivial for any type a generic one stands for.
+  /// type, which the engine decides for the type it stands for, unless it
+  /// is trivial, and so for any type it stands for; or one that holds a C++
+  /// value (`cxxValue`); nil for any other.
   private func cxxCheck(_ type: SIL.`Type`) -> CanonicalType? {
     // A static initializer allocates nothing.
-    guard let function, !type.isTrivial(in: function) else {
+    guard let function else {
       return nil
     }
-    return type.hasArchetype || Decoder.cxxValue(in: type, function) != nil ? type.canonicalType : nil
+    if type.hasArchetype {
+      return type.isTrivial(in: function) ? nil : type.canonicalType
+    }
+    return Decoder.cxxValue(in: type, function) != nil ? type.canonicalType : nil
   }
 
   /// The C++ type of a value that a value of `type` holds, and whose copies,

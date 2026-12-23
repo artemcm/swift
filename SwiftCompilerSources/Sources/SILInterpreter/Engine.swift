@@ -185,9 +185,10 @@ public struct Engine<Host: InterpreterHost> {
   /// `sizeof`, `strideof` and `alignof` results and runtime enum tags, per
   /// instruction and concrete type (and case, for a tag).
   private var typeQueries: [TypeQueryKey: Int] = [:]
-  /// The types destroys check for deinits, lowered, per function, type and
-  /// substitutions; nil for a copyable type, which runs no deinit. Cached
-  /// since a generic `T: ~Copyable` mostly stands for a copyable type.
+  /// The generic types destroys check for deinits, lowered in an
+  /// activation, per function, type and substitutions; nil where the type
+  /// is copyable, which runs no deinit. Cached since a generic
+  /// `T: ~Copyable` mostly stands for a copyable type.
   private var deinitTypes: [FrameTypeKey: SIL.`Type`?] = [:]
   /// The C++ values that allocations would hold, per function, type and
   /// substitutions (`checkCxxValues`).
@@ -707,39 +708,46 @@ public struct Engine<Host: InterpreterHost> {
 
   /// What `compute` makes of `type` in the frame's generic context, lowered,
   /// from `cache` if it holds the answer for the frame's function, type, and
-  /// substitutions. A type without archetypes means the same in every
-  /// activation, so its answer is kept once.
+  /// substitutions.
   private static func frameType<T>(_ type: CanonicalType, in frame: Frame, cache: inout [FrameTypeKey: T],
                                    _ compute: (SIL.`Type`) -> T) -> T {
-    let generic = type.hasArchetype
-    let key = FrameTypeKey(function: frame.code.function, type: type,
-                           substitutions: generic ? frame.substitutions : SubstitutionMap())
+    let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
     if let known = cache[key] {
       return known
     }
-    let answer = compute((generic ? frame.substitute(type) : type).loweredType(in: frame.code.function))
+    let answer = compute(frame.substitute(type).loweredType(in: frame.code.function))
     cache[key] = answer
     return answer
   }
 
-  /// Stops the run if destroying the value that `value` reads, of `type` in
-  /// the frame's generic context, runs a deinit (`deinitStop(of:...)`).
-  private mutating func checkDeinits(_ type: CanonicalType?, destroying value: @autoclosure () throws -> InterpValue,
+  /// Stops the run if destroying the value that `value` reads, of the type
+  /// `check` gives, runs a deinit (`deinitStop(of:...)`).
+  private mutating func checkDeinits(_ check: DeinitCheck?, destroying value: @autoclosure () throws -> InterpValue,
                                      in frame: Frame) throws {
-    if let stop = try deinitStop(of: type, destroying: value, in: frame, releasingClosure: false) {
+    if let stop = try deinitStop(of: check, destroying: value, in: frame, releasingClosure: false) {
       throw stop
     }
   }
 
-  /// The stop for destroying the value that `value` reads, of `type` in the
-  /// frame's generic context, or for releasing a closure that owns it, if
-  /// that runs a deinit (`deinitStop(destroying:...)`); nil if it runs none.
-  /// Nothing is read for a type that is copyable there, which runs none.
-  private mutating func deinitStop(of type: CanonicalType?, destroying value: () throws -> InterpValue,
+  /// The stop for destroying the value that `value` reads, of the type
+  /// `check` gives in the frame's generic context, or for releasing a
+  /// closure that owns it, if that runs a deinit
+  /// (`deinitStop(destroying:...)`); nil if it runs none. Nothing is read
+  /// for a type that is copyable there, which runs none.
+  private mutating func deinitStop(of check: DeinitCheck?, destroying value: () throws -> InterpValue,
                                    in frame: Frame, releasingClosure: Bool) throws -> Trap? {
-    guard let type, let whole = Self.frameType(type, in: frame, cache: &deinitTypes, { $0.isMoveOnly ? $0 : nil })
-    else {
+    guard let check else {
       return nil
+    }
+    let whole: SIL.`Type`
+    switch check {
+    case .concrete(let type):
+      whole = type
+    case .generic(let type):
+      guard let lowered = Self.frameType(type, in: frame, cache: &deinitTypes, { $0.isMoveOnly ? $0 : nil }) else {
+        return nil
+      }
+      whole = lowered
     }
     let subject = DeinitSubject(whole: whole, releasingClosure: releasingClosure)
     return deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject)
@@ -772,13 +780,10 @@ public struct Engine<Host: InterpreterHost> {
     }
     if type.nominal?.hasClangNode == true {
       // An imported noncopyable type whose special members are trivial runs
-      // none.
-      guard Decoder.cxxValue(in: type, function) != nil else {
-        return nil
-      }
-      // A C++ value runs its destructor, which the interpreter cannot see.
-      // stop-coverage: an allocation of a C++ value stops first (cxx_values.test); this stays for the allocations T5 adds, such as boxes
-      return limitation("the deinits that \(subject.text) runs are not known")
+      // none; a C++ value runs its destructor, which the interpreter cannot
+      // see. (An allocation of a C++ value stops first, as cxx_values.test
+      // checks; this stays for the allocations T5 adds, such as boxes.)
+      return Decoder.cxxValue(in: type, function) == nil ? nil : unknownDeinits(subject)
     }
     if type.isValueTypeWithDeinit {
       let runs = type == subject.whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
@@ -812,7 +817,12 @@ public struct Engine<Host: InterpreterHost> {
     }
     // A builtin array's elements, a resilient type's parts, or a value that
     // does not fit its type, such as uninitialized memory.
-    return limitation("the deinits that \(subject.text) runs are not known")
+    return unknownDeinits(subject)
+  }
+
+  /// The stop for a destroy whose deinits the interpreter cannot tell.
+  private func unknownDeinits(_ subject: DeinitSubject) -> Trap {
+    limitation("the deinits that \(subject.text) runs are not known")
   }
 
   /// The first stop for destroying `parts`, of `types`

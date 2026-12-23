@@ -280,8 +280,7 @@ def find_sites(path, text, formats, constants):
         start = m.start()
         line += text.count("\n", counted, start)
         counted = start
-        source_line = lines[line - 1]
-        before = source_line[:start - (text.rfind("\n", 0, start) + 1)]
+        before = text[text.rfind("\n", 0, start) + 1:start]
         if "//" in before or re.search(r"\bfunc\s*$", before):
             continue  # a comment, or the function's own declaration
         if kind == "UndefinedOperand":
