@@ -1,0 +1,68 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/cond_fail.sil > %t/cond_fail.out 2> %t/cond_fail.err
+// RUN: %FileCheck %s --check-prefix=COND-FAIL < %t/cond_fail.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/cond_fail.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/ends.sil > %t/ends.out 2> %t/ends.err
+// RUN: %FileCheck %s --check-prefix=ENDS < %t/ends.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/ends.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/not_caught.sil > %t/not_caught.out 2> %t/not_caught.err
+// RUN: %FileCheck %s --check-prefix=NOT-CAUGHT < %t/not_caught.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/not_caught.out
+
+// Traps of the program end it with the status of a native trap, whatever
+// their message: a cond_fail without a message; a call to a function that
+// ends the program (a programtermination_point) without a body; and an
+// error thrown where no try_apply catches it, here out of an
+// apply [nothrow] of a function that throws. Each program is valid SIL.
+
+// STATUS: exit status: [[TRAP_STATUS]]
+
+//--- cond_fail.sil
+sil_stage canonical
+import Builtin
+
+// COND-FAIL: cond_fail.sil:[[@LINE+4]]:3: error: interpreted program trapped: cond_fail
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int1, -1
+  cond_fail %0
+  %2 = integer_literal $Builtin.Int32, 0
+  return %2
+}
+
+//--- ends.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [_semantics "programtermination_point"] @stop : $@convention(thin) () -> Never
+
+// ENDS: ends.sil:[[@LINE+4]]:8: error: interpreted program trapped: call to @stop, which ends the program
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @stop : $@convention(thin) () -> Never
+  %1 = apply %0() : $@convention(thin) () -> Never
+  unreachable
+}
+
+//--- not_caught.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// NOT-CAUGHT: not_caught.sil:[[@LINE+5]]:3: error: interpreted program trapped: an error was thrown and not caught
+sil [ossa] @thrower : $@convention(thin) () -> @error Int {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 3
+  %1 = struct $Int (%0)
+  throw %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @thrower : $@convention(thin) () -> @error Int
+  %1 = apply [nothrow] %0() : $@convention(thin) () -> @error Int
+  %2 = integer_literal $Builtin.Int32, 0
+  return %2
+}

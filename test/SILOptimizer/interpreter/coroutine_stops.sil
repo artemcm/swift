@@ -1,0 +1,155 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MAIN
+// RUN: not %target-sil-opt -sil-interpreter %t/shim.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SHIM
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/twice.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TWICE
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/unwind.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNWIND
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/ended.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ENDED
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/unstarted.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNSTARTED
+
+// A yield_once coroutine yields once, after a begin_apply, and then returns
+// or, after an abort_apply, unwinds; its token is ended once. A run that
+// breaks these rules stops. A coroutine main, which no begin_apply started,
+// and a begin_apply of a function a shim answers are valid SIL; the
+// verifier rejects the others, so they run with -sil-verify-none.
+
+//--- main.sil
+sil_stage canonical
+import Builtin
+
+// MAIN: main.sil:[[@LINE+4]]:3: error: cannot interpret program: a yield in a function that no begin_apply started
+sil [ossa] @main : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0 : $Builtin.Int64, resume bb1, unwind bb2
+bb1:
+  %3 = tuple ()
+  return %3
+bb2:
+  unwind
+}
+
+//--- shim.sil
+sil_stage canonical
+import Builtin
+
+// swift_willThrowTypedImpl's shim does nothing and returns, so it cannot
+// yield.
+sil @swift_willThrowTypedImpl : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+
+// SHIM: shim.sil:[[@LINE+4]]:14: error: cannot interpret program: a shim cannot be a coroutine
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @swift_willThrowTypedImpl : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2) = begin_apply %0() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  end_apply %2 as $()
+  return %1
+}
+
+//--- twice.sil
+sil_stage canonical
+import Builtin
+
+// TWICE: twice.sil:[[@LINE+6]]:3: error: cannot interpret program: a coroutine yielded twice
+sil [ossa] @twice : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0 : $Builtin.Int64, resume bb1, unwind bb3
+bb1:
+  yield %0 : $Builtin.Int64, resume bb2, unwind bb3
+bb2:
+  %3 = tuple ()
+  return %3
+bb3:
+  unwind
+}
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @twice : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2) = begin_apply %0() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  end_apply %2 as $()
+  return %1
+}
+
+//--- unwind.sil
+sil_stage canonical
+import Builtin
+
+// The resume block unwinds, after an end_apply.
+// UNWIND: unwind.sil:[[@LINE+8]]:3: error: cannot interpret program: unwind outside an aborted coroutine
+sil [ossa] @unwinds : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0 : $Builtin.Int64, resume bb1, unwind bb2
+bb1:
+  br bb2
+bb2:
+  unwind
+}
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @unwinds : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2) = begin_apply %0() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  end_apply %2 as $()
+  return %1
+}
+
+//--- ended.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @coroutine : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0 : $Builtin.Int64, resume bb1, unwind bb2
+bb1:
+  %3 = tuple ()
+  return %3
+bb2:
+  unwind
+}
+
+// ENDED: ended.sil:[[@LINE+6]]:3: error: cannot interpret program: end of a coroutine that has already ended
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @coroutine : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2) = begin_apply %0() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  end_apply %2 as $()
+  end_apply %2 as $()
+  return %1
+}
+
+//--- unstarted.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @coroutine : $@yield_once @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0 : $Builtin.Int64, resume bb1, unwind bb2
+bb1:
+  %3 = tuple ()
+  return %3
+bb2:
+  unwind
+}
+
+// The end_apply runs on a path where its begin_apply did not.
+// UNSTARTED: unstarted.sil:[[@LINE+12]]:3: error: cannot interpret program: end of a coroutine whose token is <uninitialized>
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int1, 0
+  cond_br %0, bb1, bb2
+bb1:
+  %2 = function_ref @coroutine : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  (%3, %4) = begin_apply %2() : $@yield_once @convention(thin) () -> @yields Builtin.Int64
+  br bb3
+bb2:
+  br bb3
+bb3:
+  end_apply %4 as $()
+  %8 = integer_literal $Builtin.Int64, 0
+  return %8
+}

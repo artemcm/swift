@@ -1,0 +1,96 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/switch.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SWITCH
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/switch_addr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SWITCH-ADDR
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/select.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SELECT
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/default_payload.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DEFAULT-PAYLOAD
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/arguments.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ARGUMENTS
+
+// SIL the verifier rejects stops the run where it breaks a rule the
+// interpreter relies on, instead of crashing the compiler: a switch_enum,
+// switch_enum_addr, or select_enum with no destination or result for the
+// case at hand; a default destination that takes a payload for a case that
+// has none; and an entry block whose arguments do not match the call.
+
+//--- switch.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SWITCH: switch.sil:[[@LINE+4]]:3: error: cannot interpret program: switch_enum has no destination for case 0
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = enum $Optional<Builtin.Int64>, #Optional.none!enumelt
+  switch_enum %0, case #Optional.some!enumelt: bb1
+bb1(%2 : $Builtin.Int64):
+  return %2
+}
+
+//--- switch_addr.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SWITCH-ADDR: switch_addr.sil:[[@LINE+5]]:3: error: cannot interpret program: switch_enum_addr has no destination for case 0
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Optional<Builtin.Int64>
+  inject_enum_addr %0, #Optional.none!enumelt
+  switch_enum_addr %0, case #Optional.some!enumelt: bb1
+bb1:
+  dealloc_stack %0
+  %4 = integer_literal $Builtin.Int64, 1
+  return %4
+}
+
+//--- select.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SELECT: select.sil:[[@LINE+5]]:8: error: cannot interpret program: select_enum has no result for case 0
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = enum $Optional<Builtin.Int64>, #Optional.none!enumelt
+  %1 = integer_literal $Builtin.Int64, 1
+  %2 = select_enum %0, case #Optional.some!enumelt: %1 : $Builtin.Int64
+  return %2
+}
+
+//--- default_payload.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The default stands for none, which has no payload, but takes one.
+// DEFAULT-PAYLOAD: default_payload.sil:[[@LINE+4]]:3: error: cannot interpret program: switch_enum default takes a payload, but case 0 has none
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = enum $Optional<Builtin.Int64>, #Optional.none!enumelt
+  switch_enum %0, case #Optional.some!enumelt: bb1, default bb2
+bb1(%2 : $Builtin.Int64):
+  br bb3(%2)
+bb2(%4 : $Builtin.Int64):
+  br bb3(%4)
+bb3(%6 : $Builtin.Int64):
+  return %6
+}
+
+//--- arguments.sil
+sil_stage canonical
+import Builtin
+
+// @f's type takes two arguments, but its entry block one.
+sil [ossa] @f : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  return %0
+}
+
+// ARGUMENTS: arguments.sil:[[@LINE+5]]:8: error: cannot interpret program: @f takes 1 arguments, called with 2
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @f : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %1 = integer_literal $Builtin.Int64, 1
+  %2 = apply %0(%1, %1) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  return %2
+}

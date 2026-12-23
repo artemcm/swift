@@ -1,0 +1,155 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/found.sil -module-name M -o /dev/null | %FileCheck %s --check-prefix=FOUND
+// RUN: not %target-sil-opt -sil-interpreter %t/declaration.sil -module-name M -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DECLARATION
+// RUN: not %target-sil-opt -sil-interpreter %t/nil_entry.sil -module-name M -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NIL-ENTRY
+// RUN: not %target-sil-opt -sil-interpreter %t/no_entry.sil -module-name M -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NO-ENTRY
+// RUN: not %target-sil-opt -sil-interpreter %t/abstract.sil -module-name M -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ABSTRACT
+
+// witness_method finds its witness in the witness table of the concrete
+// conformance, or stops: when the module has the table only as a
+// declaration, when the entry has no witness, when the table has no entry
+// for the requirement, and when the conformance is abstract (here, in a
+// generic main, which no caller gives a type). Each program is valid SIL.
+
+//--- found.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+protocol P {
+  func f() -> Int64
+}
+
+struct S: P {
+  func f() -> Int64
+}
+
+sil [ossa] @S_f : $@convention(witness_method: P) (@in_guaranteed S) -> Int64 {
+bb0(%0 : $*S):
+  %1 = integer_literal $Builtin.Int64, 7
+  %2 = struct $Int64 (%1)
+  return %2
+}
+
+sil_witness_table hidden S: P module M {
+  method #P.f: <Self where Self : P> (Self) -> () -> Int64 : @S_f
+}
+
+// FOUND: sil-interpreter: main returned 7
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = witness_method $S, #P.f : <Self where Self : P> (Self) -> () -> Int64 : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  %1 = alloc_stack $S
+  %2 = struct $S ()
+  store %2 to [trivial] %1
+  %4 = apply %0<S>(%1) : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  dealloc_stack %1
+  %6 = struct_extract %4, #Int64._value
+  return %6
+}
+
+//--- declaration.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+protocol P {
+  func f() -> Int64
+}
+
+struct S: P {
+  func f() -> Int64
+}
+
+sil_witness_table hidden S: P module M
+
+// DECLARATION: declaration.sil:[[@LINE+3]]:8: error: cannot interpret program: no witness table for S: P
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = witness_method $S, #P.f : <Self where Self : P> (Self) -> () -> Int64 : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  %1 = alloc_stack $S
+  %2 = struct $S ()
+  store %2 to [trivial] %1
+  %4 = apply %0<S>(%1) : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  dealloc_stack %1
+  %6 = struct_extract %4, #Int64._value
+  return %6
+}
+
+//--- nil_entry.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+protocol P {
+  func f() -> Int64
+}
+
+struct S: P {
+  func f() -> Int64
+}
+
+sil_witness_table hidden S: P module M {
+  method #P.f: <Self where Self : P> (Self) -> () -> Int64 : nil
+}
+
+// NIL-ENTRY: nil_entry.sil:[[@LINE+3]]:8: error: cannot interpret program: no witness for #P.f in S: P
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = witness_method $S, #P.f : <Self where Self : P> (Self) -> () -> Int64 : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  %1 = alloc_stack $S
+  %2 = struct $S ()
+  store %2 to [trivial] %1
+  %4 = apply %0<S>(%1) : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  dealloc_stack %1
+  %6 = struct_extract %4, #Int64._value
+  return %6
+}
+
+//--- no_entry.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+protocol P {
+  func f() -> Int64
+}
+
+struct S: P {
+  func f() -> Int64
+}
+
+sil_witness_table hidden S: P module M {
+}
+
+// NO-ENTRY: no_entry.sil:[[@LINE+3]]:8: error: cannot interpret program: #P.f is not in the witness table of S: P
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = witness_method $S, #P.f : <Self where Self : P> (Self) -> () -> Int64 : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  %1 = alloc_stack $S
+  %2 = struct $S ()
+  store %2 to [trivial] %1
+  %4 = apply %0<S>(%1) : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  dealloc_stack %1
+  %6 = struct_extract %4, #Int64._value
+  return %6
+}
+
+//--- abstract.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+protocol P {
+  func f() -> Int64
+}
+
+// ABSTRACT: abstract.sil:[[@LINE+3]]:8: error: cannot interpret program: witness_method on an abstract conformance: abstract: P
+sil [ossa] @main : $@convention(thin) <T where T : P> (@in_guaranteed T) -> Builtin.Int64 {
+bb0(%0 : $*T):
+  %1 = witness_method $T, #P.f : <Self where Self : P> (Self) -> () -> Int64 : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  %2 = apply %1<T>(%0) : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64
+  %3 = struct_extract %2, #Int64._value
+  return %3
+}

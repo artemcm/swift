@@ -1,0 +1,37 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/inttoptr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INTTOPTR
+// RUN: not %target-sil-opt -sil-interpreter %t/arithmetic.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ARITHMETIC
+
+// A pointer word, made by ptrtoint, keeps the pointer it came from, and
+// inttoptr gives that pointer back. An integer that was not made from a
+// pointer cannot become one, and arithmetic on a pointer word is not
+// modeled: both stop the run (Design.md, decision on memory).
+
+//--- inttoptr.sil
+sil_stage canonical
+import Builtin
+
+// INTTOPTR: inttoptr.sil:[[@LINE+4]]:8: error: cannot interpret program: inttoptr of 8 : Int64, which was not made from a pointer
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Word, 8
+  %1 = builtin "inttoptr_Word"(%0) : $Builtin.RawPointer
+  %2 = integer_literal $Builtin.Int64, 0
+  return %2
+}
+
+//--- arithmetic.sil
+sil_stage canonical
+import Builtin
+
+// ARITHMETIC: arithmetic.sil:[[@LINE+6]]:8: error: cannot interpret program: integer value of a pointer
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = string_literal utf8 "hi"
+  %1 = builtin "ptrtoint_Word"(%0) : $Builtin.Word
+  %2 = integer_literal $Builtin.Word, 1
+  %3 = builtin "add_Word"(%1, %2) : $Builtin.Word
+  %4 = integer_literal $Builtin.Int64, 0
+  return %4
+}

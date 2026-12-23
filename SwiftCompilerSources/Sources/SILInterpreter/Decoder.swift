@@ -373,6 +373,7 @@ struct Decoder {
     do {
       return try decode(inst) ?? .unsupported("instruction not implemented")
     } catch let error as DecodeError {
+      // stop-coverage: passes on a DecodeError's message; each is listed at its own site
       return .unsupported(error.message)
     } catch {
       return .unsupported("operand defined outside the function")
@@ -435,6 +436,7 @@ struct Decoder {
         return .unsupported("builtin in a static initializer")
       }
       if let unmodeled = Decoder.unmodeledType(of: i) {
+        // stop-coverage: passes on unmodeledType's message, which unmodeled.sil checks
         return .unsupported(unmodeled)
       }
       switch i.id {
@@ -510,6 +512,7 @@ struct Decoder {
          is MarkDependenceInst,
          is UncheckedOwnershipInst, is UncheckedOwnershipConversionInst:
       guard let i = inst as? SingleValueInstruction else {
+        // stop-coverage: unreachable: every instruction kind of this case is a SingleValueInstruction
         throw DecodeError(message: "forwarding instruction without a result")
       }
       return .forward(dst: try slot(i), source: try slot(i.operands[0].value))

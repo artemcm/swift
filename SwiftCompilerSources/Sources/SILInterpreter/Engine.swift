@@ -230,6 +230,7 @@ public struct Engine {
     } catch let reason as any StopReason {
       outcome = .stopped(stop(reason))
     } catch {
+      // stop-coverage: every error the engine throws is a StopReason; this catch only completes the do
       outcome = .stopped(stop(limitation("\(error)")))
     }
     flushOutput()
@@ -446,8 +447,16 @@ public struct Engine {
           continue
         case .yield(let values, let resume, let unwind):
           try countStep()
-          guard case .coroutineStart(let yieldSlots, let tokenSlot) = frame.continuation else {
+          let yieldSlots: [Slot], tokenSlot: Slot
+          switch frame.continuation {
+          case .coroutineStart(let slots, let token):
+            (yieldSlots, tokenSlot) = (slots, token)
+          case .coroutineResumed, .coroutineAborted:
             throw limitation("a coroutine yielded twice")
+          case .entry, .call, .tryCall:
+            // Only a coroutine `main` gets here: the parser rejects `apply`
+            // and `try_apply` of a coroutine.
+            throw limitation("a yield in a function that no begin_apply started")
           }
           traceEvent(.yielded, of: frame,
                      "yield \(Tracer.name(of: frame.code.function)) (\(Engine.formatted(values, in: frame)))")
@@ -553,10 +562,12 @@ public struct Engine {
         case .unreachable:
           throw programTrap("unreachable executed")
         case .trap(let message):
+          // stop-coverage: passes on a trap op's message; each is listed at its own site in the decoder
           throw programTrap(message)
         case .nop:
           break
         case .unsupported(let what):
+          // stop-coverage: passes on an unsupported op's text; each is listed at its own site in the decoder
           throw limitation("\(what): `\(frame.code.text(of: frame.currentInstruction))`")
         }
       } catch {
@@ -732,6 +743,7 @@ public struct Engine {
       return known
     }
     guard let value = answer(host) else {
+      // stop-coverage: passes on the message of a typeQuery call, each listed at its own site
       throw limitation(message())
     }
     typeQueries[key] = value
@@ -879,6 +891,7 @@ public struct Engine {
                              substitutions: SubstitutionMap, continuation: Frame.Continuation) throws {
     try checkFrameLimit()
     guard function.isDefinition else {
+      // stop-coverage: unreachable: call loads a body before it pushes a frame, and the pass checks main
       throw limitation("@\(function.name) has no body")
     }
     let code: DecodedFunction
@@ -959,7 +972,8 @@ public struct Engine {
     }
     // Witness tables belong to root conformances; a specialized conformance
     // such as `Range<Int>: Collection` keeps its substitutions for the call.
-    guard let table = host.loadWitnessTable(for: concrete.rootConformance) else {
+    // A table the module has only as a declaration has no entries to look in.
+    guard let table = host.loadWitnessTable(for: concrete.rootConformance), table.isDefinition else {
       throw limitation("no witness table for \(Tracer.describe(concrete))")
     }
     for entry in table.entries {

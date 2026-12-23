@@ -1,0 +1,46 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/int128_literal.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INT128-LITERAL
+// RUN: not %target-sil-opt -sil-interpreter %t/selector.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SELECTOR
+// RUN: not %target-sil-opt -sil-interpreter %t/builtin.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BUILTIN
+
+// Values the interpreter has no form for stop the run where an instruction
+// makes one: an integer literal wider than 64 bits, an Objective-C
+// selector, and the result of a builtin it does not implement.
+
+//--- int128_literal.sil
+sil_stage canonical
+import Builtin
+
+// INT128-LITERAL: int128_literal.sil:[[@LINE+3]]:8: error: cannot interpret program: integer literal wider than 64 bits: `%0 = integer_literal $Builtin.Int128, 1`
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int128, 1
+  %1 = integer_literal $Builtin.Int64, 0
+  return %1
+}
+
+//--- selector.sil
+sil_stage canonical
+import Builtin
+
+// SELECTOR: selector.sil:[[@LINE+3]]:8: error: cannot interpret program: Objective-C selector literal: `%0 = string_literal objc_selector "description"`
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = string_literal objc_selector "description"
+  %1 = integer_literal $Builtin.Int64, 0
+  return %1
+}
+
+//--- builtin.sil
+sil_stage canonical
+import Builtin
+
+// BUILTIN: builtin.sil:[[@LINE+4]]:8: error: cannot interpret program: builtin not implemented: `%1 = builtin "int_cos_FPIEEE64"(%0 : $Builtin.FPIEEE64) : $Builtin.FPIEEE64`
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x0
+  %1 = builtin "int_cos_FPIEEE64"(%0) : $Builtin.FPIEEE64
+  %2 = integer_literal $Builtin.Int64, 0
+  return %2
+}

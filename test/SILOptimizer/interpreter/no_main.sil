@@ -1,0 +1,17 @@
+// RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+// RUN: not %target-swift-frontend -interpret-sil %s -entry-point-function-name start 2>&1 | %FileCheck %s --check-prefix=START
+
+// A module without the entry point stops the run before it starts: the
+// entry point is main, or what -entry-point-function-name names.
+
+// CHECK: error: no 'main' function to interpret in the module
+// START: error: no 'start' function to interpret in the module
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @notMain : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  return %0
+}

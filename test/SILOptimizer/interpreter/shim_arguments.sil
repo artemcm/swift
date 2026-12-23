@@ -1,0 +1,55 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/putchar.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=PUTCHAR
+// RUN: not %target-sil-opt -sil-interpreter %t/static_string.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STATIC-STRING
+// RUN: not %target-sil-opt -sil-interpreter %t/os_version.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=OS-VERSION
+
+// A shim, and an OS version query, stop at arguments they cannot use
+// instead of guessing: putchar declared with two parameters, an assertion
+// failure whose StaticString is not a literal (here main's argument), and
+// an OS version query with too few versions. Each program is valid SIL:
+// nothing checks a declaration's type against the function it names.
+
+//--- putchar.sil
+sil_stage canonical
+import Builtin
+
+sil @putchar : $@convention(c) (Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+
+// PUTCHAR: putchar.sil:[[@LINE+5]]:8: error: cannot interpret program: putchar called with [72 : Int32, 72 : Int32]
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @putchar : $@convention(c) (Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %1 = integer_literal $Builtin.Int32, 72
+  %2 = apply %0(%1, %1) : $@convention(c) (Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %3 = integer_literal $Builtin.Int64, 0
+  return %3
+}
+
+//--- static_string.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+
+// STATIC-STRING: static_string.sil:[[@LINE+4]]:8: error: cannot interpret program: StaticString that is not a literal: <argument 0 of main>
+sil [ossa] @main : $@convention(thin) (StaticString, UInt, UInt32) -> Builtin.Int64 {
+bb0(%0 : $StaticString, %1 : $UInt, %2 : $UInt32):
+  %3 = function_ref @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+  %4 = apply %3(%0, %0, %0, %1, %2) : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+  unreachable
+}
+
+//--- os_version.sil
+sil_stage canonical
+import Builtin
+
+// OS-VERSION: os_version.sil:[[@LINE+4]]:8: error: cannot interpret program: OS version query with 2 arguments
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 10
+  %1 = builtin "targetOSVersionAtLeast"(%0, %0) : $Builtin.Int32
+  %2 = integer_literal $Builtin.Int64, 0
+  return %2
+}

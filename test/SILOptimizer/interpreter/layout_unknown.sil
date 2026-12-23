@@ -1,0 +1,20 @@
+// RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+// REQUIRES: OS=macosx
+
+// The interpreter asks IRGen for a type's size, stride, and alignment, and
+// stops when they are not known when the program is compiled: Mirror is
+// not @frozen, and on Apple platforms the standard library is built with
+// library evolution, so its layout is known only at run time.
+
+sil_stage canonical
+import Builtin
+import Swift
+
+// CHECK: layout_unknown.sil:[[@LINE+4]]:8: error: cannot interpret program: the layout of Mirror is not known statically
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = metatype $@thick Mirror.Type
+  %1 = builtin "sizeof"<Mirror>(%0) : $Builtin.Word
+  %2 = integer_literal $Builtin.Int64, 0
+  return %2
+}

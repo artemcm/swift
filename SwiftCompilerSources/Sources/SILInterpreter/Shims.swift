@@ -109,8 +109,10 @@ enum Shim {
       }
       let prefix = try Shim.staticString(args[0], engine)
       let message = try Shim.staticString(args[1], engine)
+      // stop-coverage: the program's own message, from its StaticStrings; l0_programs.swift checks one
       throw engine.programTrap(message.isEmpty ? prefix : "\(prefix): \(message)")
     case .fatalError(let message):
+      // stop-coverage: passes on a fatalError shim's message; each is listed at its own site in init
       throw engine.programTrap(message)
     }
   }

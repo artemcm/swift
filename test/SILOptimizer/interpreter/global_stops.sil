@@ -1,0 +1,46 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/before.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BEFORE
+// RUN: not %target-sil-opt -sil-interpreter %t/initializer.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INITIALIZER
+
+// A global's storage comes from alloc_global, or from its static
+// initializer on first access. A global with neither stops the run where
+// it is accessed, and so does a static initializer with an instruction the
+// interpreter evaluates only in a function (here global_addr, the address
+// of another global). Each program is valid SIL.
+
+//--- before.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int64
+
+// BEFORE: before.sil:[[@LINE+3]]:8: error: cannot interpret program: global @g accessed before it is allocated
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = global_addr @g : $*Builtin.Int64
+  %1 = load [trivial] %0
+  return %1
+}
+
+//--- initializer.sil
+sil_stage canonical
+import Builtin
+
+sil_global @other : $Builtin.Int64 = {
+  %initval = integer_literal $Builtin.Int64, 1
+}
+
+sil_global @p : $Builtin.RawPointer = {
+  %0 = global_addr @other : $*Builtin.Int64
+  %initval = address_to_pointer %0 to $Builtin.RawPointer
+}
+
+// INITIALIZER: initializer.sil:[[@LINE+3]]:8: error: cannot interpret program: static initializer of @p: instruction not implemented
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = global_addr @p : $*Builtin.RawPointer
+  %1 = load [trivial] %0
+  %2 = integer_literal $Builtin.Int64, 0
+  return %2
+}
