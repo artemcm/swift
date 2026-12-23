@@ -80,9 +80,8 @@ class Site:
         fragments = self.fragments
         if not fragments:
             return None
-        texts = [text for kind, text in self.tokens if kind == "text"]
-        starts = self.tokens[0][0] == "text" and texts[0].strip() == fragments[0]
-        ends = self.tokens[-1][0] == "text" and texts[-1].strip() == fragments[-1]
+        starts = self.tokens[0][0] == "text" and self.tokens[0][1].strip() == fragments[0]
+        ends = self.tokens[-1][0] == "text" and self.tokens[-1][1].strip() == fragments[-1]
         body = ".*?".join(re.escape(f) for f in fragments)
         if starts and re.match(r"\w", fragments[0]):
             body = r"\b" + body

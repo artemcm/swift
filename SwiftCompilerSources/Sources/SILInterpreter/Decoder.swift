@@ -831,10 +831,11 @@ struct Decoder {
 
   /// The type an allocation of `type` checks for C++ values: a generic
   /// type, which the engine decides for the type it stands for, or one that
-  /// holds a C++ value (`cxxValue`); nil for any other.
+  /// holds a C++ value (`cxxValue`); nil for any other, such as a trivial
+  /// type, which is trivial for any type a generic one stands for.
   private func cxxCheck(_ type: SIL.`Type`) -> CanonicalType? {
     // A static initializer allocates nothing.
-    guard let function else {
+    guard let function, !type.isTrivial(in: function) else {
       return nil
     }
     return type.hasArchetype || Decoder.cxxValue(in: type, function) != nil ? type.canonicalType : nil
@@ -914,7 +915,7 @@ struct Decoder {
 extension SIL.`Type` {
   /// The types of a tuple's elements or a struct's fields; nil for another
   /// type, or a resilient struct, whose fields are not all known.
-  func partTypes(in function: Function) -> [SIL.`Type`]? {
+  fileprivate func partTypes(in function: Function) -> [SIL.`Type`]? {
     if isTuple {
       return Array(tupleElements)
     }

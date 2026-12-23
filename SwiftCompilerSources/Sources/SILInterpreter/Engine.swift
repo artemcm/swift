@@ -185,8 +185,9 @@ public struct Engine<Host: InterpreterHost> {
   /// `sizeof`, `strideof` and `alignof` results and runtime enum tags, per
   /// instruction and concrete type (and case, for a tag).
   private var typeQueries: [TypeQueryKey: Int] = [:]
-  /// The types destroys check for deinits, per function, type and
-  /// substitutions (`moveOnlyType`).
+  /// The types destroys check for deinits, lowered, per function, type and
+  /// substitutions; nil for a copyable type, which runs no deinit. Cached
+  /// since a generic `T: ~Copyable` mostly stands for a copyable type.
   private var deinitTypes: [FrameTypeKey: SIL.`Type`?] = [:]
   /// The C++ values that allocations would hold, per function, type and
   /// substitutions (`checkCxxValues`).
@@ -704,24 +705,19 @@ public struct Engine<Host: InterpreterHost> {
     }
   }
 
-  /// `type`, of a value a destroy checks for deinits, in the frame's generic
-  /// context and lowered; nil if that type is copyable, so the destroy runs
-  /// no deinit. Cached per function, type and substitutions, since a generic
-  /// `T: ~Copyable` mostly stands for a copyable type.
-  private mutating func moveOnlyType(_ type: CanonicalType, in frame: Frame) -> SIL.`Type`? {
-    Self.frameType(type, in: frame, cache: &deinitTypes) { $0.isMoveOnly ? $0 : nil }
-  }
-
   /// What `compute` makes of `type` in the frame's generic context, lowered,
   /// from `cache` if it holds the answer for the frame's function, type, and
-  /// substitutions.
+  /// substitutions. A type without archetypes means the same in every
+  /// activation, so its answer is kept once.
   private static func frameType<T>(_ type: CanonicalType, in frame: Frame, cache: inout [FrameTypeKey: T],
                                    _ compute: (SIL.`Type`) -> T) -> T {
-    let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
+    let generic = type.hasArchetype
+    let key = FrameTypeKey(function: frame.code.function, type: type,
+                           substitutions: generic ? frame.substitutions : SubstitutionMap())
     if let known = cache[key] {
       return known
     }
-    let answer = compute(frame.substitute(type).loweredType(in: frame.code.function))
+    let answer = compute((generic ? frame.substitute(type) : type).loweredType(in: frame.code.function))
     cache[key] = answer
     return answer
   }
@@ -741,7 +737,8 @@ public struct Engine<Host: InterpreterHost> {
   /// Nothing is read for a type that is copyable there, which runs none.
   private mutating func deinitStop(of type: CanonicalType?, destroying value: () throws -> InterpValue,
                                    in frame: Frame, releasingClosure: Bool) throws -> Trap? {
-    guard let type, let whole = moveOnlyType(type, in: frame) else {
+    guard let type, let whole = Self.frameType(type, in: frame, cache: &deinitTypes, { $0.isMoveOnly ? $0 : nil })
+    else {
       return nil
     }
     let subject = DeinitSubject(whole: whole, releasingClosure: releasingClosure)
@@ -788,14 +785,15 @@ public struct Engine<Host: InterpreterHost> {
       return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
     }
     switch value {
-    case .aggregate(let parts):
-      if let partTypes = type.partTypes(in: function), partTypes.count == parts.count {
-        for (part, partType) in zip(parts, partTypes) {
-          if let stop = deinitStop(destroying: part, of: partType, in: function, subject) {
-            return stop
-          }
-        }
-        return nil
+    case .aggregate(let parts) where type.isTuple:
+      let types = type.tupleElements
+      if types.count == parts.count {
+        return deinitStop(destroying: parts, of: types, in: function, subject)
+      }
+    case .aggregate(let parts) where type.isStruct:
+      // No fields for a resilient type, whose fields are not all known.
+      if let types = type.getNominalFields(in: function), types.count == parts.count {
+        return deinitStop(destroying: parts, of: types, in: function, subject)
       }
     case .enumCase(let caseIndex, let payload):
       // No cases for a type that is no enum, or a resilient enum; no case
@@ -815,6 +813,13 @@ public struct Engine<Host: InterpreterHost> {
     // A builtin array's elements, a resilient type's parts, or a value that
     // does not fit its type, such as uninitialized memory.
     return limitation("the deinits that \(subject.text) runs are not known")
+  }
+
+  /// The first stop for destroying `parts`, of `types`
+  /// (`deinitStop(destroying:...)`); nil if none runs a deinit.
+  private func deinitStop(destroying parts: [InterpValue], of types: some Collection<SIL.`Type`>,
+                          in function: Function, _ subject: DeinitSubject) -> Trap? {
+    zip(parts, types).lazy.compactMap { deinitStop(destroying: $0, of: $1, in: function, subject) }.first
   }
 
   /// The runtime tag of an enum value, which compiled code's `getEnumTag`
