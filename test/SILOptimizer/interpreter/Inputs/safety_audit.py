@@ -17,9 +17,14 @@
 #   1. The sources acknowledge no unsafety and use no escape hatch: no
 #      `unsafe` or `@unsafe`, `@unchecked Sendable`, `nonisolated(unsafe)`,
 #      `try!`, `as!`, `String(format:)`, unsafe pointers, or `unsafeBitCast`;
-#      and no `@_silgen_name`, `@_cdecl` or `@_extern`, which bind a symbol
+#      no `@_silgen_name`, `@_cdecl` or `@_extern`, which bind a symbol
 #      to a signature the compiler cannot check, so that a call through one
-#      passes strict memory safety unchecked.
+#      passes strict memory safety unchecked; and no force unwrap (a postfix
+#      `!`, or an implicitly unwrapped optional type), which crashes the
+#      compiler where a stop would report what the interpreter cannot do.
+#      `!=`, `!==`, a prefix `!`, and a `!` in a comment or string pass, and
+#      so do `preconditionFailure` and `fatalError` on states the code rules
+#      out.
 #   2. They import only the modules below the interpreter, plus SILBridging in
 #      Decoder.swift alone, and name no bridging type (`Bridged...`).
 #   3. The two builds agree: the SWIFT_FLAGS of the module's CMakeLists.txt
@@ -64,6 +69,7 @@ FORBIDDEN = [
     (r"@_silgen_name\b", "`@_silgen_name`"),
     (r"@_cdecl\b", "`@_cdecl`"),
     (r"@_extern\b", "`@_extern`"),
+    (r"[\w)\]](?<!\btry)(?<!\bas)!(?!=)", "a force unwrap"),
     (r"\bBridged\w*", "a bridging type"),
 ]
 

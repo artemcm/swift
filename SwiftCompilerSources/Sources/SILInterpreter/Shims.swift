@@ -83,7 +83,7 @@ enum Shim {
     }
   }
 
-  func call(_ engine: inout Engine, _ args: [InterpValue]) throws -> InterpValue {
+  func call<Host>(_ engine: inout Engine<Host>, _ args: [InterpValue]) throws -> InterpValue {
     switch self {
     case .putchar:
       guard args.count == 1, let c = args[0].unwrappedInt else {
@@ -121,7 +121,7 @@ enum Shim {
   /// `(_startPtrOrData: Builtin.Word, _utf8CodeUnitCount: Builtin.Word,
   /// _flags: Builtin.Int8)`, with the pointer word made by `ptrtoint_Word`
   /// from a string literal.
-  private static func staticString(_ value: InterpValue, _ engine: Engine) throws -> String {
+  private static func staticString<Host>(_ value: InterpValue, _ engine: Engine<Host>) throws -> String {
     guard case .aggregate(let fields) = value, fields.count == 3,
           case .pointerWord(let pointer) = fields[0],
           let count = fields[1].unwrappedInt else {

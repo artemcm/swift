@@ -234,10 +234,34 @@ final class DecodedFunction {
   func text(of inst: Instruction) -> String {
     let id = ObjectIdentifier(inst)
     if let text = texts[id] { return text }
-    let text = Engine.text(of: inst)
+    let text = instructionText(inst)
     texts[id] = text
     return text
   }
+}
+
+/// An instruction as SIL text: its first line, without the trailing
+/// `// user:` comment. A ` //` inside a string literal is not a comment.
+func instructionText(_ inst: Instruction) -> String {
+  let line = inst.description.split(separator: "\n").first.map(String.init) ?? ""
+  var end = line.endIndex
+  var inString = false
+  var escaped = false
+  for index in line.indices {
+    let c = line[index]
+    if inString {
+      if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+    } else if c == "\"" {
+      inString = true
+    } else if line[index...].hasPrefix(" //") {
+      end = index
+      break
+    }
+  }
+  let body = line[..<end]
+  let start = body.firstIndex(where: { $0 != " " }) ?? body.endIndex
+  let last = body.lastIndex(where: { $0 != " " }).map { body.index(after: $0) } ?? start
+  return String(body[start..<max(start, last)])
 }
 
 /// A global's static initializer, decoded: its ops in order, and the slot of

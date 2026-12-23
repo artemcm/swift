@@ -162,9 +162,10 @@ struct Limits {
 
 /// Interprets SIL functions. A call is answered by a shim (`Shims.swift`)
 /// if there is one; otherwise a function without a body is deserialized from
-/// its module, and if that fails the call stops the run.
-public struct Engine {
-  private let host: any InterpreterHost
+/// its module, and if that fails the call stops the run. The engine is
+/// generic over its host, so a client that sees the engine's code can
+/// specialize it for its host.
+public struct Engine<Host: InterpreterHost> {
   private var decoded: [Function: DecodedFunction] = [:]
   private var frames: [Frame] = []
   private var globals: [GlobalVariable: MemoryBlock] = [:]
@@ -191,18 +192,20 @@ public struct Engine {
   /// them wait, as C writes a line-buffered stream, so the output appears
   /// while the program runs and the compiler holds little of it.
   private var pendingOutput: [UInt8] = []
-  private static let outputChunk = 4096
+  private static var outputChunk: Int { 4096 }
   /// Whether the program's output is empty or ends with a newline.
   public private(set) var outputEndsLine = true
   /// The slots of the unfinished frames (`Limits.frameValues`).
   private var frameValues = 0
+  /// Last, so the fields before it keep fixed offsets in unspecialized code.
+  private let host: Host
 
   /// `assertConfiguration` is the value of the `assert_configuration`
   /// builtin: 0 for debug, 1 for release, 2 for unchecked.
   /// `checksExclusivity` turns on the run-time exclusivity checking of
   /// `[dynamic]` accesses, which compiled code does unless built with
   /// -enforce-exclusivity=unchecked.
-  public init(host: any InterpreterHost, assertConfiguration: Int, checksExclusivity: Bool = true,
+  public init(host: Host, assertConfiguration: Int, checksExclusivity: Bool = true,
               trace: TraceOptions = TraceOptions()) {
     self.host = host
     self.limits = Limits()
@@ -461,7 +464,7 @@ public struct Engine {
           traceEvent(.yielded, of: frame,
                      "yield \(Tracer.name(of: frame.code.function)) (\(Engine.formatted(values, in: frame)))")
           frames.removeLast()
-          let caller = frames.last!
+          let caller = try callerFrame()
           for (slot, value) in zip(yieldSlots, values) {
             caller.slots[slot] = frame.slots[value]
           }
@@ -474,7 +477,7 @@ public struct Engine {
           }
           traceEvent(.unwound, of: frame, "unwind \(Tracer.name(of: frame.code.function))")
           popFinishedFrame()
-          frames.last!.index += 1
+          try callerFrame().index += 1
           continue
         case .branch(let edge):
           try countStep()
@@ -537,11 +540,11 @@ public struct Engine {
           case .entry:
             return value
           case .call(let resultSlot), .coroutineResumed(let resultSlot):
-            let caller = frames.last!
+            let caller = try callerFrame()
             caller.slots[resultSlot] = value
             caller.index += 1
           case .tryCall(let normal, _):
-            enter(block: normal, argument: value, in: frames.last!)
+            try enter(block: normal, argument: value, in: callerFrame())
           case .coroutineStart, .coroutineAborted:
             preconditionFailure("checked before the frame finished")
           }
@@ -557,7 +560,7 @@ public struct Engine {
             throw programTrap("an error was thrown and not caught")
           }
           popFinishedFrame()
-          enter(block: errorBlock, argument: error, in: frames.last!)
+          try enter(block: errorBlock, argument: error, in: callerFrame())
           continue
         case .unreachable:
           throw programTrap("unreachable executed")
@@ -738,7 +741,7 @@ public struct Engine {
   /// The cached answer to a type query, or the host's answer cached, or a
   /// stop with `message` if the host has none.
   private mutating func typeQuery(_ key: TypeQueryKey, else message: @autoclosure () -> String,
-                                  _ answer: (any InterpreterHost) -> Int?) throws -> Int {
+                                  _ answer: (Host) -> Int?) throws -> Int {
     if let known = typeQueries[key] {
       return known
     }
@@ -924,6 +927,17 @@ public struct Engine {
     }
   }
 
+  /// The frame that continues after the innermost one returned, threw,
+  /// unwound, or yielded and was taken off the stack: the caller its
+  /// continuation names.
+  private func callerFrame() throws -> Frame {
+    guard let caller = frames.last else {
+      // stop-coverage: unreachable: only an entry frame has no caller, and its return ends the run
+      throw limitation("no caller to continue after the frame that ended")
+    }
+    return caller
+  }
+
   /// Pops the innermost frame, which has finished: it returned, threw, or
   /// unwound. (A frame that yields stays unfinished.)
   private mutating func popFinishedFrame() {
@@ -1038,30 +1052,6 @@ public struct Engine {
 
   func limitation(_ message: String) -> Trap {
     Trap(kind: .limitation, message: message)
-  }
-
-  /// An instruction as SIL text: its first line, without the trailing
-  /// `// user:` comment. A ` //` inside a string literal is not a comment.
-  static func text(of inst: Instruction) -> String {
-    let line = inst.description.split(separator: "\n").first.map(String.init) ?? ""
-    var end = line.endIndex
-    var inString = false
-    var escaped = false
-    for index in line.indices {
-      let c = line[index]
-      if inString {
-        if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
-      } else if c == "\"" {
-        inString = true
-      } else if line[index...].hasPrefix(" //") {
-        end = index
-        break
-      }
-    }
-    let body = line[..<end]
-    let start = body.firstIndex(where: { $0 != " " }) ?? body.endIndex
-    let last = body.lastIndex(where: { $0 != " " }).map { body.index(after: $0) } ?? start
-    return String(body[start..<max(start, last)])
   }
 
   /// The answer to an OS version query for its version arguments, from
