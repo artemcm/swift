@@ -45,22 +45,39 @@
 
 // A regex literal is reported, since the audit does not read inside one,
 // and a quote in one hides no code: line 2's `unsafeBitCast` and line 4's
-// force unwrap sit between two literals that hold `"""`. Division is not a
-// regex literal.
-// REGEX: safety audit: Regex.swift:1: a regex literal, which the audit does not read
+// force unwrap sit between two literals that hold `"""`. A bare `/` begins
+// a regex where an operand may begin, after `return` and `switch` too, and
+// divides after a name or a closing parenthesis, even unspaced (lines 6, 8,
+// and 14). A raw identifier holding `/*` or `"` opens no comment or string
+// (lines 11 and 13). The fixture type-checks with `-swift-version 6`.
+// REGEX:      safety audit: Regex.swift:1: a regex literal, which the audit does not read
 // REGEX-NEXT: safety audit: Regex.swift:2: `unsafeBitCast`
 // REGEX-NEXT: safety audit: Regex.swift:3: a regex literal, which the audit does not read
 // REGEX-NEXT: safety audit: Regex.swift:4: a force unwrap
 // REGEX-NEXT: safety audit: Regex.swift:5: a regex literal, which the audit does not read
+// REGEX-NEXT: safety audit: Regex.swift:8: `unsafeBitCast`
+// REGEX-NEXT: safety audit: Regex.swift:9: a regex literal, which the audit does not read
+// REGEX-NEXT: safety audit: Regex.swift:10: `unsafeBitCast`
+// REGEX-NEXT: safety audit: Regex.swift:10: a regex literal, which the audit does not read
+// REGEX-NEXT: safety audit: Regex.swift:12: `unsafeBitCast`
+// REGEX-NEXT: safety audit: Regex.swift:13: `unsafeBitCast`
 // REGEX-NOT: safety audit
 
 //--- Regex.swift
-let a = #/"""/#
+func a() -> Regex<Substring> { #/"""/# }
 let b = unsafeBitCast(1, to: UInt.self)
-let c = /"/
+func c() -> Regex<Substring> { /"/ }
 let d = [1].first!
-let e = #/"""/#
+func e() -> Regex<Substring> { #/"""/# }
 let f = 6 / 3 / 2
+func g(_ x: Int) -> Int { x }
+let h = g(1)/unsafeBitCast(2, to: Int.self)/3
+func i() -> Regex<Substring> { return /"/ }
+func j(_ x: Int) { switch /"/ { default: _ = unsafeBitCast(x, to: UInt.self) } }
+func `k/*l`() {}
+let m = unsafeBitCast(3, to: UInt.self)
+func `n"o`() { _ = unsafeBitCast(4, to: UInt.self) }
+let p = 8/2/2
 
 //--- Unwrap.swift
 let a = [1].first!

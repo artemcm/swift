@@ -89,7 +89,23 @@ violations = []
 
 # Where a bare `/` starts a regex literal rather than dividing: after one of
 # these characters or keywords, or at a line's start.
-REGEX_AFTER = set("([{,=:;!&|?^~+-*%<>") | {"", "return", "case", "in", "throw", "try", "await"}
+# The parser lexes a `/` as a regex literal where it expects an operand
+# (`Lexer::tryLexRegexLiteral`): after an operator, an opening delimiter, a
+# separator, the line's start, or a keyword, but not after a name, a
+# literal, or a closing delimiter, where it divides. The keywords are those
+# of `include/swift/AST/TokenKinds.def`, but for the ones that are values or
+# a name's part, and the contextual ones that begin an expression. A
+# keyword before a `/` that no expression can follow just makes the audit
+# report a regex literal, never hide code.
+KEYWORDS = {
+    "associatedtype", "class", "deinit", "enum", "extension", "fileprivate", "func", "import",
+    "internal", "let", "operator", "precedencegroup", "private", "protocol", "public", "static",
+    "struct", "subscript", "typealias", "var", "as", "is", "rethrows", "throws", "try", "inout",
+    "break", "case", "catch", "continue", "default", "defer", "do", "else", "fallthrough", "for",
+    "guard", "if", "in", "repeat", "return", "switch", "throw", "where", "while",
+    "await", "yield", "then", "consume", "discard", "unsafe",
+}
+REGEX_AFTER = set("([{,=:;!&|?^~+-*%<>") | {""} | KEYWORDS
 
 
 def code_before(out):
@@ -110,7 +126,9 @@ def code_only(text):
     by line. Single-line, multi-line (`\"\"\"`) and raw (`#"`) literals are
     known; the code of a literal's interpolations is kept, since it is code.
     A regex literal becomes `REGEX`: the audit does not read inside one, so
-    a regex rule reports it rather than let a quote in it hide code."""
+    a regex rule reports it rather than let a quote in it hide code. A raw
+    identifier (`` `a "name" here` ``, SE-0451) is kept as it is, so that
+    the rules read it, and nothing in it opens a literal or a comment."""
     out = []
     i, n = 0, len(text)
     literal_start = re.compile(r'(#*)("""|")')
@@ -123,6 +141,10 @@ def code_only(text):
     while i < n:
         c = text[i]
         top = stack[-1]
+        in_code = not comments and top[0] == "code"
+        extended = extended_regex.match(text, i) if in_code else None
+        bare_end = bare_regex_end(text, i) if in_code and is_regex_start(text, i, out) else None
+        literal = literal_start.match(text, i) if in_code else None
         if c == "\n":
             out.append("\n")
             # A single-line literal ends on its line, and so does all in it.
@@ -165,20 +187,22 @@ def code_only(text):
         elif text.startswith("/*", i):
             comments += 1
             i += 2
-        elif m := extended_regex.match(text, i):
-            close = "/" + m.group(1)
-            end = text.find(close, m.end())
+        elif c == "`" and raw_identifier_end(text, i) is not None:
+            end = raw_identifier_end(text, i)
+            out.append(text[i:end])
+            i = end
+        elif extended:
+            close = "/" + extended.group(1)
+            end = text.find(close, extended.end())
             end = n if end < 0 else end + len(close)
             out.append(REGEX + "\n" * text.count("\n", i, end))
             i = end
-        elif (c == "/" and i + 1 < n and text[i + 1] not in " \t\n/*="
-              and code_before(out) in REGEX_AFTER
-              and (close := bare_regex_end(text, i)) is not None):
+        elif bare_end is not None:
             out.append(REGEX)
-            i = close
-        elif m := literal_start.match(text, i):
-            stack.append(["string", len(m.group(1)), m.group(2) == '"""'])
-            i = m.end()
+            i = bare_end
+        elif literal:
+            stack.append(["string", len(literal.group(1)), literal.group(2) == '"""'])
+            i = literal.end()
         else:
             if c == "(":
                 top[1] += 1
@@ -189,6 +213,24 @@ def code_only(text):
             out.append(c)
             i += 1
     return "".join(out).split("\n")
+
+
+def is_regex_start(text, i, out):
+    """Whether the `/` at text[i] may begin a bare regex literal: where an
+    operand may begin (`REGEX_AFTER`), and not before a space or tab, which
+    the lexer bans at a regex's start, or a comment."""
+    return (text[i] == "/" and i + 1 < len(text) and text[i + 1] not in " \t\n/*"
+            and code_before(out) in REGEX_AFTER)
+
+
+def raw_identifier_end(text, i):
+    """The index past the raw identifier at text[i] == '`', which ends at the
+    next backtick on its line, or None if none does."""
+    end = text.find("`", i + 1)
+    line_end = text.find("\n", i)
+    if end < 0 or 0 <= line_end < end:
+        return None
+    return end + 1
 
 
 def bare_regex_end(text, i):

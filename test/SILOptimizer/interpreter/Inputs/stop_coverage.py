@@ -443,6 +443,11 @@ def main():
             print(f"    {site.checks[0]}")
     for problem in problems:
         print(f"- {problem}")
+    # How many sites of each kind, so a test can see that none was lost.
+    kinds = {}
+    for site in sites:
+        kinds[site.kind] = kinds.get(site.kind, 0) + 1
+    print("stop_coverage: kinds: " + ", ".join(f"{kind} {kinds[kind]}" for kind in sorted(kinds)))
     print(f"stop_coverage: {len(sites)} sites: {len(with_test)} with a test, {len(with_note)} with a note, "
           f"{len(neither)} with neither")
     return 1 if neither or problems else 0

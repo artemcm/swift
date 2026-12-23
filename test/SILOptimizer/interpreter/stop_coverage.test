@@ -5,15 +5,20 @@
 // RUN: %{python} %S/Inputs/stop_coverage.py --missing %swift_src_root | %FileCheck %s
 
 // CHECK-NOT: NOT COVERED
+// CHECK: stop_coverage: kinds: BuiltinError {{[1-9][0-9]*}}, DecodeError {{[1-9][0-9]*}}, MemoryError {{[1-9][0-9]*}}, OperandError {{[1-9][0-9]*}}, UndefinedOperand {{[1-9][0-9]*}}, diagnostic {{[1-9][0-9]*}}, fatalError {{[1-9][0-9]*}}, limitation {{[1-9][0-9]*}}, programAbort {{[1-9][0-9]*}}, programTrap {{[1-9][0-9]*}}, trap {{[1-9][0-9]*}}, typeQuery {{[1-9][0-9]*}}, unsupported {{[1-9][0-9]*}}
 // CHECK: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 0 with neither
+
+// The checker finds every kind of stop site in the tree (the kinds line),
+// so none can drop out unseen.
 
 // The stops that no test covers are reported, in a copy of the checkout's
 // files with Untested.swift and Negative.test added, and without this test,
 // whose check lines below would cover them: a stop with no test, one whose
 // note is not next to it, one that only a -NOT check names, one whose word
 // a check has only inside a longer word, a note that names a test that
-// does not exist, and a stop whose arguments hold comments with a quote and
-// a bracket in them. (The printf writes the RUN line of Negative.test, which
+// does not exist, a stop whose arguments hold comments with a quote and
+// a bracket in them, and an untested site of each kind the module's
+// sources can make. (The printf writes the RUN line of Negative.test, which
 // this file must not have as a line of its own; lit would run it, and it
 // stops a test from naming FileCheck without its `%`.)
 
@@ -34,8 +39,19 @@
 // UNTESTED-NEXT: Untested.swift:6  limitation  "a stop that only a NOT check names"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:7  limitation  "zap"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:11  limitation  "a stop with comments in its arguments"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:14  programTrap  "a trap that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:15  programAbort  "an abort that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:16  MemoryError  "a memory stop that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:17  BuiltinError  "a builtin stop that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:18  OperandError  "an operand stop that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:19  DecodeError  "a decode stop that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:20  unsupported  "an op that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:21  trap  "a trap op that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:22  fatalError  "a fatal error that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:23  typeQuery  "a type query that no test checks"  NOT COVERED
 // UNTESTED-NEXT: - Untested.swift:9: the note names missing_test.sil, which is not a test in test/SILOptimizer/interpreter
-// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 5 with neither
+// UNTESTED-NEXT: stop_coverage: kinds: {{.*}}
+// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 15 with neither
 
 //--- Untested.swift
 func f() throws { throw limitation("a stop that no test checks") }
@@ -51,3 +67,13 @@ func k() throws {
   throw limitation("a stop with comments" /* ( */ + // a "quoted word
     " in its arguments")
 }
+func l() throws { throw programTrap("a trap that no test checks") }
+func m() throws { throw programAbort("an abort that no test checks") }
+func n() throws { throw MemoryError(message: "a memory stop that no test checks") }
+func o() throws { throw BuiltinError(kind: .trap, message: "a builtin stop that no test checks") }
+func p() throws { throw OperandError(message: "an operand stop that no test checks") }
+func q() throws { throw DecodeError(message: "a decode stop that no test checks") }
+let r = Op.unsupported("an op that no test checks")
+let s = Op.trap("a trap op that no test checks")
+let t = Shim.fatalError("a fatal error that no test checks")
+let u = typeQuery(0, else: "a type query that no test checks")
