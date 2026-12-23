@@ -17,6 +17,8 @@
 // RUN: cat %t/resilient.out %t/resilient.err | %FileCheck %s --check-prefix=RESILIENT
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/case_index.sil > %t/case_index.out 2> %t/case_index.err
 // RUN: cat %t/case_index.out %t/case_index.err | %FileCheck %s --check-prefix=CASE-INDEX
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/no_payload.sil > %t/no_payload.out 2> %t/no_payload.err
+// RUN: cat %t/no_payload.out %t/no_payload.err | %FileCheck %s --check-prefix=NO-PAYLOAD
 
 // Destroys whose deinits the interpreter cannot see from the value's own
 // type (value_deinits.sil has those it can). A closure's context owns what
@@ -55,6 +57,9 @@
 
 // CASE-INDEX:      exit status: 1
 // CASE-INDEX-NEXT: error: cannot interpret program: the deinits that destroying E runs are not known
+
+// NO-PAYLOAD:      exit status: 1
+// NO-PAYLOAD-NEXT: error: cannot interpret program: the deinits that destroying Optional<P> runs are not known
 
 //--- escaping.sil
 sil_stage canonical
@@ -285,6 +290,28 @@ bb0:
   br bb1(%0 : $Big)
 bb1(%2 : @owned $E):
   destroy_value %2
+  %4 = integer_literal $Builtin.Int32, 0
+  return %4
+}
+
+//--- no_payload.sil
+// Selects a case with a payload without writing the payload, which valid
+// SIL does not do; -sil-verify-none keeps a verifier from rejecting it
+// first.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct P: ~Copyable {
+  var i: Builtin.Int32
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Optional<P>
+  inject_enum_addr %0, #Optional.some!enumelt
+  destroy_addr %0
+  dealloc_stack %0
   %4 = integer_literal $Builtin.Int32, 0
   return %4
 }

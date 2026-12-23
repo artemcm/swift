@@ -35,6 +35,7 @@
 // UNWRAP-NEXT: safety audit: Unwrap.swift:12: a force unwrap
 // UNWRAP-NEXT: safety audit: Unwrap.swift:13: a force unwrap
 // UNWRAP-NEXT: safety audit: Unwrap.swift:15: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:17: a force unwrap
 // UNWRAP-NOT: safety audit
 
 //--- Unwrap.swift
@@ -54,6 +55,7 @@ let l = #"\"# + String(f()!)
 let m = """
   Stop! "\(f()!)"
   """
+let o = "\(["k": 1]["k"]!)"
 let n = a != 2 && !(b == 3) && (c as AnyObject) !== (d as AnyObject)
 let s = "x!" // y!
 let t = #"z!"# + """
