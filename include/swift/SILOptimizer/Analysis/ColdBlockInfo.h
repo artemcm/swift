@@ -25,7 +25,6 @@ class DominanceAnalysis;
 class PostDominanceAnalysis;
 class SILBasicBlock;
 class CondBranchInst;
-class SILPassManager;
 class ColdBlockAnalysis;
 
 /// Cache a set of basic blocks that have been determined to be cold or hot.
@@ -101,7 +100,7 @@ public:
   ColdBlockAnalysis(const ColdBlockAnalysis &) = delete;
   ColdBlockAnalysis &operator=(const ColdBlockAnalysis &) = delete;
 
-  virtual void initialize(SILPassManager *PM) override;
+  virtual void initialize(SILAnalysisManager &AM) override;
 
   std::unique_ptr<ColdBlockInfo> newFunctionAnalysis(SILFunction *F) override;
 

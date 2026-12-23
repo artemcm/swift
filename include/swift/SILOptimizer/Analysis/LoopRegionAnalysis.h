@@ -1065,7 +1065,7 @@ public:
 
   virtual ~LoopRegionAnalysis() {}
 
-  virtual void initialize(SILPassManager *PM) override;
+  virtual void initialize(SILAnalysisManager &AM) override;
 
   virtual std::unique_ptr<LoopRegionFunctionInfo>
   newFunctionAnalysis(SILFunction *F) override {

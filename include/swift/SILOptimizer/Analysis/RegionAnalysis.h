@@ -712,7 +712,7 @@ public:
   RegionAnalysis(const RegionAnalysis &) = delete;
   RegionAnalysis &operator=(const RegionAnalysis &) = delete;
 
-  virtual void initialize(SILPassManager *PM) override;
+  virtual void initialize(SILAnalysisManager &AM) override;
 
   std::unique_ptr<RegionAnalysisFunctionInfo>
   newFunctionAnalysis(SILFunction *f) override {

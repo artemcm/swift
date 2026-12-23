@@ -13,7 +13,6 @@
 #define DEBUG_TYPE "sil-passmanager"
 
 #include "swift/SILOptimizer/PassManager/PassManager.h"
-#include "../../IRGen/IRGenModule.h"
 #include "swift/AST/SILOptimizerRequests.h"
 #include "swift/Basic/Assertions.h"
 #include "swift/Basic/Defer.h"
@@ -26,7 +25,6 @@
 #include "swift/SILOptimizer/Analysis/BasicCalleeAnalysis.h"
 #include "swift/SILOptimizer/Analysis/DominanceAnalysis.h"
 #include "swift/SILOptimizer/Analysis/FunctionOrder.h"
-#include "swift/SILOptimizer/Analysis/PassManagerVerifierAnalysis.h"
 #include "swift/SILOptimizer/PassManager/PrettyStackTrace.h"
 #include "swift/SILOptimizer/PassManager/Transforms.h"
 #include "swift/SILOptimizer/Utils/ClosureGroupSchedule.h"
@@ -438,6 +436,10 @@ public:
 
 namespace {
 
+/// Records the bodies deserialized while a scoped function block that links on
+/// demand runs a pass, so that they join the rest of the block
+/// (SILPassManager::runFunctionPassesOnFunction). The analysis manager's own
+/// handler tells the analyses about deserialized functions.
 class PassManagerDeserializationNotificationHandler final
     : public DeserializationNotificationHandler {
   NullablePtr<SILPassManager> pm;
@@ -448,11 +450,6 @@ public:
 
   StringRef getName() const override {
     return "PassManagerDeserializationNotificationHandler";
-  }
-
-  /// Observe that we deserialized a function declaration.
-  void didDeserialize(ModuleDecl *mod, SILFunction *fn) override {
-    pm.get()->notifyAnalysisOfFunction(fn);
   }
 
   /// Observe that we deserialized a function body. While a scoped function
@@ -504,13 +501,8 @@ void swift::executePassPipelinePlan(SILModule *SM,
 
 SILPassManager::SILPassManager(SILModule *M, bool isMandatory,
                                irgen::IRGenModule *IRMod)
-    : Mod(M), IRMod(IRMod), irgen(nullptr),
-      swiftPassInvocation(this),
-      isMandatory(isMandatory), deserializationNotificationHandler(nullptr) {
-#define SIL_ANALYSIS(NAME) \
-  Analyses[(size_t)SILAnalysis::Kind::NAME] = create##NAME##Analysis(Mod);
-#include "swift/SILOptimizer/Analysis/Analysis.def"
-
+    : Mod(M), ownedAM(std::make_unique<SILAnalysisManager>(M, this, IRMod)),
+      AM(ownedAM.get()), swiftPassInvocation(this), isMandatory(isMandatory) {
   if (!SILNumOptPassesToRun.empty()) {
     parsePassesToRunCount(SILNumOptPassesToRun);
   } else if (!SILPassCountConfigFile.empty()) {
@@ -537,13 +529,9 @@ SILPassManager::SILPassManager(SILModule *M, bool isMandatory,
     parseBreakBeforePassCount(SILBreakBeforePassCount);
   }
 
-  for (SILAnalysis *A : Analyses) {
-    A->initialize(this);
-  }
-
   std::unique_ptr<DeserializationNotificationHandler> handler(
       new PassManagerDeserializationNotificationHandler(this));
-  deserializationNotificationHandler = handler.get();
+  bodyRecordingHandler = handler.get();
   M->registerDeserializationNotificationHandler(std::move(handler));
 }
 
@@ -723,11 +711,7 @@ bool SILPassManager::continueWithNextSubpassRun(
 }
 
 bool SILPassManager::analysesUnlocked() {
-  for (auto *A : Analyses)
-    if (A->isLocked())
-      return false;
-
-  return true;
+  return AM->analysesUnlocked();
 }
 
 /// Crashes the compiler if \p T is selected by `-sil-crash-on-pass`.
@@ -954,6 +938,8 @@ void SILPassManager::runPassOnFunction(unsigned TransIdx, SILFunction *F) {
     return;
   }
 
+  auto running = AM->setRunningPassManager(this);
+
   updateSILModuleStatsBeforeTransform(F->getModule(), SFT, *this, NumPassesRun);
 
   CurrentPassHasInvalidated = false;
@@ -1146,6 +1132,7 @@ void SILPassManager::runModulePass(unsigned TransIdx) {
   if (isDisabled(SMT))
     return;
 
+  auto running = AM->setRunningPassManager(this);
   const SILOptions &Options = getOptions();
 
   SMT->injectPassManager(this);
@@ -1200,21 +1187,11 @@ void SILPassManager::verifyModule() {
 }
 
 void SILPassManager::verifyAnalyses() const {
-  if (Mod->getOptions().VerifyNone)
-    return;
-
-  for (auto *A : Analyses) {
-    A->verify();
-  }
+  AM->verifyAnalyses();
 }
 
 void SILPassManager::verifyAnalyses(SILFunction *F) const {
-  if (Mod->getOptions().VerifyNone)
-    return;
-    
-  for (auto *A : Analyses) {
-    A->verify(F);
-  }
+  AM->verifyAnalyses(F);
 }
 
 void SILPassManager::runVerification(SILFunction *f) {
@@ -1479,7 +1456,7 @@ void SILPassManager::executeScoped(llvm::ArrayRef<SILFunction *> members) {
   // Recursive request evaluation during the pipeline may add new functions
   // to the module that this PM's verifier analysis never saw at
   // construction. Opt out of its module-wide check.
-  isScopedForFunction = true;
+  AM->skipVerifierAnalysisCheck();
 
   // The functions the run covers. notifyOfNewFunction adds the ones its
   // passes create, so that later passes cover them too.
@@ -1566,7 +1543,7 @@ void SILPassManager::runFunctionPassesOnFunction(unsigned FromTransIdx,
   }
   auto *bodyHandler =
       static_cast<PassManagerDeserializationNotificationHandler *>(
-          deserializationNotificationHandler);
+          bodyRecordingHandler);
   bool joinDeserializedBodies = linkerIdx < ToTransIdx;
 
   DerivationLevels.clear();
@@ -1683,24 +1660,7 @@ void SILPassManager::execute() {
 }
 
 irgen::IRGenModule *SILPassManager::getIRGenModule() {
-  // We need an IRGenModule to get the actual sizes from type lowering.
-  // Creating an IRGenModule involves some effort, let's cache it for the
-  // whole pass.
-  if (IRMod == nullptr) {
-    SILModule *module = getModule();
-
-    auto *irgenOpts = module->getIRGenOptionsOrNull();
-    if (!irgenOpts)
-      return nullptr;
-
-    if (irgen == nullptr)
-      irgen = new irgen::IRGenerator(*irgenOpts, *module);
-    auto targetMachine = irgen->createTargetMachine();
-    assert(targetMachine && "failed to create target");
-    IRMod = new irgen::IRGenModule(*irgen, std::move(targetMachine));
-  }
-
-  return IRMod;
+  return AM->getIRGenModule();
 }
 
 /// D'tor.
@@ -1711,56 +1671,16 @@ SILPassManager::~SILPassManager() {
     llvm::dbgs() << llvm::format("%9.3f", milliSecs) << " ms: total runtime of all passes\n";
   }
 
-  // Before we do anything further, verify the module and our analyses. These
-  // are natural points with which to verify.
-  //
-  // TODO: We currently do not verify the module here since the verifier asserts
-  // in the normal build. This should be enabled and those problems resolved
-  // either by changing the verifier or treating those asserts as signs of a
-  // bug.
-  for (auto *A : Analyses) {
-    // Skip the module-wide PassManagerVerifierAnalysis when running scoped
-    // to a single function. Nested request evaluation during the pipeline
-    // (e.g., OnDemandMandatoryInlining triggering
-    // CanonicalSILFunctionRequest on callees) can add new SILFunctions to
-    // the module that this PM's snapshot did not capture, which would
-    // trigger a false-positive assertion at destruction.
-    if (isScopedForFunction &&
-        A == getAnalysis<PassManagerVerifierAnalysis>())
-      continue;
-    // We use verify full instead of just verify to ensure that passes that want
-    // to run more expensive verification after a pass manager is destroyed
-    // properly trigger.
-    //
-    // NOTE: verifyFull() has a default implementation that just calls
-    // verify(). So functionally, there is no difference here.
-    A->verifyFull();
-  }
+  // The analysis manager goes first, so that it verifies the analyses before
+  // anything else is torn down. Then it deletes them.
+  ownedAM.reset();
 
   // Remove our deserialization notification handler.
-  Mod->removeDeserializationNotificationHandler(
-      deserializationNotificationHandler);
+  Mod->removeDeserializationNotificationHandler(bodyRecordingHandler);
 
   // Free all transformations.
   for (auto *T : Transformations)
     delete T;
-
-  // delete the analysis.
-  for (auto *A : Analyses) {
-    assert(!A->isLocked() &&
-           "Deleting a locked analysis. Did we forget to unlock ?");
-    delete A;
-  }
-
-  if (irgen) {
-    // If irgen is set, we also own the IRGenModule
-    if (IRMod) {
-      delete IRMod;
-      IRMod = nullptr;
-    }
-    delete irgen;
-    irgen = nullptr;
-  }
 }
 
 /// The state of one closure group block, driven by runClosureGroupPasses:
@@ -1958,6 +1878,7 @@ void SILPassManager::runClosureGroupPass(unsigned TransIdx) {
   if (isDisabled(T))
     return;
 
+  auto running = AM->setRunningPassManager(this);
   auto Members = closureGroupBlock->currentDefinitions();
   SILFunction *firstMember = Members.empty() ? nullptr : Members.front();
 

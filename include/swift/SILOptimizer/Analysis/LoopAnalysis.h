@@ -41,7 +41,7 @@ public:
   virtual std::unique_ptr<SILLoopInfo>
   newFunctionAnalysis(SILFunction *F) override;
 
-  virtual void initialize(SILPassManager *PM) override;
+  virtual void initialize(SILAnalysisManager &AM) override;
 };
 
 } // end namespace swift

@@ -5555,8 +5555,8 @@ void RegionAnalysisFunctionInfo::runDataflow() {
 //                              Main Entry Point
 //===----------------------------------------------------------------------===//
 
-void RegionAnalysis::initialize(SILPassManager *pm) {
-  poa = pm->getAnalysis<PostOrderAnalysis>();
+void RegionAnalysis::initialize(SILAnalysisManager &am) {
+  poa = am.getAnalysis<PostOrderAnalysis>();
 }
 
 SILAnalysis *swift::createRegionAnalysis(SILModule *) {

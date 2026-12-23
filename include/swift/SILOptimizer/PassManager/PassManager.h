@@ -16,6 +16,7 @@
 #include "swift/SIL/NodeBits.h"
 #include "swift/SIL/OperandBits.h"
 #include "swift/SILOptimizer/Analysis/Analysis.h"
+#include "swift/SILOptimizer/PassManager/AnalysisManager.h"
 #include "swift/SILOptimizer/PassManager/PassPipeline.h"
 #include "swift/SILOptimizer/PassManager/Passes.h"
 #include "llvm/ADT/DenseMap.h"
@@ -24,7 +25,7 @@
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/Chrono.h"
 #include "llvm/Support/ErrorHandling.h"
-#include <array>
+#include <memory>
 #include <vector>
 #include <bitset>
 
@@ -44,7 +45,6 @@ class SILCombiner;
 
 namespace irgen {
 class IRGenModule;
-class IRGenerator;
 }
 
 /// The main entrypoint for executing a pipeline pass on a SIL module.
@@ -159,15 +159,14 @@ class SILPassManager {
   /// The module that the pass manager will transform.
   SILModule *Mod;
 
-  /// An optional IRGenModule associated with this PassManager.
-  irgen::IRGenModule *IRMod;
-  irgen::IRGenerator *irgen;
+  /// The analysis manager that this pass manager creates and owns.
+  std::unique_ptr<SILAnalysisManager> ownedAM;
+
+  /// The analysis manager whose analyses the passes use: ownedAM.
+  SILAnalysisManager *AM = nullptr;
 
   /// The list of transformations to run.
   llvm::SmallVector<SILTransform *, 16> Transformations;
-
-  /// All registered analysis, indexed by their SILAnalysis::Kind.
-  std::array<SILAnalysis *, (size_t)SILAnalysis::Kind::numKinds> Analyses;
 
   /// An entry in the FunctionWorkList.
   struct WorklistEntry {
@@ -227,23 +226,18 @@ class SILPassManager {
   /// OptimizationMode::NoOptimization.
   bool isMandatory = false;
 
-  /// If true, this pass manager is running scoped to a single function.
-  /// Suppresses the module-wide `PassManagerVerifierAnalysis` check, which
-  /// would fire when recursive request evaluation adds new functions to the
-  /// module during the scoped pipeline.
-  bool isScopedForFunction = false;
-
   /// While a scoped run covers several functions, the functions it covers.
   /// Functions its passes create are added, so later passes cover them too.
   llvm::SmallSetVector<SILFunction *, 8> *scopedMembers = nullptr;
 
-  /// The notification handler for this specific SILPassManager.
+  /// The handler that records the bodies deserialized while a scoped function
+  /// block runs, for runFunctionPassesOnFunction.
   ///
   /// This is not owned by the pass manager, it is owned by the SILModule which
   /// is guaranteed to outlive any pass manager associated with it. We keep this
   /// bare pointer to ensure that we can deregister the notification after this
   /// pass manager is destroyed.
-  DeserializationNotificationHandler *deserializationNotificationHandler;
+  DeserializationNotificationHandler *bodyRecordingHandler = nullptr;
 
   std::chrono::nanoseconds totalPassRuntime = std::chrono::nanoseconds(0);
 
@@ -252,8 +246,8 @@ class SILPassManager {
   ClosureGroupBlock *closureGroupBlock = nullptr;
 
 public:
-  /// C'tor. It creates and registers all analysis passes, which are defined
-  /// in Analysis.def.
+  /// C'tor. It creates an analysis manager, which creates and registers all
+  /// analysis passes, which are defined in Analysis.def.
   SILPassManager(SILModule *M, bool isMandatory, irgen::IRGenModule *IRMod);
 
   const SILOptions &getOptions() const;
@@ -261,14 +255,13 @@ public:
   /// Returns the registered analysis of type T.
   template<typename T>
   T *getAnalysis() {
-    return static_cast<T *>(Analyses[(size_t)swift::getAnalysisKind<T>()]);
+    return AM->getAnalysis<T>();
   }
 
   /// Returns the function analysis info of type T for function \p f.
   template<typename T>
   T *getAnalysis(SILFunction *f) {
-    SILAnalysis *A = Analyses[(size_t)swift::getAnalysisKind<T>()];
-    return static_cast<FunctionAnalysisBase<T> *>(A)->get(f);
+    return AM->getAnalysis<T>(f);
   }
 
   /// \returns the module that the pass manager owns.
@@ -291,9 +284,7 @@ public:
   /// Iterate over all analysis and invalidate them.
   void invalidateAllAnalysis() {
     // Invalidate the analysis (unless they are locked)
-    for (auto AP : Analyses)
-      if (!AP->isLocked())
-        AP->invalidate();
+    AM->invalidateAllAnalysis();
 
     CurrentPassHasInvalidated = true;
 
@@ -316,9 +307,7 @@ public:
   /// is the job of the analysis to make sure no extra work is done if the
   /// particular analysis has been done on the function.
   void notifyAnalysisOfFunction(SILFunction *F) {
-    for (auto AP : Analyses) {
-      AP->notifyAddedOrModifiedFunction(F);
-    }
+    AM->notifyAnalysisOfFunction(F);
   }
 
   /// Broadcast the invalidation of the function to all analysis.
@@ -329,9 +318,7 @@ public:
              "closure group transform changed a function outside its group");
 
     // Invalidate the analysis (unless they are locked)
-    for (auto AP : Analyses)
-      if (!AP->isLocked())
-        AP->invalidate(F, K);
+    AM->invalidateAnalysis(F, K);
     
     CurrentPassHasInvalidated = true;
     // Any change let all passes run again.
@@ -342,9 +329,7 @@ public:
   /// or vtables.
   void invalidateFunctionTables() {
     // Invalidate the analysis (unless they are locked)
-    for (auto AP : Analyses)
-      if (!AP->isLocked())
-        AP->invalidateFunctionTables();
+    AM->invalidateFunctionTables();
 
     CurrentPassHasInvalidated = true;
 
@@ -368,9 +353,7 @@ public:
     if (closureGroupBlock)
       noteClosureGroupFunctionDeleted(F);
     // Invalidate the analysis (unless they are locked)
-    for (auto AP : Analyses)
-      if (!AP->isLocked())
-        AP->notifyWillDeleteFunction(F);
+    AM->notifyWillDeleteFunction(F);
 
     CurrentPassHasInvalidated = true;
     // Any change let all passes run again.
@@ -403,9 +386,7 @@ public:
 
   /// Precompute all analyses.
   void forcePrecomputeAnalyses(SILFunction *F) {
-    for (auto *A : Analyses) {
-      A->forcePrecompute(F);
-    }
+    AM->forcePrecomputeAnalyses(F);
   }
 
   /// Verify all analyses, limiting the verification to just this one function

@@ -48,9 +48,9 @@ DifferentiableActivityAnalysis::newFunctionAnalysis(SILFunction *f) {
       *f, dominanceAnalysis->get(f), postDominanceAnalysis->get(f));
 }
 
-void DifferentiableActivityAnalysis::initialize(SILPassManager *pm) {
-  dominanceAnalysis = pm->getAnalysis<DominanceAnalysis>();
-  postDominanceAnalysis = pm->getAnalysis<PostDominanceAnalysis>();
+void DifferentiableActivityAnalysis::initialize(SILAnalysisManager &am) {
+  dominanceAnalysis = am.getAnalysis<DominanceAnalysis>();
+  postDominanceAnalysis = am.getAnalysis<PostDominanceAnalysis>();
 }
 
 SILAnalysis *swift::createDifferentiableActivityAnalysis(SILModule *m) {

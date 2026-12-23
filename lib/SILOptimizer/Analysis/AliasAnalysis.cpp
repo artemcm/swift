@@ -54,7 +54,7 @@ bool AliasAnalysis::canBuiltinDecrementRefCount(BuiltinInst *BI, SILValue Ptr) {
 namespace {
 
 class AliasAnalysisContainer : public FunctionAnalysisBase<AliasAnalysis> {
-  SILPassManager *PM = nullptr;
+  SILAnalysisManager *AM = nullptr;
 
 public:
   AliasAnalysisContainer() {}
@@ -76,12 +76,12 @@ public:
   // information.
   virtual std::unique_ptr<AliasAnalysis>
   newFunctionAnalysis(SILFunction *F) override {
-    assert(PM && "dependent analysis not initialized");
-    return std::make_unique<AliasAnalysis>(PM);
+    assert(AM && "dependent analysis not initialized");
+    return std::make_unique<AliasAnalysis>(AM);
   }
 
-  virtual void initialize(SILPassManager *PM) override {
-    this->PM = PM;
+  virtual void initialize(SILAnalysisManager &AM) override {
+    this->AM = &AM;
   }
 };
 
@@ -109,9 +109,15 @@ void BridgedAliasAnalysis::registerAnalysis(InitFn initFn,
   mayAliasFunction = mayAliasFn;
 }
 
+/// The invocation of the running pass, which the Swift side of alias analysis
+/// gets as its context.
+static SwiftPassInvocation *getCurrentInvocation(SILAnalysisManager *AM) {
+  return AM->getRunningPassManager()->getSwiftPassInvocation()->getCurrent();
+}
+
 MemoryBehavior AliasAnalysis::computeMemoryBehavior(SILInstruction *toInst, SILValue addr) {
   if (getMemEffectsFunction) {
-    return (MemoryBehavior)getMemEffectsFunction({PM->getSwiftPassInvocation()->getCurrent()},
+    return (MemoryBehavior)getMemEffectsFunction({getCurrentInvocation(AM)},
                                                  {this},
                                                  {addr},
                                                  {toInst->asSILNode()});
@@ -121,21 +127,21 @@ MemoryBehavior AliasAnalysis::computeMemoryBehavior(SILInstruction *toInst, SILV
 
 bool AliasAnalysis::isObjectReleasedByInst(SILValue obj, SILInstruction *inst) {
   if (isObjReleasedFunction) {
-    return isObjReleasedFunction({PM->getSwiftPassInvocation()->getCurrent()}, {this}, {obj}, {inst->asSILNode()});
+    return isObjReleasedFunction({getCurrentInvocation(AM)}, {this}, {obj}, {inst->asSILNode()});
   }
   return true;
 }
 
 bool AliasAnalysis::isAddrVisibleFromObject(SILValue addr, SILValue obj) {
   if (isAddrVisibleFromObjFunction) {
-    return isAddrVisibleFromObjFunction({PM->getSwiftPassInvocation()->getCurrent()}, {this}, {addr}, {obj});
+    return isAddrVisibleFromObjFunction({getCurrentInvocation(AM)}, {this}, {addr}, {obj});
   }
   return true;
 }
 
 bool AliasAnalysis::mayAlias(SILValue lhs, SILValue rhs) {
   if (mayAliasFunction) {
-    return mayAliasFunction({PM->getSwiftPassInvocation()->getCurrent()}, {this}, {lhs}, {rhs});
+    return mayAliasFunction({getCurrentInvocation(AM)}, {this}, {lhs}, {rhs});
   }
   return true;
 }

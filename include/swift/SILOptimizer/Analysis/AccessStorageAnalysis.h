@@ -405,7 +405,7 @@ public:
 
   DestructorAnalysis *getDestructorAnalysis() { return DA; }
 
-  virtual void initialize(SILPassManager *PM) override;
+  virtual void initialize(SILAnalysisManager &AM) override;
 
   /// Invalidate all information in this analysis.
   virtual void invalidate() override;

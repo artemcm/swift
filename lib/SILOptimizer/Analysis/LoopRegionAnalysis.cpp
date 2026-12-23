@@ -1283,9 +1283,9 @@ void LoopRegionFunctionInfo::viewLoopRegions() const {
 //                             LoopRegionAnalysis
 //===----------------------------------------------------------------------===//
 
-void LoopRegionAnalysis::initialize(SILPassManager *PM) {
-  SLA = PM->getAnalysis<SILLoopAnalysis>();
-  POA = PM->getAnalysis<PostOrderAnalysis>();
+void LoopRegionAnalysis::initialize(SILAnalysisManager &AM) {
+  SLA = AM.getAnalysis<SILLoopAnalysis>();
+  POA = AM.getAnalysis<PostOrderAnalysis>();
 }
 
 //===----------------------------------------------------------------------===//

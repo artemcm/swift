@@ -24,7 +24,7 @@ namespace swift {
 
 class SILModule;
 class SILFunction;
-class SILPassManager;
+class SILAnalysisManager;
 
 /// The base class for all SIL-level analysis.
 class SILAnalysis {
@@ -91,9 +91,9 @@ public:
   /// Destructor.
   virtual ~SILAnalysis() {}
   
-  /// Can be used to retrieve other analysis passes from \p PM, which this
+  /// Can be used to retrieve other analysis passes from \p am, which this
   /// analysis depends on.
-  virtual void initialize(SILPassManager *pm) { }
+  virtual void initialize(SILAnalysisManager &am) { }
 
   /// Lock the analysis. This means that invalidation messages are ignored.
   void lockInvalidation() { invalidationLock = true; }

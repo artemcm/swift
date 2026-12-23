@@ -402,10 +402,9 @@ bool FunctionAccessStorage::summarizeCall(FullApplySite fullApply) {
   return false;
 }
 
-void AccessStorageAnalysis::initialize(
-    SILPassManager *PM) {
-  BCA = PM->getAnalysis<BasicCalleeAnalysis>();
-  DA = PM->getAnalysis<DestructorAnalysis>();
+void AccessStorageAnalysis::initialize(SILAnalysisManager &AM) {
+  BCA = AM.getAnalysis<BasicCalleeAnalysis>();
+  DA = AM.getAnalysis<DestructorAnalysis>();
 }
 
 void AccessStorageAnalysis::invalidate() {

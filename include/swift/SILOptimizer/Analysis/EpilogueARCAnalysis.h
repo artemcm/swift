@@ -57,7 +57,7 @@ public:
   enum EpilogueARCKind { Retain = 0, Release = 1 };
 
 private:
-  SILPassManager *PM;
+  SILAnalysisManager *AM;
 
   /// Current post-order we are using.
   LazyFunctionInfo<PostOrderAnalysis, PostOrderFunctionInfo> PO;
@@ -130,9 +130,9 @@ private:
 
 public:
   /// Constructor.
-  EpilogueARCContext(SILFunction *F, PostOrderAnalysis *PO, SILPassManager *PM,
-                     RCIdentityAnalysis *RCIA)
-      : PM(PM), PO(F, PO), RCFI(F, RCIA) {}
+  EpilogueARCContext(SILFunction *F, PostOrderAnalysis *PO,
+                     SILAnalysisManager *AM, RCIdentityAnalysis *RCIA)
+      : AM(AM), PO(F, PO), RCFI(F, RCIA) {}
 
   /// Run the data flow to find the epilogue retains or releases.
   bool run(EpilogueARCKind NewKind, SILValue NewArg) {
@@ -175,7 +175,7 @@ public:
     // reference decrementing instruction prevents any retain to be identified as
     // epilogue retains.
     auto *function = II->getFunction();
-    if (mayDecrementRefCount(II, Ptr, PM->getAnalysis<AliasAnalysis>(function)))
+    if (mayDecrementRefCount(II, Ptr, AM->getAnalysis<AliasAnalysis>(function)))
       return true;
     // Handle self-recursion. A self-recursion can be considered a +1 on the
     // current argument.
@@ -238,8 +238,8 @@ class EpilogueARCFunctionInfo {
 public:
   /// Constructor.
   EpilogueARCFunctionInfo(SILFunction *F, PostOrderAnalysis *PO,
-                          SILPassManager *PM, RCIdentityAnalysis *RC)
-      : Context(F, PO, PM, RC) {}
+                          SILAnalysisManager *AM, RCIdentityAnalysis *RC)
+      : Context(F, PO, AM, RC) {}
 
   /// Find the epilogue ARC instruction based on the given \p Kind and given
   /// \p Arg.
@@ -268,8 +268,8 @@ public:
 };
 
 class EpilogueARCAnalysis : public FunctionAnalysisBase<EpilogueARCFunctionInfo> {
-  /// Backlink to the pass manager.
-  SILPassManager *passManager = nullptr;
+  /// Backlink to the analysis manager.
+  SILAnalysisManager *analysisManager = nullptr;
   /// Current post order analysis we are using.
   PostOrderAnalysis *PO = nullptr;
   /// Current RC Identity analysis we are using.
@@ -281,7 +281,7 @@ public:
   EpilogueARCAnalysis(const EpilogueARCAnalysis &) = delete;
   EpilogueARCAnalysis &operator=(const EpilogueARCAnalysis &) = delete;
 
-  virtual void initialize(SILPassManager *PM) override;
+  virtual void initialize(SILAnalysisManager &AM) override;
   
   virtual std::unique_ptr<EpilogueARCFunctionInfo>
   newFunctionAnalysis(SILFunction *F) override;

@@ -176,15 +176,16 @@ public:
 
 private:
   /// A list of deserialization callbacks that update the SILModule and other
-  /// parts of SIL as deserialization occurs.
-  ///
-  /// We use 3 here since that is the most that will ever be used today in the
-  /// compiler. If that changed, that number should be changed as well. The
-  /// specific users are:
+  /// parts of SIL as deserialization occurs. The users are:
   ///
   /// 1. SILModule's serialization callback.
-  /// 2. SILPassManager notifications.
-  /// 3. Access Enforcement Stripping notification.
+  /// 2. For each live SILPassManager, two: its analysis manager's, which tells
+  ///    the analyses, and its own, which records deserialized bodies.
+  /// 3. Ownership stripping and access marker stripping, at most one each per
+  ///    module.
+  ///
+  /// 3 holds the SILModule's callback and one pass manager's handlers without
+  /// a heap allocation.
   SmallVector<NotificationUniquePtr, 3> handlerSet;
 
 public:

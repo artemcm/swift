@@ -83,7 +83,7 @@ public:
   virtual std::unique_ptr<DifferentiableActivityCollection>
   newFunctionAnalysis(SILFunction *f) override;
 
-  virtual void initialize(SILPassManager *pm) override;
+  virtual void initialize(SILAnalysisManager &am) override;
 };
 
 /// Represents the differentiation activity associated with a SIL value.

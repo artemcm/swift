@@ -594,9 +594,9 @@ void ColdBlockInfo::setExpectedCondition(CondBranchInst *CBI, ExpectedValue valu
   }
 }
 
-void ColdBlockAnalysis::initialize(SILPassManager *PM) {
-  DA = PM->getAnalysis<DominanceAnalysis>();
-  PDA = PM->getAnalysis<PostDominanceAnalysis>();
+void ColdBlockAnalysis::initialize(SILAnalysisManager &AM) {
+  DA = AM.getAnalysis<DominanceAnalysis>();
+  PDA = AM.getAnalysis<PostDominanceAnalysis>();
 }
 
 std::unique_ptr<ColdBlockInfo>

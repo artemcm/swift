@@ -30,12 +30,13 @@ class AliasAnalysis {
 private:
   void *swiftSpecificData[4];
 
-  SILPassManager *PM;
+  /// Gives the running pass's invocation to the Swift side at query time.
+  SILAnalysisManager *AM;
 
   void initSwiftSpecificData();
 
 public:
-  AliasAnalysis(SILPassManager *PM) : PM(PM) {
+  AliasAnalysis(SILAnalysisManager *AM) : AM(AM) {
     initSwiftSpecificData();
   }
 

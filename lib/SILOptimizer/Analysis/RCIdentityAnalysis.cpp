@@ -599,8 +599,8 @@ void RCIdentityFunctionInfo::visitRCUses(
 //                              Main Entry Point
 //===----------------------------------------------------------------------===//
 
-void RCIdentityAnalysis::initialize(SILPassManager *PM) {
-  DA = PM->getAnalysis<DominanceAnalysis>();
+void RCIdentityAnalysis::initialize(SILAnalysisManager &AM) {
+  DA = AM.getAnalysis<DominanceAnalysis>();
 }
 
 SILAnalysis *swift::createRCIdentityAnalysis(SILModule *M) {

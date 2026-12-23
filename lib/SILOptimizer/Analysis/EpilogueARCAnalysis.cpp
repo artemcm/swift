@@ -170,15 +170,15 @@ bool EpilogueARCContext::computeEpilogueARC() {
 //                              Main Entry Point
 //===----------------------------------------------------------------------===//
 
-void EpilogueARCAnalysis::initialize(SILPassManager *PM) {
-  passManager = PM;
-  PO = PM->getAnalysis<PostOrderAnalysis>();
-  RC = PM->getAnalysis<RCIdentityAnalysis>();
+void EpilogueARCAnalysis::initialize(SILAnalysisManager &AM) {
+  analysisManager = &AM;
+  PO = AM.getAnalysis<PostOrderAnalysis>();
+  RC = AM.getAnalysis<RCIdentityAnalysis>();
 }
 
 std::unique_ptr<EpilogueARCFunctionInfo>
 EpilogueARCAnalysis::newFunctionAnalysis(SILFunction *F) {
-  return std::make_unique<EpilogueARCFunctionInfo>(F, PO, passManager, RC);
+  return std::make_unique<EpilogueARCFunctionInfo>(F, PO, analysisManager, RC);
 }
 
 SILAnalysis *swift::createEpilogueARCAnalysis(SILModule *M) {

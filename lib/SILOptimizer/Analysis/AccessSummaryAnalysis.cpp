@@ -467,7 +467,7 @@ AccessSummaryAnalysis::getFunctionInfo(SILFunction *F) {
   // other callees only the signature is read. A closure group transform may
   // only read bodies in its group.
   ASSERT((!isNonEscapingClosure(F->getLoweredFunctionType()) ||
-          PM->isInCurrentClosureGroup(F)) &&
+          AM->getRunningPassManager()->isInCurrentClosureGroup(F)) &&
          "access summary reads a body outside the group");
   FunctionInfo *&FInfo = FunctionInfos[F];
   if (!FInfo) {

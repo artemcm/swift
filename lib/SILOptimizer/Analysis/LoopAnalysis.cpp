@@ -25,8 +25,8 @@ SILLoopAnalysis::newFunctionAnalysis(SILFunction *F) {
   return std::make_unique<SILLoopInfo>(F, DT);
 }
 
-void SILLoopAnalysis::initialize(SILPassManager *PM) {
-  DA = PM->getAnalysis<DominanceAnalysis>();
+void SILLoopAnalysis::initialize(SILAnalysisManager &AM) {
+  DA = AM.getAnalysis<DominanceAnalysis>();
 }
 
 SILAnalysis *swift::createSILLoopAnalysis(SILModule *M) {
