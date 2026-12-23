@@ -29,7 +29,10 @@ A note that names a test file (name.sil, name.swift, or name.test) must name
 one that exists.
 
 Coverage is by message text: when two sites have the same text, a test of
-either covers both.
+either covers both, whatever their kinds (a limitation and a trap with the
+same words cover each other), so a second site with the text of another
+needs its own test to be checked; and a check counts on every host, though
+a test that REQUIRES a platform runs only on that one.
 
 Usage, with the root of a swift checkout:
   stop_coverage.py ROOT            one line per site, then the counts
@@ -131,6 +134,46 @@ def scan_string(text, i):
     raise ValueError("unterminated string literal")
 
 
+def skip_comment(text, i):
+    """The index past the comment that starts at text[i] (a `//` comment ends
+    at its line's end; `/* */` comments nest), or i if none starts there."""
+    if text.startswith("//", i):
+        end = text.find("\n", i)
+        return len(text) if end < 0 else end
+    if not text.startswith("/*", i):
+        return i
+    depth, i = 1, i + 2
+    while depth:
+        if i >= len(text):
+            raise ValueError("unterminated comment")
+        if text.startswith("/*", i):
+            depth, i = depth + 1, i + 2
+        elif text.startswith("*/", i):
+            depth, i = depth - 1, i + 2
+        else:
+            i += 1
+    return i
+
+
+def strip_comments(text):
+    """The text with each comment outside a string literal made a space."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == '"':
+            end, _ = scan_string(text, i)
+            out.append(text[i:end])
+            i = end
+            continue
+        end = skip_comment(text, i)
+        if end != i:
+            out.append(" ")
+            i = end
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
 def skip_balanced(text, i):
     """The index past the bracket that closes the one at text[i]."""
     depth = 0
@@ -139,9 +182,9 @@ def skip_balanced(text, i):
         if c == '"':
             i, _ = scan_string(text, i)
             continue
-        if text.startswith("//", i):
-            end = text.find("\n", i)
-            i = len(text) if end < 0 else end
+        end = skip_comment(text, i)
+        if end != i:
+            i = end
             continue
         if c in "([{":
             depth += 1
@@ -252,7 +295,7 @@ def find_sites(path, formats, constants):
             continue
         open_paren = m.end() - 1
         end = skip_balanced(text, open_paren)
-        arguments = split_arguments(text[open_paren + 1:end - 1])
+        arguments = split_arguments(strip_comments(text[open_paren + 1:end - 1]))
         if kind in ("limitation", "programTrap", "programAbort"):
             message = arguments[0] if arguments else ""
         elif kind in ("MemoryError", "BuiltinError", "OperandError", "DecodeError"):

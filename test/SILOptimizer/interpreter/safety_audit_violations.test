@@ -15,6 +15,11 @@
 // RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/unwrap/SwiftCompilerSources/Sources/SILInterpreter/
 // RUN: cp %t/files/Unwrap.swift %t/unwrap/SwiftCompilerSources/Sources/SILInterpreter/
 // RUN: not %{python} %S/Inputs/safety_audit.py %t/unwrap | %FileCheck %s --check-prefix=UNWRAP
+// RUN: %empty-directory(%t/regex/SwiftCompilerSources/Sources/SILInterpreter)
+// RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/regex/SwiftCompilerSources/
+// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/regex/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: cp %t/files/Regex.swift %t/regex/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: not %{python} %S/Inputs/safety_audit.py %t/regex | %FileCheck %s --check-prefix=REGEX
 
 // CHECK-DAG: Escape.swift:1: `@_silgen_name`
 // CHECK-DAG: Escape.swift:2: `@_cdecl`
@@ -37,6 +42,25 @@
 // UNWRAP-NEXT: safety audit: Unwrap.swift:15: a force unwrap
 // UNWRAP-NEXT: safety audit: Unwrap.swift:17: a force unwrap
 // UNWRAP-NOT: safety audit
+
+// A regex literal is reported, since the audit does not read inside one,
+// and a quote in one hides no code: line 2's `unsafeBitCast` and line 4's
+// force unwrap sit between two literals that hold `"""`. Division is not a
+// regex literal.
+// REGEX: safety audit: Regex.swift:1: a regex literal, which the audit does not read
+// REGEX-NEXT: safety audit: Regex.swift:2: `unsafeBitCast`
+// REGEX-NEXT: safety audit: Regex.swift:3: a regex literal, which the audit does not read
+// REGEX-NEXT: safety audit: Regex.swift:4: a force unwrap
+// REGEX-NEXT: safety audit: Regex.swift:5: a regex literal, which the audit does not read
+// REGEX-NOT: safety audit
+
+//--- Regex.swift
+let a = #/"""/#
+let b = unsafeBitCast(1, to: UInt.self)
+let c = /"/
+let d = [1].first!
+let e = #/"""/#
+let f = 6 / 3 / 2
 
 //--- Unwrap.swift
 let a = [1].first!

@@ -59,6 +59,10 @@ REQUIRED_FLAGS = [
     ("-Werror", "OperatorCausesAllocation"),
 ]
 
+# What `code_only` puts in place of a regex literal, which only it can write
+# (it blanks comments), so that a rule reports it.
+REGEX = "/*regex*/"
+
 FORBIDDEN = [
     (r"\bunsafe\b", "`unsafe` or `@unsafe`"),
     (r"@unchecked\b", "`@unchecked`"),
@@ -74,6 +78,7 @@ FORBIDDEN = [
     # generic type, a backticked name, or an optional chain.
     (r"[\w)\]}>`?](?<!\btry)(?<!\bas)!(?!=)", "a force unwrap"),
     (r"\bBridged\w*", "a bridging type"),
+    (re.escape(REGEX), "a regex literal, which the audit does not read"),
 ]
 
 ALLOWED_IMPORTS = {"Basic", "AST", "SIL"}
@@ -82,13 +87,34 @@ BRIDGING_IMPORTS = {"Decoder.swift": {"SILBridging"}}
 violations = []
 
 
+# Where a bare `/` starts a regex literal rather than dividing: after one of
+# these characters or keywords, or at a line's start.
+REGEX_AFTER = set("([{,=:;!&|?^~+-*%<>") | {"", "return", "case", "in", "throw", "try", "await"}
+
+
+def code_before(out):
+    """The last word or character of code on the scan's line so far, or ""
+    at the line's start."""
+    tail = []
+    for piece in reversed(out):
+        tail.append(piece)
+        if "\n" in piece or len(tail) > 64:
+            break
+    line = "".join(reversed(tail)).split("\n")[-1].rstrip()
+    m = re.search(r"(\w+|\S)$", line)
+    return m.group(1) if m else ""
+
+
 def code_only(text):
     """The text with comments and the text of string literals blanked, line
     by line. Single-line, multi-line (`\"\"\"`) and raw (`#"`) literals are
-    known; the code of a literal's interpolations is kept, since it is code."""
+    known; the code of a literal's interpolations is kept, since it is code.
+    A regex literal becomes `REGEX`: the audit does not read inside one, so
+    a regex rule reports it rather than let a quote in it hide code."""
     out = []
     i, n = 0, len(text)
     literal_start = re.compile(r'(#*)("""|")')
+    extended_regex = re.compile(r"(#+)/")
     # What the scan is in, innermost last: ["code", open parentheses], the
     # outermost entry being the file's code and the others interpolations;
     # or ["string", number of #s, multi-line].
@@ -139,6 +165,17 @@ def code_only(text):
         elif text.startswith("/*", i):
             comments += 1
             i += 2
+        elif m := extended_regex.match(text, i):
+            close = "/" + m.group(1)
+            end = text.find(close, m.end())
+            end = n if end < 0 else end + len(close)
+            out.append(REGEX + "\n" * text.count("\n", i, end))
+            i = end
+        elif (c == "/" and i + 1 < n and text[i + 1] not in " \t\n/*="
+              and code_before(out) in REGEX_AFTER
+              and (close := bare_regex_end(text, i)) is not None):
+            out.append(REGEX)
+            i = close
         elif m := literal_start.match(text, i):
             stack.append(["string", len(m.group(1)), m.group(2) == '"""'])
             i = m.end()
@@ -152,6 +189,20 @@ def code_only(text):
             out.append(c)
             i += 1
     return "".join(out).split("\n")
+
+
+def bare_regex_end(text, i):
+    """The index past the bare regex literal `/.../` at text[i], which ends on
+    its line, or None if no `/` ends one there."""
+    j = i + 1
+    while j < len(text) and text[j] != "\n":
+        if text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == "/":
+            return j + 1
+        j += 1
+    return None
 
 
 # 1 and 2: the sources.
