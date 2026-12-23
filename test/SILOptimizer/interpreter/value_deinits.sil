@@ -4,6 +4,14 @@
 // RUN: cat %t/assign.out %t/assign.err | %FileCheck %s --check-prefix=ASSIGN
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/copy.sil > %t/copy.out 2> %t/copy.err
 // RUN: cat %t/copy.out %t/copy.err | %FileCheck %s --check-prefix=COPY
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter %t/assign_over_none.sil -o /dev/null > %t/assign_over_none.out 2> %t/assign_over_none.err
+// RUN: cat %t/assign_over_none.out %t/assign_over_none.err | %FileCheck %s --check-prefix=ASSIGN-OVER-NONE
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter %t/assign_none.sil -o /dev/null > %t/assign_none.out 2> %t/assign_none.err
+// RUN: cat %t/assign_none.out %t/assign_none.err | %FileCheck %s --check-prefix=ASSIGN-NONE
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter %t/copy_over_none.sil -o /dev/null > %t/copy_over_none.out 2> %t/copy_over_none.err
+// RUN: cat %t/copy_over_none.out %t/copy_over_none.err | %FileCheck %s --check-prefix=COPY-OVER-NONE
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter %t/copy_none.sil -o /dev/null > %t/copy_none.out 2> %t/copy_none.err
+// RUN: cat %t/copy_none.out %t/copy_none.err | %FileCheck %s --check-prefix=COPY-NONE
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -enable-experimental-feature MoveOnlyEnumDeinits %t/enum.sil > %t/enum.out 2> %t/enum.err
 // RUN: cat %t/enum.out %t/enum.err | %FileCheck %s --check-prefix=ENUM
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/tuple.sil > %t/tuple.out 2> %t/tuple.err
@@ -34,6 +42,27 @@
 // COPY:      exit status: 1
 // COPY-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // COPY-NEXT: {{^}}  copy_addr [take] %0 to %1{{$}}
+
+// The value checked is the one overwritten, before the write: assigning a
+// value over `nil` runs no deinit, and the run stops only where the new
+// value is destroyed; assigning `nil` over a value runs the value's deinit.
+// (sil-opt runs these without the mandatory pipeline, which folds a copy of
+// a known `nil`.)
+// ASSIGN-OVER-NONE:      exit status: 1
+// ASSIGN-OVER-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
+// ASSIGN-OVER-NONE-NEXT: {{^}}  destroy_addr %0{{$}}
+
+// ASSIGN-NONE:      exit status: 1
+// ASSIGN-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
+// ASSIGN-NONE-NEXT: {{^}}  store %5 to [assign] %0{{$}}
+
+// COPY-OVER-NONE:      exit status: 1
+// COPY-OVER-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
+// COPY-OVER-NONE-NEXT: {{^}}  destroy_addr %0{{$}}
+
+// COPY-NONE:      exit status: 1
+// COPY-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
+// COPY-NONE-NEXT: {{^}}  copy_addr [take] %1 to %0{{$}}
 
 // ENUM:      exit status: 1
 // ENUM-NEXT: error: cannot interpret program: destroying E runs its deinit, which the interpreter does not run yet
@@ -214,4 +243,106 @@ bb0:
   %1 = struct $S (%0 : $Builtin.Int32)
   destroy_value [dead_end] %1
   unreachable
+}
+
+//--- assign_over_none.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Optional<S>
+  %1 = enum $Optional<S>, #Optional.none!enumelt
+  store %1 to [init] %0
+  %3 = integer_literal $Builtin.Int32, 0
+  %4 = struct $S (%3 : $Builtin.Int32)
+  %5 = enum $Optional<S>, #Optional.some!enumelt, %4
+  store %5 to [assign] %0
+  destroy_addr %0
+  dealloc_stack %0
+  return %3
+}
+
+//--- assign_none.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Optional<S>
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = struct $S (%1 : $Builtin.Int32)
+  %3 = enum $Optional<S>, #Optional.some!enumelt, %2
+  store %3 to [init] %0
+  %5 = enum $Optional<S>, #Optional.none!enumelt
+  store %5 to [assign] %0
+  destroy_addr %0
+  dealloc_stack %0
+  return %1
+}
+
+//--- copy_over_none.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Optional<S>
+  %1 = alloc_stack $Optional<S>
+  %2 = enum $Optional<S>, #Optional.none!enumelt
+  store %2 to [init] %0
+  %4 = integer_literal $Builtin.Int32, 0
+  %5 = struct $S (%4 : $Builtin.Int32)
+  %6 = enum $Optional<S>, #Optional.some!enumelt, %5
+  store %6 to [init] %1
+  copy_addr [take] %1 to %0
+  destroy_addr %0
+  dealloc_stack %1
+  dealloc_stack %0
+  return %4
+}
+
+//--- copy_none.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Optional<S>
+  %1 = alloc_stack $Optional<S>
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $S (%2 : $Builtin.Int32)
+  %4 = enum $Optional<S>, #Optional.some!enumelt, %3
+  store %4 to [init] %0
+  %6 = enum $Optional<S>, #Optional.none!enumelt
+  store %6 to [init] %1
+  copy_addr [take] %1 to %0
+  destroy_addr %0
+  dealloc_stack %1
+  dealloc_stack %0
+  return %2
 }

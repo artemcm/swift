@@ -4,6 +4,13 @@
 // RUN: cat %t/escaping.out %t/escaping.err | %FileCheck %s --check-prefix=ESCAPING
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/once.sil > %t/once.out 2> %t/once.err
 // RUN: cat %t/once.out %t/once.err | %FileCheck %s --check-prefix=ONCE
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/once_called.sil > %t/once_called.out 2> %t/once_called.err
+// RUN: cat %t/once_called.out %t/once_called.err | %FileCheck %s --check-prefix=ONCE-CALLED
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/holder.sil > %t/holder.out 2> %t/holder.err
+// RUN: cat %t/holder.out %t/holder.err | %FileCheck %s --check-prefix=HOLDER
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/plain.sil > %t/plain.out 2> %t/plain.err
+// RUN: %FileCheck %s --check-prefix=PLAIN < %t/plain.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/plain.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/borrowed.sil > %t/borrowed.out 2> %t/borrowed.err
 // RUN: cat %t/borrowed.out %t/borrowed.err | %FileCheck %s --check-prefix=BORROWED
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/aliasable.sil > %t/aliasable.out 2> %t/aliasable.err
@@ -11,24 +18,28 @@
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/once_closure.sil > %t/once_closure.out 2> %t/once_closure.err
 // RUN: %FileCheck %s --check-prefix=ONCE-CLOSURE < %t/once_closure.out
 // RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/once_closure.err
-// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/cxx.sil > %t/cxx.out 2> %t/cxx.err
-// RUN: cat %t/cxx.out %t/cxx.err | %FileCheck %s --check-prefix=CXX
 // RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter -enable-library-evolution -module-name M %t/resilient.sil -o /dev/null > %t/resilient.out 2> %t/resilient.err
 // RUN: cat %t/resilient.out %t/resilient.err | %FileCheck %s --check-prefix=RESILIENT
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/case_index.sil > %t/case_index.out 2> %t/case_index.err
 // RUN: cat %t/case_index.out %t/case_index.err | %FileCheck %s --check-prefix=CASE-INDEX
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/copyable_payload.sil > %t/copyable_payload.out 2> %t/copyable_payload.err
+// RUN: %FileCheck %s --check-prefix=COPYABLE-PAYLOAD < %t/copyable_payload.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/copyable_payload.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/no_payload.sil > %t/no_payload.out 2> %t/no_payload.err
 // RUN: cat %t/no_payload.out %t/no_payload.err | %FileCheck %s --check-prefix=NO-PAYLOAD
 
 // Destroys whose deinits the interpreter cannot see from the value's own
 // type (value_deinits.sil has those it can). A closure's context owns what
 // it captures and destroys it when the context is released, which the
-// interpreter does not track, so a capture whose destroy runs a deinit
-// stops the run where the closure is made; a capture the closure only
-// borrows does not, and a closure is no deinit itself. A C++ type runs a
-// destructor the interpreter cannot see, a resilient type has fields it
-// cannot know, and a value that does not fit its type cannot be taken apart,
-// so destroying one stops the run too.
+// interpreter does not track for an escaping closure, so a capture whose
+// destroy runs a deinit stops the run where such a closure is made. An
+// on-stack closure called at most once owns its consumed captures until a
+// call takes them, so it stops where it is destroyed uncalled. A capture
+// the closure only borrows does not stop, and a closure is no deinit
+// itself. A resilient type has fields the interpreter cannot know, and a
+// value that does not fit its type cannot be taken apart, so destroying one
+// stops the run too; a case with a copyable payload runs no deinit.
+// (cxx_values.test has the C++ types.)
 
 // ESCAPING:      exit status: 1
 // ESCAPING-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
@@ -36,7 +47,16 @@
 
 // ONCE:      exit status: 1
 // ONCE-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
-// ONCE-NEXT: {{^}}  %5 = partial_apply [callee_guaranteed] [on_stack] [called_at_most_once] %4(%2){{.*$}}
+// ONCE-NEXT: {{^}}  destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> (){{$}}
+
+// ONCE-CALLED:      exit status: 1
+// ONCE-CALLED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
+// ONCE-CALLED-NEXT: {{^}}  destroy_addr %6{{$}}
+
+// HOLDER:      exit status: 1
+// HOLDER-NEXT: error: cannot interpret program: releasing a closure that owns Holder runs the deinit of S, which the interpreter does not run yet
+
+// PLAIN: exit status: 7
 
 // BORROWED:      exit status: 1
 // BORROWED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
@@ -49,14 +69,13 @@
 // ONCE-CLOSURE: exit status: 7
 // QUIET-NOT: {{.}}
 
-// CXX:      exit status: 1
-// CXX-NEXT: error: cannot interpret program: the deinits that destroying NonCopyable runs are not known
-
 // RESILIENT:      exit status: 1
 // RESILIENT-NEXT: error: cannot interpret program: the deinits that destroying R runs are not known
 
 // CASE-INDEX:      exit status: 1
 // CASE-INDEX-NEXT: error: cannot interpret program: the deinits that destroying E runs are not known
+
+// COPYABLE-PAYLOAD: exit status: 7
 
 // NO-PAYLOAD:      exit status: 1
 // NO-PAYLOAD-NEXT: error: cannot interpret program: the deinits that destroying Optional<P> runs are not known
@@ -114,6 +133,108 @@ bb0:
   %4 = function_ref @take : $@convention(thin) (@in S) -> ()
   %5 = partial_apply [callee_guaranteed] [on_stack] [called_at_most_once] %4(%2) : $@convention(thin) (@in S) -> ()
   destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> ()
+  dealloc_stack %2
+  return %0
+}
+
+//--- once_called.sil
+// The call takes the capture and passes it on, so destroying the closure
+// destroys nothing, and the run stops where the value it passed on is
+// destroyed.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @pass : $@convention(thin) (@in S) -> @out S {
+bb0(%0 : $*S, %1 : $*S):
+  copy_addr [take] %1 to [init] %0
+  %3 = tuple ()
+  return %3
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = alloc_stack $S
+  store %1 to [init] %2
+  %4 = function_ref @pass : $@convention(thin) (@in S) -> @out S
+  %5 = partial_apply [callee_guaranteed] [on_stack] [called_at_most_once] %4(%2) : $@convention(thin) (@in S) -> @out S
+  %6 = alloc_stack $S
+  %7 = apply %5(%6) : $@noescape @callable(once) @callee_guaranteed () -> @out S
+  destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> @out S
+  destroy_addr %6
+  dealloc_stack %6
+  dealloc_stack %2
+  return %0
+}
+
+//--- holder.sil
+// An escaping closure owns the value it captures `@in_guaranteed`, whose
+// field runs a deinit.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+struct Holder: ~Copyable {
+  var s: S
+}
+
+sil [ossa] @use : $@convention(thin) (@in_guaranteed Holder) -> () {
+bb0(%0 : $*Holder):
+  %1 = tuple ()
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = struct $Holder (%1 : $S)
+  %3 = alloc_stack $Holder
+  store %2 to [init] %3
+  %5 = function_ref @use : $@convention(thin) (@in_guaranteed Holder) -> ()
+  %6 = partial_apply [callee_guaranteed] %5(%3) : $@convention(thin) (@in_guaranteed Holder) -> ()
+  destroy_value %6
+  dealloc_stack %3
+  return %0
+}
+
+//--- plain.sil
+// An escaping closure owns a value with no deinit in it, and runs on.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct P: ~Copyable {
+  var i: Builtin.Int32
+}
+
+sil [ossa] @use : $@convention(thin) (@in_guaranteed P) -> () {
+bb0(%0 : $*P):
+  %1 = tuple ()
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = struct $P (%0 : $Builtin.Int32)
+  %2 = alloc_stack $P
+  store %1 to [init] %2
+  %4 = function_ref @use : $@convention(thin) (@in_guaranteed P) -> ()
+  %5 = partial_apply [callee_guaranteed] %4(%2) : $@convention(thin) (@in_guaranteed P) -> ()
+  destroy_value %5
   dealloc_stack %2
   return %0
 }
@@ -205,38 +326,6 @@ bb0:
   return %0
 }
 
-//--- nc.h
-struct NonCopyable {
-  int x;
-  NonCopyable(const NonCopyable &) = delete;
-  NonCopyable(NonCopyable &&) = default;
-  ~NonCopyable() {}
-};
-
-//--- module.modulemap
-module NC {
-  header "nc.h"
-  requires cplusplus
-}
-
-//--- cxx.sil
-sil_stage canonical
-import Builtin
-import Swift
-import NC
-
-sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
-bb0:
-  %0 = alloc_stack $NonCopyable
-  %1 = struct_element_addr %0, #NonCopyable.x
-  %2 = integer_literal $Builtin.Int32, 7
-  %3 = struct $Int32 (%2)
-  store %3 to [trivial] %1
-  destroy_addr %0
-  dealloc_stack %0
-  return %2
-}
-
 //--- resilient.sil
 // `main` is serialized, so it cannot see the fields of R, which another
 // version of the module may change.
@@ -314,4 +403,31 @@ bb0:
   dealloc_stack %0
   %4 = integer_literal $Builtin.Int32, 0
   return %4
+}
+
+//--- copyable_payload.sil
+// The case's payload is copyable, so it runs no deinit, even unwritten.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+enum E: ~Copyable {
+  case a(())
+  case b(S)
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $E
+  %1 = init_enum_data_addr %0, #E.a!enumelt
+  inject_enum_addr %0, #E.a!enumelt
+  destroy_addr %0
+  dealloc_stack %0
+  %5 = integer_literal $Builtin.Int32, 7
+  return %5
 }

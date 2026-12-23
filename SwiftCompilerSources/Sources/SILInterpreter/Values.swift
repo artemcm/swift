@@ -171,6 +171,22 @@ struct InterpClosure {
   let site: Instruction
   /// 1 plus the depth of the deepest closure among the captured values.
   let depth: Int
+  /// For an on-stack closure called at most once, what releasing its
+  /// context destroys that runs a deinit; nil if nothing does.
+  let pendingRelease: PendingRelease?
+}
+
+/// The stop for releasing an on-stack closure's context, which destroys a
+/// capture that runs a deinit, until a call of the closure takes the
+/// consumed captures. Shared by the closure's copies, so that a call through
+/// any of them counts.
+final class PendingRelease {
+  let stop: Trap
+  var isTaken = false
+
+  init(stop: Trap) {
+    self.stop = stop
+  }
 }
 
 /// A value held in an interpreter slot or in memory. Only the cases that

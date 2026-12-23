@@ -89,9 +89,13 @@ enum Op {
   case endAccess(access: Slot)
 
   // Memory
-  case allocStack(dst: Slot)
+  /// `cxxCheck`: the type, if the memory may hold a C++ value whose copies
+  /// and destroys run C++ code (`Decoder.cxxValue`), which the engine checks
+  /// with the frame's generic arguments.
+  case allocStack(dst: Slot, cxxCheck: CanonicalType?)
   case deallocStack(address: Slot)
-  case allocGlobal(GlobalVariable)
+  /// `cxxCheck`: as for `allocStack`.
+  case allocGlobal(GlobalVariable, cxxCheck: CanonicalType?)
   case globalAddr(dst: Slot, global: GlobalVariable)
   case project(dst: Slot, base: Slot, component: PathComponent)
   case load(dst: Slot, address: Slot, take: Bool)
@@ -117,9 +121,11 @@ enum Op {
   case tryApply(callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap,
                 normal: Int, error: Int)
   /// `owned`: the captures the closure's context owns that may run a deinit
-  /// when the context is released, which the engine checks first.
+  /// when the context is released, which the engine checks first; with
+  /// `defersOwned`, for an on-stack closure called at most once, where the
+  /// closure is destroyed without a call taking them.
   case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
-                    substitutions: SubstitutionMap, owned: [OwnedCapture])
+                    substitutions: SubstitutionMap, owned: [OwnedCapture], defersOwned: Bool)
   case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
                   site: Instruction, substitutions: SubstitutionMap)
   case endApply(dst: Slot, token: Slot)
@@ -554,11 +560,11 @@ struct Decoder {
 
     // Memory
     case let i as AllocStackInst:
-      return .allocStack(dst: try slot(i))
+      return .allocStack(dst: try slot(i), cxxCheck: cxxCheck(i.type))
     case let i as DeallocStackInst:
       return .deallocStack(address: try slot(i.operand.value))
     case let i as AllocGlobalInst:
-      return .allocGlobal(i.global)
+      return .allocGlobal(i.global, cxxCheck: cxxCheck(i.global.type))
     case let i as GlobalAddrInst:
       return .globalAddr(dst: try slot(i), global: i.global)
     case let i as StructElementAddrInst:
@@ -606,7 +612,8 @@ struct Decoder {
                        error: index(of: i.errorBlock))
     case let i as PartialApplyInst:
       return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
-                           site: i, substitutions: i.substitutionMap, owned: try ownedCaptures(of: i))
+                           site: i, substitutions: i.substitutionMap, owned: try ownedCaptures(of: i),
+                           defersOwned: i.isOnStack && i.type.isMoveOnly)
     case let i as BeginApplyInst:
       if i.isCalleeAllocated { return nil }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
@@ -778,7 +785,7 @@ struct Decoder {
   /// type, or of a generic `T: ~Copyable`. An escaping closure owns what it
   /// captures, except an address it only borrows (`@inout_aliasable`); an
   /// on-stack closure owns only what its callee consumes, as a
-  /// `[called_at_most_once]` closure's `@in` capture.
+  /// `[called_at_most_once]` closure's `@in` capture, until a call takes it.
   private func ownedCaptures(of i: PartialApplyInst) throws -> [OwnedCapture] {
     var owned: [OwnedCapture] = []
     for operand in i.argumentOperands {
@@ -790,6 +797,45 @@ struct Decoder {
       owned.append(OwnedCapture(slot: try slot(operand.value), type: type, isAddress: operand.value.type.isAddress))
     }
     return owned
+  }
+
+  /// The type an allocation of `type` checks for C++ values: a generic
+  /// type, which the engine decides for the type it stands for, or one that
+  /// holds a C++ value (`cxxValue`); nil for any other.
+  private func cxxCheck(_ type: SIL.`Type`) -> CanonicalType? {
+    // A static initializer allocates nothing.
+    guard let function else {
+      return nil
+    }
+    return type.hasArchetype || Decoder.cxxValue(in: type, function) != nil ? type.canonicalType : nil
+  }
+
+  /// The C++ type of a value that a value of `type` holds, and whose copies,
+  /// moves, and destroys run C++ code (a special member that is not
+  /// trivial, such as a destructor), which the interpreter does not run;
+  /// nil if it holds none. A C++ type whose special members are all trivial
+  /// is a trivial type, as plain as a C struct.
+  static func cxxValue(in type: SIL.`Type`, _ function: Function) -> CanonicalType? {
+    if type.isTrivial(in: function) {
+      return nil
+    }
+    if let nominal = type.nominal, nominal.hasClangNode {
+      return type.canonicalType
+    }
+    var parts: [SIL.`Type`] = []
+    if type.isTuple {
+      parts = Array(type.tupleElements)
+    } else if type.isStruct, let fields = type.getNominalFields(in: function) {
+      parts = Array(fields)
+    } else if type.isEnum, let cases = type.getEnumCases(in: function) {
+      parts = cases.compactMap(\.payload)
+    }
+    for part in parts {
+      if let value = cxxValue(in: part, function) {
+        return value
+      }
+    }
+    return nil
   }
 
   private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {

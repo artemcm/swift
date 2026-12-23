@@ -58,4 +58,4 @@ out(both(3, triple))
 // CHECK-NEXT: -1
 // CHECK-NEXT: 36
 // CHECK-NEXT: exit status: 0
-// QUIET-NOT: error
+// QUIET-NOT: {{.}}
