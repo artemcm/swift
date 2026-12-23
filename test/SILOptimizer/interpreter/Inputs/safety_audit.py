@@ -223,8 +223,7 @@ def is_regex_start(text, i, out):
     """Whether the `/` at text[i] may begin a bare regex literal: where an
     operand may begin (`REGEX_AFTER`), and not before a space or tab, which
     the lexer bans at a regex's start, or a comment."""
-    return (text[i] == "/" and i + 1 < len(text) and text[i + 1] not in " \t\n/*"
-            and code_before(out) in REGEX_AFTER)
+    return i + 1 < len(text) and text[i + 1] not in " \t\n/*" and code_before(out) in REGEX_AFTER
 
 
 def raw_identifier_end(text, i):

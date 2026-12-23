@@ -347,9 +347,7 @@ public struct Engine<Host: InterpreterHost> {
 
         // Memory
         case .allocStack(let dst, let cxxCheck):
-          if let cxxCheck {
-            try checkCxxValues(cxxCheck, in: frame)
-          }
+          try checkCxxValues(cxxCheck, in: frame)
           let block = newBlock(kind: "stack allocation")
           traceMemory("alloc #\(block.id) stack", in: frame)
           frame.slots[dst] = .address(Address(block))
@@ -361,9 +359,7 @@ public struct Engine<Host: InterpreterHost> {
             traceMemory("dealloc #\(a.block.id)", in: frame)
           }
         case .allocGlobal(let global, let cxxCheck):
-          if let cxxCheck {
-            try checkCxxValues(cxxCheck, in: frame)
-          }
+          try checkCxxValues(cxxCheck, in: frame)
           let block = newBlock(kind: "global @\(global.name)")
           traceMemory("alloc #\(block.id) global @\(global.name)", in: frame)
           globals[global] = block
@@ -440,11 +436,12 @@ public struct Engine<Host: InterpreterHost> {
           // if no call took the capture first.
           var pendingRelease: PendingRelease?
           for capture in owned {
-            guard let whole = moveOnlyType(capture.type, in: frame) else { continue }
             let held = frame.slots[capture.slot]
-            let value = capture.isAddress ? try Memory.read(try toAddress(held)) : held
-            let subject = DeinitSubject(whole: whole, releasingClosure: true)
-            guard let stop = deinitStop(destroying: value, of: whole, in: frame.code.function, subject) else {
+            // Every address the context owns is moved below, which needs it
+            // to be an address too.
+            let address = capture.isAddress ? try toAddress(held) : nil
+            guard let stop = try deinitStop(of: capture.type, destroying: { try address.map(Memory.read) ?? held },
+                                            in: frame, releasingClosure: true) else {
               continue
             }
             guard defersOwned else {
@@ -693,7 +690,10 @@ public struct Engine<Host: InterpreterHost> {
   /// Stops the run if memory for `type`, in the frame's generic context,
   /// would hold a C++ value whose copies, moves, and destroys run C++ code
   /// (`Decoder.cxxValue`). Cached per function, type and substitutions.
-  private mutating func checkCxxValues(_ type: CanonicalType, in frame: Frame) throws {
+  private mutating func checkCxxValues(_ type: CanonicalType?, in frame: Frame) throws {
+    guard let type else {
+      return
+    }
     let found = Self.frameType(type, in: frame, cache: &cxxValues) { lowered in
       Decoder.cxxValue(in: lowered, frame.code.function).map { CxxValue(value: $0, holder: lowered.canonicalType) }
     }
@@ -727,17 +727,25 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   /// Stops the run if destroying the value that `value` reads, of `type` in
-  /// the frame's generic context, runs a deinit (`deinitStop`). Nothing is
-  /// read for a type that is copyable there, which runs none.
+  /// the frame's generic context, runs a deinit (`deinitStop(of:...)`).
   private mutating func checkDeinits(_ type: CanonicalType?, destroying value: @autoclosure () throws -> InterpValue,
                                      in frame: Frame) throws {
-    guard let type, let whole = moveOnlyType(type, in: frame) else {
-      return
-    }
-    let subject = DeinitSubject(whole: whole, releasingClosure: false)
-    if let stop = deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject) {
+    if let stop = try deinitStop(of: type, destroying: value, in: frame, releasingClosure: false) {
       throw stop
     }
+  }
+
+  /// The stop for destroying the value that `value` reads, of `type` in the
+  /// frame's generic context, or for releasing a closure that owns it, if
+  /// that runs a deinit (`deinitStop(destroying:...)`); nil if it runs none.
+  /// Nothing is read for a type that is copyable there, which runs none.
+  private mutating func deinitStop(of type: CanonicalType?, destroying value: () throws -> InterpValue,
+                                   in frame: Frame, releasingClosure: Bool) throws -> Trap? {
+    guard let type, let whole = moveOnlyType(type, in: frame) else {
+      return nil
+    }
+    let subject = DeinitSubject(whole: whole, releasingClosure: releasingClosure)
+    return deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject)
   }
 
   /// The stop for destroying `value`, of the noncopyable `type`, if that
@@ -765,27 +773,23 @@ public struct Engine<Host: InterpreterHost> {
       }
       return nil
     }
-    if let nominal = type.nominal {
-      if nominal.hasClangNode {
-        // An imported noncopyable type whose special members are trivial
-        // runs none.
-        guard Decoder.cxxValue(in: type, function) != nil else {
-          return nil
-        }
-        // A C++ value runs its destructor, which the interpreter cannot see.
-        // stop-coverage: an allocation of a C++ value stops first (cxx_values.test); this stays for the allocations T5 adds, such as boxes
-        return limitation("the deinits that \(subject.text) runs are not known")
+    if type.nominal?.hasClangNode == true {
+      // An imported noncopyable type whose special members are trivial runs
+      // none.
+      guard Decoder.cxxValue(in: type, function) != nil else {
+        return nil
       }
-      if type.isValueTypeWithDeinit {
-        let runs = type == subject.whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
-        return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
-      }
+      // A C++ value runs its destructor, which the interpreter cannot see.
+      // stop-coverage: an allocation of a C++ value stops first (cxx_values.test); this stays for the allocations T5 adds, such as boxes
+      return limitation("the deinits that \(subject.text) runs are not known")
+    }
+    if type.isValueTypeWithDeinit {
+      let runs = type == subject.whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
+      return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
     }
     switch value {
-    case .aggregate(let parts) where type.isTuple || type.isStruct:
-      // No fields for a resilient type, whose fields are not all known.
-      let partTypes = type.isTuple ? Array(type.tupleElements) : type.getNominalFields(in: function).map(Array.init)
-      if let partTypes, partTypes.count == parts.count {
+    case .aggregate(let parts):
+      if let partTypes = type.partTypes(in: function), partTypes.count == parts.count {
         for (part, partType) in zip(parts, partTypes) {
           if let stop = deinitStop(destroying: part, of: partType, in: function, subject) {
             return stop

@@ -616,7 +616,7 @@ struct Decoder {
       let captures = try ownedCaptures(of: i)
       return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
                            site: i, substitutions: i.substitutionMap, owned: captures.owned,
-                           defersOwned: i.isOnStack && i.type.isMoveOnly, moved: captures.moved)
+                           defersOwned: i.isOnStack && i.isNoncopyable, moved: captures.moved)
     case let i as BeginApplyInst:
       if i.isCalleeAllocated { return nil }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
@@ -807,28 +807,24 @@ struct Decoder {
   }
 
   /// Whether the context of the closure `i` makes owns the argument of
-  /// `operand`, as the compiler decides: an escaping closure owns every
-  /// capture but an `inout` one (`OperandOwnership.cpp`, and
-  /// `ApplySite::getCaptureConvention` for an address); an on-stack closure
-  /// borrows each, except that a noncopyable one (`[called_at_most_once]`)
-  /// owns a value its callee consumes (`contextBorrowsArgument`) and a
-  /// noncopyable `@in` address (`hasContextOwnedAddressArgument`). For an
-  /// address, `partial_apply` takes the value and leaves the memory
-  /// uninitialized.
+  /// `operand`, as the compiler decides. For a value, `partial_apply`
+  /// consumes what the context owns (`OperandOwnership.cpp`: every
+  /// non-trivial value of an escaping closure, and of an on-stack one only
+  /// what a noncopyable closure's callee consumes, `contextBorrowsArgument`);
+  /// a trivial value has no ownership, and no deinit. For an address, which
+  /// `ApplySite::getCaptureConvention` decides (not bridged): an escaping
+  /// closure owns every address but an `inout` one, and an on-stack one only
+  /// a noncopyable closure's noncopyable `@in` address
+  /// (`hasContextOwnedAddressArgument`); `partial_apply` takes the value and
+  /// leaves the memory uninitialized.
   private static func contextOwns(_ operand: Operand, of i: PartialApplyInst) -> Bool {
+    guard operand.value.type.isAddress else {
+      return operand.endsLifetime
+    }
     guard let convention = i.convention(of: operand), !convention.isInout else {
       return false
     }
-    guard i.isOnStack else {
-      return true
-    }
-    guard i.type.isMoveOnly else {
-      return false
-    }
-    if operand.value.type.isAddress {
-      return convention == .indirectIn && operand.value.type.isMoveOnly
-    }
-    return convention.isConsumed
+    return !i.isOnStack || (i.isNoncopyable && convention == .indirectIn && operand.value.type.isMoveOnly)
   }
 
   /// The type an allocation of `type` checks for C++ values: a generic
@@ -860,10 +856,8 @@ struct Decoder {
       return type.isStruct && !type.isLoadable(in: function) ? type.canonicalType : nil
     }
     var parts: [SIL.`Type`] = []
-    if type.isTuple {
-      parts = Array(type.tupleElements)
-    } else if type.isStruct, let fields = type.getNominalFields(in: function) {
-      parts = Array(fields)
+    if let partTypes = type.partTypes(in: function) {
+      parts = partTypes
     } else if type.isEnum, let cases = type.getEnumCases(in: function) {
       parts = cases.compactMap(\.payload)
     }
@@ -922,5 +916,16 @@ struct Decoder {
     case .AssertConf: return .assertConfiguration(assertConfiguration)
     default: return nil
     }
+  }
+}
+
+extension SIL.`Type` {
+  /// The types of a tuple's elements or a struct's fields; nil for another
+  /// type, or a resilient struct, whose fields are not all known.
+  func partTypes(in function: Function) -> [SIL.`Type`]? {
+    if isTuple {
+      return Array(tupleElements)
+    }
+    return isStruct ? getNominalFields(in: function).map(Array.init) : nil
   }
 }
