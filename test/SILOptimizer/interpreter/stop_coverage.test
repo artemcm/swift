@@ -11,8 +11,9 @@
 // files with Untested.swift and Negative.test added, and without this test,
 // whose check lines below would cover them: a stop with no test, one whose
 // note is not next to it, one that only a -NOT check names, one whose word
-// a check has only inside a longer word, and a note that names a test that
-// does not exist. (The printf writes the RUN line of Negative.test, which
+// a check has only inside a longer word, a note that names a test that
+// does not exist, and a stop whose arguments hold comments with a quote and
+// a bracket in them. (The printf writes the RUN line of Negative.test, which
 // this file must not have as a line of its own; lit would run it, and it
 // stops a test from naming FileCheck without its `%`.)
 
@@ -32,8 +33,9 @@
 // UNTESTED-NEXT: Untested.swift:5  limitation  "a stop whose note is not next to it"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:6  limitation  "a stop that only a NOT check names"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:7  limitation  "zap"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:11  limitation  "a stop with comments in its arguments"  NOT COVERED
 // UNTESTED-NEXT: - Untested.swift:9: the note names missing_test.sil, which is not a test in test/SILOptimizer/interpreter
-// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 4 with neither
+// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 5 with neither
 
 //--- Untested.swift
 func f() throws { throw limitation("a stop that no test checks") }
@@ -45,3 +47,7 @@ func h() throws { throw limitation("a stop that only a NOT check names") }
 func i() throws { throw limitation("zap") }
 // stop-coverage: tested by missing_test.sil
 func j() throws { throw limitation("a stop whose note names a missing test") }
+func k() throws {
+  throw limitation("a stop with comments" /* ( */ + // a "quoted word
+    " in its arguments")
+}
