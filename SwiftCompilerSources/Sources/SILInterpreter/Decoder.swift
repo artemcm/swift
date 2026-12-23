@@ -70,8 +70,11 @@ enum Op {
   /// Instructions that pass their operand on unchanged here: ownership
   /// (`copy_value`, `begin_borrow`, `move_value`), statically enforced
   /// `begin_access`, `init_existential_metatype`, function conversions
-  /// (`thin_to_thick_function`, `convert_function`), and ownership-only
-  /// conversions (`unchecked_ownership`, `unchecked_ownership_conversion`).
+  /// (`thin_to_thick_function`, `convert_function`,
+  /// `convert_escape_to_noescape`: a closure that may not escape is the same
+  /// closure), `mark_dependence` (a dependence only constrains lifetimes,
+  /// which the interpreter does not model), and ownership-only conversions
+  /// (`unchecked_ownership`, `unchecked_ownership_conversion`).
   case forward(dst: Slot, source: Slot)
   /// `unchecked_addr_cast`: forwards the address if the two types are the
   /// same in the frame's generic context. Reinterpreting memory as another
@@ -138,8 +141,9 @@ enum Op {
   /// out of top-level code).
   case trap(String)
   /// Instructions without run-time effect here: debug info, the ends of
-  /// static accesses, borrows and lifetimes, and destroys of copyable values
-  /// (no classes yet) and dead-end ones (`destroy_value [dead_end]`).
+  /// static accesses, borrows and lifetimes, `mark_dependence_addr`, and
+  /// destroys of copyable values (no classes yet) and dead-end ones
+  /// (`destroy_value [dead_end]`).
   case nop
   /// An instruction the interpreter does not implement yet, or one whose
   /// operands it does not model (such as 128-bit integers). Stops the run as
@@ -502,7 +506,8 @@ struct Decoder {
                           from: i.fromAddress.type.canonicalType, to: i.type.canonicalType)
     case is CopyValueInst, is BeginBorrowInst, is MoveValueInst,
          is InitExistentialMetatypeInst,
-         is ThinToThickFunctionInst, is ConvertFunctionInst,
+         is ThinToThickFunctionInst, is ConvertFunctionInst, is ConvertEscapeToNoEscapeInst,
+         is MarkDependenceInst,
          is UncheckedOwnershipInst, is UncheckedOwnershipConversionInst:
       guard let i = inst as? SingleValueInstruction else {
         throw DecodeError(message: "forwarding instruction without a result")
@@ -615,7 +620,8 @@ struct Decoder {
     case is UnreachableInst:
       return .unreachable
     case is DebugValueInst, is DebugStepInst, is EndBorrowInst,
-         is EndLifetimeInst, is FixLifetimeInst, is ExtendLifetimeInst:
+         is EndLifetimeInst, is FixLifetimeInst, is ExtendLifetimeInst,
+         is MarkDependenceAddrInst:
       return .nop
     default:
       return nil

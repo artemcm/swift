@@ -1,0 +1,57 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// mark_dependence gives its value, whether a value, an address, or a
+// closure, and mark_dependence_addr does nothing: a dependence only
+// constrains how long the base must live, which the interpreter does not
+// model. convert_escape_to_noescape gives the same closure.
+
+// CHECK: sil-interpreter: main returned 2842
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @plus : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64, %1 : $Builtin.Int64):
+  %2 = builtin "add_Int64"(%0, %1) : $Builtin.Int64
+  return %2
+}
+
+sil [ossa] @call : $@convention(thin) (Builtin.Int64, @guaranteed @noescape @callee_guaranteed (Builtin.Int64) -> Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64, %1 : @guaranteed $@noescape @callee_guaranteed (Builtin.Int64) -> Builtin.Int64):
+  %2 = apply %1(%0) : $@noescape @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %base = integer_literal $Builtin.Int64, 1
+  // A value that depends on a base.
+  %v = integer_literal $Builtin.Int64, 2000
+  %dv = mark_dependence %v on %base
+  // An address that depends on a base.
+  %s = alloc_stack $Builtin.Int64
+  %four = integer_literal $Builtin.Int64, 400
+  store %four to [trivial] %s
+  %ds = mark_dependence %s on %base
+  %x = load [trivial] %ds
+  // A dependence of the value in memory.
+  mark_dependence_addr %s on %base
+  %y = load [trivial] %s
+  dealloc_stack %s
+  // An escaping closure passed where one that may not escape is expected.
+  %plus = function_ref @plus : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %forty = integer_literal $Builtin.Int64, 40
+  %c = partial_apply [callee_guaranteed] %plus(%forty) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %n = convert_escape_to_noescape %c to $@noescape @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %dn = mark_dependence [nonescaping] %n on %c
+  %call = function_ref @call : $@convention(thin) (Builtin.Int64, @guaranteed @noescape @callee_guaranteed (Builtin.Int64) -> Builtin.Int64) -> Builtin.Int64
+  %two = integer_literal $Builtin.Int64, 2
+  %z = apply %call(%two, %dn) : $@convention(thin) (Builtin.Int64, @guaranteed @noescape @callee_guaranteed (Builtin.Int64) -> Builtin.Int64) -> Builtin.Int64
+  destroy_value %dn
+  destroy_value %c
+  // 2000 + 400 + 400 + 42.
+  %a = builtin "add_Int64"(%dv, %x) : $Builtin.Int64
+  %b = builtin "add_Int64"(%a, %y) : $Builtin.Int64
+  %r = builtin "add_Int64"(%b, %z) : $Builtin.Int64
+  return %r
+}
