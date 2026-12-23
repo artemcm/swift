@@ -1,0 +1,27 @@
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s > %t.out 2> %t.err
+// RUN: %FileCheck %s < %t.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t.err
+// REQUIRES: objc_interop
+
+// An imported Objective-C class is no C++ type: memory for an `Optional`
+// of one is allocated, written, and destroyed without a stop
+// (cxx_values.test has the C++ types).
+
+// CHECK: exit status: 7
+// QUIET-NOT: {{.}}
+
+sil_stage canonical
+import Builtin
+import Swift
+import ObjectiveC
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Optional<NSObject>
+  %1 = enum $Optional<NSObject>, #Optional.none!enumelt
+  store %1 to [init] %0
+  destroy_addr %0
+  dealloc_stack %0
+  %5 = integer_literal $Builtin.Int32, 7
+  return %5
+}

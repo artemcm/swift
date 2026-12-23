@@ -440,7 +440,7 @@ public struct Engine<Host: InterpreterHost> {
           }
           continue
         case .partialApply(let dst, let callee, let arguments, let site, let substitutions, let owned,
-                           let defersOwned):
+                           let defersOwned, let moved):
           // The interpreter does not track when an escaping closure's context
           // is released, so a capture whose destroy would run a deinit then
           // stops the run where the closure is made. An on-stack closure
@@ -461,7 +461,16 @@ public struct Engine<Host: InterpreterHost> {
             pendingRelease = PendingRelease(stop: stop)
             break
           }
-          let captured = arguments.map { frame.slots[$0] }
+          var captured = arguments.map { frame.slots[$0] }
+          // The context takes the value of an address it owns, which leaves
+          // the memory uninitialized for the caller to reuse or deallocate.
+          for index in moved {
+            let source = try toAddress(captured[index])
+            let context = newBlock(try Memory.read(source), kind: "closure context")
+            try Memory.write(source, .uninitialized)
+            traceMemory("take \(Tracer.format(source)) into context #\(context.id)", in: frame)
+            captured[index] = .address(Address(context))
+          }
           let depth = 1 + captured.reduce(0) { max($0, $1.closureDepth) }
           if depth > limits.closureDepth {
             throw limitation("closures nested more than \(limits.closureDepth) deep")
@@ -762,9 +771,14 @@ public struct Engine<Host: InterpreterHost> {
       return nil
     }
     if let nominal = type.nominal {
-      // A C++ type runs its destructor, which the interpreter cannot see.
-      // stop-coverage: an allocation of a C++ value stops first (cxx_values.test); this stays for the allocations T5 adds, such as boxes
-      guard !nominal.hasClangNode else {
+      if nominal.hasClangNode {
+        // An imported noncopyable type whose special members are trivial
+        // runs none.
+        guard Decoder.cxxValue(in: type, function) != nil else {
+          return nil
+        }
+        // A C++ value runs its destructor, which the interpreter cannot see.
+        // stop-coverage: an allocation of a C++ value stops first (cxx_values.test); this stays for the allocations T5 adds, such as boxes
         return limitation("the deinits that \(subject.text) runs are not known")
       }
       if nominal.valueTypeDestructor != nil {

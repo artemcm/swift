@@ -123,9 +123,11 @@ enum Op {
   /// `owned`: the captures the closure's context owns that may run a deinit
   /// when the context is released, which the engine checks first; with
   /// `defersOwned`, for an on-stack closure called at most once, where the
-  /// closure is destroyed without a call taking them.
+  /// closure is destroyed without a call taking them. `moved`: the indices
+  /// in `arguments` of the addresses whose values the context owns, which
+  /// the engine moves into the context.
   case partialApply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction,
-                    substitutions: SubstitutionMap, owned: [OwnedCapture], defersOwned: Bool)
+                    substitutions: SubstitutionMap, owned: [OwnedCapture], defersOwned: Bool, moved: [Int])
   case beginApply(yields: [Slot], token: Slot, callee: Slot, arguments: [Slot],
                   site: Instruction, substitutions: SubstitutionMap)
   case endApply(dst: Slot, token: Slot)
@@ -611,9 +613,12 @@ struct Decoder {
                        substitutions: i.substitutionMap, normal: index(of: i.normalBlock),
                        error: index(of: i.errorBlock))
     case let i as PartialApplyInst:
+      let moved = i.argumentOperands.enumerated().compactMap { index, operand in
+        operand.value.type.isAddress && Decoder.contextOwns(operand, of: i) ? index : nil
+      }
       return .partialApply(dst: try slot(i), callee: try slot(i.callee), arguments: try slots(i.arguments),
                            site: i, substitutions: i.substitutionMap, owned: try ownedCaptures(of: i),
-                           defersOwned: i.isOnStack && i.type.isMoveOnly)
+                           defersOwned: i.isOnStack && i.type.isMoveOnly, moved: moved)
     case let i as BeginApplyInst:
       if i.isCalleeAllocated { return nil }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
@@ -770,12 +775,15 @@ struct Decoder {
   }
 
   /// The type a destroy of a `type` value checks for deinits, or nil if it
-  /// has none to check: only a noncopyable struct or enum can have a deinit
-  /// or hold one that has, and the interpreter has no classes yet. (A
-  /// closure's context can hold one too; `ownedCaptures(of:)` checks those
-  /// where the closure is made.) The type is the operand's, in the
-  /// function's generic context, so a generic `T: ~Copyable` gets the check
-  /// and the engine decides it for the type that `T` stands for.
+  /// has none to check: a noncopyable type, since only a noncopyable struct
+  /// or enum can have a deinit or hold one that has, and the interpreter has
+  /// no classes yet. That includes a noncopyable closure (`@callable(once)`),
+  /// whose destroy reports an on-stack context's pending release
+  /// (`PendingRelease`); what an escaping closure's context owns is checked
+  /// where the closure is made (`ownedCaptures(of:)`). The type is the
+  /// operand's, in the function's generic context, so a generic
+  /// `T: ~Copyable` gets the check and the engine decides it for the type
+  /// that `T` stands for.
   private static func deinitCheck(_ type: SIL.`Type`) -> CanonicalType? {
     type.isMoveOnly ? type.canonicalType : nil
   }
@@ -789,14 +797,37 @@ struct Decoder {
   private func ownedCaptures(of i: PartialApplyInst) throws -> [OwnedCapture] {
     var owned: [OwnedCapture] = []
     for operand in i.argumentOperands {
-      guard let convention = i.convention(of: operand), !convention.isInout,
-            convention.isConsumed || !i.isOnStack,
-            let type = Decoder.deinitCheck(operand.value.type) else {
+      guard Decoder.contextOwns(operand, of: i), let type = Decoder.deinitCheck(operand.value.type) else {
         continue
       }
       owned.append(OwnedCapture(slot: try slot(operand.value), type: type, isAddress: operand.value.type.isAddress))
     }
     return owned
+  }
+
+  /// Whether the context of the closure `i` makes owns the argument of
+  /// `operand`, as the compiler decides: an escaping closure owns every
+  /// capture but an `inout` one (`OperandOwnership.cpp`, and
+  /// `ApplySite::getCaptureConvention` for an address); an on-stack closure
+  /// borrows each, except that a noncopyable one (`[called_at_most_once]`)
+  /// owns a value its callee consumes (`contextBorrowsArgument`) and a
+  /// noncopyable `@in` address (`hasContextOwnedAddressArgument`). For an
+  /// address, `partial_apply` takes the value and leaves the memory
+  /// uninitialized.
+  private static func contextOwns(_ operand: Operand, of i: PartialApplyInst) -> Bool {
+    guard let convention = i.convention(of: operand), !convention.isInout else {
+      return false
+    }
+    guard i.isOnStack else {
+      return true
+    }
+    guard i.type.isMoveOnly else {
+      return false
+    }
+    if operand.value.type.isAddress {
+      return convention == .indirectIn && operand.value.type.isMoveOnly
+    }
+    return convention.isConsumed
   }
 
   /// The type an allocation of `type` checks for C++ values: a generic
@@ -813,14 +844,19 @@ struct Decoder {
   /// The C++ type of a value that a value of `type` holds, and whose copies,
   /// moves, and destroys run C++ code (a special member that is not
   /// trivial, such as a destructor), which the interpreter does not run;
-  /// nil if it holds none. A C++ type whose special members are all trivial
-  /// is a trivial type, as plain as a C struct.
+  /// nil if it holds none. Such a C++ type is the imported struct that Swift
+  /// lowers as address-only, since the importer marks a record that cannot
+  /// be passed in registers `isCxxNonTrivial` and type lowering makes that
+  /// address-only. Any other imported type runs no C++ code here: a record
+  /// whose special members are trivial, even a noncopyable one, a C struct
+  /// with ARC fields, and a class, whose references the interpreter does not
+  /// copy into existence.
   static func cxxValue(in type: SIL.`Type`, _ function: Function) -> CanonicalType? {
     if type.isTrivial(in: function) {
       return nil
     }
     if let nominal = type.nominal, nominal.hasClangNode {
-      return type.canonicalType
+      return type.isStruct && !type.isLoadable(in: function) ? type.canonicalType : nil
     }
     var parts: [SIL.`Type`] = []
     if type.isTuple {

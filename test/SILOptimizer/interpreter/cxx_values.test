@@ -6,18 +6,30 @@
 // RUN: cat %t/holder.out %t/holder.err | %FileCheck %s --check-prefix=HOLDER
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/generic.swift -module-name main > %t/generic.out 2> %t/generic.err
 // RUN: cat %t/generic.out %t/generic.err | %FileCheck %s --check-prefix=GENERIC
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/optional.swift -module-name main > %t/optional.out 2> %t/optional.err
+// RUN: cat %t/optional.out %t/optional.err | %FileCheck %s --check-prefix=OPTIONAL
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/tuple.sil > %t/tuple.out 2> %t/tuple.err
+// RUN: cat %t/tuple.out %t/tuple.err | %FileCheck %s --check-prefix=TUPLE
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/global.swift -module-name main > %t/global.out 2> %t/global.err
+// RUN: cat %t/global.out %t/global.err | %FileCheck %s --check-prefix=GLOBAL
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -cxx-interoperability-mode=default -I %t %t/noncopyable.sil > %t/noncopyable.out 2> %t/noncopyable.err
 // RUN: cat %t/noncopyable.out %t/noncopyable.err | %FileCheck %s --check-prefix=NONCOPYABLE
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -cxx-interoperability-mode=default -I %t %t/pod.swift -module-name main > %t/pod.out 2> %t/pod.err
 // RUN: %FileCheck %s --check-prefix=POD < %t/pod.out
 // RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/pod.err
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -cxx-interoperability-mode=default -I %t %t/movable.sil > %t/movable.out 2> %t/movable.err
+// RUN: %FileCheck %s --check-prefix=MOVABLE < %t/movable.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/movable.err
 
 // A C++ type whose copies, moves, or destroys run C++ code (a destructor, or
 // another special member that is not trivial) stops the run where memory
 // for one is allocated, since the interpreter runs no C++ code: natively,
 // copyable.swift prints the destructor's "D" before "1". So does a type
-// that holds one, and a generic type that stands for one. A C++ type whose
-// special members are all trivial is a plain struct, and runs.
+// that holds one (a struct, an `Optional`, or a tuple, at an `alloc_stack`
+// or an `alloc_global`), and a generic type that stands for one, decided
+// for each type it stands for. A C++ type whose special members are all
+// trivial is a plain struct, and runs, even a noncopyable one, whose
+// destroy runs nothing. (objc_values.sil has the Objective-C types.)
 
 // COPYABLE:      exit status: 1
 // COPYABLE-NEXT: copyable.swift:4:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
@@ -25,14 +37,26 @@
 // HOLDER:      exit status: 1
 // HOLDER-NEXT: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code (W holds one)
 
-// GENERIC:      exit status: 1
-// GENERIC-NEXT: generic.swift:6:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
+// GENERIC:      7
+// GENERIC-NEXT: exit status: 1
+// GENERIC-NEXT: generic.swift:7:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
+
+// OPTIONAL:      exit status: 1
+// OPTIONAL-NEXT: optional.swift:4:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code (Optional<S> holds one)
+
+// TUPLE:      exit status: 1
+// TUPLE-NEXT: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code ((Int32, S) holds one)
+// TUPLE-NEXT: {{^}}  %0 = alloc_stack $(Int32, S){{$}}
+
+// GLOBAL:      exit status: 1
+// GLOBAL-NEXT: global.swift:3:5: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
 
 // NONCOPYABLE:      exit status: 1
 // NONCOPYABLE-NEXT: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type NonCopyable, and the interpreter does not run C++ code
 
 // POD:      6
 // POD-NEXT: exit status: 0
+// MOVABLE: exit status: 7
 // QUIET-NOT: {{.}}
 
 //--- types.h
@@ -48,6 +72,12 @@ struct NonCopyable {
   NonCopyable(const NonCopyable &) = delete;
   NonCopyable(NonCopyable &&) = default;
   ~NonCopyable() {}
+};
+
+struct Movable {
+  int x;
+  Movable(const Movable &) = delete;
+  Movable(Movable &&) = default;
 };
 
 struct P {
@@ -84,13 +114,45 @@ _ = putchar(make().n + 48)
 import Types
 @_silgen_name("putchar") func putchar(_: Int32) -> Int32
 protocol Q { init() }
+extension P: Q { init() { self.init(x: 6) } }
 extension S: Q { init() { self.init(x: 5) } }
 func make<T: Q>(_: T.Type) -> Int32 {
   let t = T()
   _ = t
   return 7
 }
+_ = putchar(make(P.self) + 48)
+_ = putchar(10)
 _ = putchar(make(S.self) + 48)
+
+//--- optional.swift
+import Types
+@_silgen_name("putchar") func putchar(_: Int32) -> Int32
+func f() -> Int32 {
+  let o: S? = S(x: 1)
+  return o == nil ? 0 : 1
+}
+_ = putchar(f() + 48)
+
+//--- tuple.sil
+sil_stage canonical
+import Builtin
+import Swift
+import Types
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $(Int32, S)
+  dealloc_stack %0
+  %2 = integer_literal $Builtin.Int32, 7
+  return %2
+}
+
+//--- global.swift
+import Types
+@_silgen_name("putchar") func putchar(_: Int32) -> Int32
+let s = S(x: 1)
+_ = putchar(s.x + 48)
 
 //--- noncopyable.sil
 sil_stage canonical
@@ -116,3 +178,23 @@ import Types
 let p = P(x: 54)
 _ = putchar(p.x)
 _ = putchar(10)
+
+//--- movable.sil
+// Movable is noncopyable, and loadable, since its special members are
+// trivial.
+sil_stage canonical
+import Builtin
+import Swift
+import Types
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Movable
+  %1 = struct_element_addr %0, #Movable.x
+  %2 = integer_literal $Builtin.Int32, 7
+  %3 = struct $Int32 (%2)
+  store %3 to [trivial] %1
+  destroy_addr %0
+  dealloc_stack %0
+  return %2
+}
