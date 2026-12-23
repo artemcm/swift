@@ -92,9 +92,18 @@ enum Op {
   case globalAddr(dst: Slot, global: GlobalVariable)
   case project(dst: Slot, base: Slot, component: PathComponent)
   case load(dst: Slot, address: Slot, take: Bool)
-  case store(source: Slot, address: Slot)
-  case copyAddr(source: Slot, destination: Slot, take: Bool)
-  case destroyAddr(address: Slot)
+  /// `destroyed`: for a `store [assign]` of a noncopyable type, the type of
+  /// the value it destroys, which the engine checks for deinits first.
+  case store(source: Slot, address: Slot, destroyed: CanonicalType?)
+  /// `destroyed`: as for `store`, for a `copy_addr` that assigns rather than
+  /// initializes its destination.
+  case copyAddr(source: Slot, destination: Slot, take: Bool, destroyed: CanonicalType?)
+  /// `destroyed`: the type of a noncopyable value, which the engine checks
+  /// for deinits first; nil for a copyable one.
+  case destroyAddr(address: Slot, destroyed: CanonicalType?)
+  /// A `destroy_value` of a noncopyable type, which the engine checks for
+  /// deinits. (Other destroys of values are `nop`s.)
+  case destroyValue(source: Slot, type: CanonicalType)
   case injectEnum(address: Slot, caseIndex: Int)
 
   // Calls and control flow
@@ -129,8 +138,8 @@ enum Op {
   /// out of top-level code).
   case trap(String)
   /// Instructions without run-time effect here: debug info, the ends of
-  /// static accesses, borrows and lifetimes, and destroys of values (no
-  /// classes yet).
+  /// static accesses, borrows and lifetimes, and destroys of copyable values
+  /// (no classes yet) and dead-end ones (`destroy_value [dead_end]`).
   case nop
   /// An instruction the interpreter does not implement yet, or one whose
   /// operands it does not model (such as 128-bit integers). Stops the run as
@@ -529,12 +538,18 @@ struct Decoder {
     case let i as LoadBorrowInst:
       return .load(dst: try slot(i), address: try slot(i.address), take: false)
     case let i as StoreInst:
-      return .store(source: try slot(i.sourceOperand.value), address: try slot(i.destinationOperand.value))
+      return .store(source: try slot(i.sourceOperand.value), address: try slot(i.destinationOperand.value),
+                    destroyed: i.storeOwnership == .assign ? Decoder.deinitCheck(i.source.type) : nil)
     case let i as CopyAddrInst:
       return .copyAddr(source: try slot(i.sourceOperand.value), destination: try slot(i.destinationOperand.value),
-                       take: i.isTakeOfSource)
+                       take: i.isTakeOfSource,
+                       destroyed: i.isInitializationOfDestination ? nil : Decoder.deinitCheck(i.destination.type))
     case let i as DestroyAddrInst:
-      return .destroyAddr(address: try slot(i.operand.value))
+      return .destroyAddr(address: try slot(i.operand.value), destroyed: Decoder.deinitCheck(i.operand.value.type))
+    case let i as DestroyValueInst:
+      // A dead-end destroy, on a path to `unreachable`, destroys nothing.
+      guard !i.isDeadEnd, let type = Decoder.deinitCheck(i.operand.value.type) else { return .nop }
+      return .destroyValue(source: try slot(i.operand.value), type: type)
 
     // Calls and control flow
     case let i as CondFailInst:
@@ -599,7 +614,7 @@ struct Decoder {
       return .throw(nil)
     case is UnreachableInst:
       return .unreachable
-    case is DebugValueInst, is DebugStepInst, is EndBorrowInst, is DestroyValueInst,
+    case is DebugValueInst, is DebugStepInst, is EndBorrowInst,
          is EndLifetimeInst, is FixLifetimeInst, is ExtendLifetimeInst:
       return .nop
     default:
@@ -701,6 +716,16 @@ struct Decoder {
     guard n == count else {
       throw DecodeError(message: "builtin with \(n) operand\(n == 1 ? "" : "s"), which takes \(count)")
     }
+  }
+
+  /// The type a destroy of a `type` value checks for deinits, or nil if it
+  /// has none to check: only a noncopyable struct or enum can have a deinit
+  /// or hold one that has, and the interpreter has no classes yet. The type
+  /// is the operand's, in the function's generic context, so a generic
+  /// `T: ~Copyable` gets the check and the engine decides it for the type
+  /// that `T` stands for.
+  private static func deinitCheck(_ type: SIL.`Type`) -> CanonicalType? {
+    type.isMoveOnly ? type.canonicalType : nil
   }
 
   private func builtinOp(_ i: BuiltinInst) -> BuiltinOp? {

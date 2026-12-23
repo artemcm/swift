@@ -1,0 +1,217 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/assign.sil > %t/assign.out 2> %t/assign.err
+// RUN: cat %t/assign.out %t/assign.err | %FileCheck %s --check-prefix=ASSIGN
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/copy.sil > %t/copy.out 2> %t/copy.err
+// RUN: cat %t/copy.out %t/copy.err | %FileCheck %s --check-prefix=COPY
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -enable-experimental-feature MoveOnlyEnumDeinits %t/enum.sil > %t/enum.out 2> %t/enum.err
+// RUN: cat %t/enum.out %t/enum.err | %FileCheck %s --check-prefix=ENUM
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/tuple.sil > %t/tuple.out 2> %t/tuple.err
+// RUN: cat %t/tuple.out %t/tuple.err | %FileCheck %s --check-prefix=TUPLE
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/partial.sil > %t/partial.out 2> %t/partial.err
+// RUN: cat %t/partial.out %t/partial.err | %FileCheck %s --check-prefix=PARTIAL
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/no_deinit.sil > %t/no_deinit.out 2> %t/no_deinit.err
+// RUN: %FileCheck %s --check-prefix=NO-DEINIT < %t/no_deinit.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/no_deinit.err
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/dead_end.sil > %t/dead_end.out 2> %t/dead_end.err
+// RUN: cat %t/dead_end.out %t/dead_end.err | %FileCheck %s --check-prefix=DEAD-END -DTRAP_STATUS=%trap-status
+
+// REQUIRES: swift_feature_MoveOnlyEnumDeinits
+
+// The destroys of noncopyable values that only SIL writes, or that only SIL
+// can give a deinit (value_deinits.swift has those Swift writes). A destroy
+// that runs a deinit stops the run, because the interpreter does not run
+// deinits yet: store [assign] and copy_addr without [init] destroy the value
+// they overwrite, an enum's own deinit runs whatever case it holds, and
+// Swift has no tuples of noncopyable elements yet. A value the check cannot
+// take apart stops it too. Destroys that run no deinit run on, and so does a
+// dead-end destroy, which destroys nothing.
+
+// ASSIGN:      exit status: 1
+// ASSIGN-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
+// ASSIGN-NEXT: {{^}}  store %4 to [assign] %0{{$}}
+
+// COPY:      exit status: 1
+// COPY-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
+// COPY-NEXT: {{^}}  copy_addr [take] %0 to %1{{$}}
+
+// ENUM:      exit status: 1
+// ENUM-NEXT: error: cannot interpret program: destroying E runs its deinit, which the interpreter does not run yet
+
+// TUPLE:      exit status: 1
+// TUPLE-NEXT: error: cannot interpret program: destroying (S, Builtin.Int32) runs the deinit of S, which the interpreter does not run yet
+
+// PARTIAL:      exit status: 1
+// PARTIAL-NEXT: error: cannot interpret program: the deinits that destroying H runs are not known
+
+// NO-DEINIT: exit status: 7
+// QUIET-NOT: {{.}}
+
+// DEAD-END:      exit status: [[TRAP_STATUS]]
+// DEAD-END-NEXT: error: interpreted program trapped: unreachable executed
+
+//--- assign.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $S
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = struct $S (%1 : $Builtin.Int32)
+  store %2 to [init] %0
+  %4 = struct $S (%1 : $Builtin.Int32)
+  store %4 to [assign] %0
+  destroy_addr %0
+  dealloc_stack %0
+  return %1
+}
+
+//--- copy.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $S
+  %1 = alloc_stack $S
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $S (%2 : $Builtin.Int32)
+  store %3 to [init] %0
+  %5 = struct $S (%2 : $Builtin.Int32)
+  store %5 to [init] %1
+  copy_addr [take] %0 to %1
+  destroy_addr %1
+  dealloc_stack %1
+  dealloc_stack %0
+  return %2
+}
+
+//--- enum.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+enum E: ~Copyable {
+  case a
+  case b(Builtin.Int32)
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = enum $E, #E.a!enumelt
+  destroy_value %0
+  %2 = integer_literal $Builtin.Int32, 0
+  return %2
+}
+
+//--- tuple.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $S (%0 : $Builtin.Int32)
+  %2 = tuple (%1 : $S, %0 : $Builtin.Int32)
+  destroy_value %2
+  return %0
+}
+
+//--- partial.sil
+// Destroys memory it only partly initialized, which valid SIL does not do;
+// -sil-verify-none keeps a verifier from rejecting it first.
+sil_stage canonical
+import Builtin
+import Swift
+
+struct P: ~Copyable {
+  var i: Builtin.Int32
+}
+
+struct H: ~Copyable {
+  var p: P
+  var j: Builtin.Int32
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $H
+  %1 = struct_element_addr %0, #H.j
+  %2 = integer_literal $Builtin.Int32, 0
+  store %2 to [trivial] %1
+  destroy_addr %0
+  dealloc_stack %0
+  return %2
+}
+
+//--- no_deinit.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct P: ~Copyable {
+  var i: Builtin.Int32
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $P
+  %1 = alloc_stack $P
+  %2 = integer_literal $Builtin.Int32, 5
+  %3 = struct $P (%2 : $Builtin.Int32)
+  store %3 to [init] %0
+  %5 = integer_literal $Builtin.Int32, 6
+  %6 = struct $P (%5 : $Builtin.Int32)
+  store %6 to [init] %1
+  %8 = integer_literal $Builtin.Int32, 7
+  %9 = struct $P (%8 : $Builtin.Int32)
+  store %9 to [assign] %0
+  copy_addr [take] %0 to %1
+  %12 = struct_element_addr %1, #P.i
+  %13 = load [trivial] %12
+  destroy_addr %1
+  dealloc_stack %1
+  dealloc_stack %0
+  %17 = struct $P (%2 : $Builtin.Int32)
+  %18 = tuple (%17 : $P, %2 : $Builtin.Int32)
+  destroy_value %18
+  return %13
+}
+
+//--- dead_end.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 1
+  %1 = struct $S (%0 : $Builtin.Int32)
+  destroy_value [dead_end] %1
+  unreachable
+}

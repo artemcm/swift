@@ -363,13 +363,19 @@ public struct Engine {
             try Memory.write(a, .uninitialized)
             traceMemory("take \(Tracer.format(a))", in: frame)
           }
-        case .store(let source, let address):
+        case .store(let source, let address, let destroyed):
           let a = try toAddress(frame.slots[address])
+          if let destroyed {
+            try checkDeinits(destroying: try Memory.read(a), of: destroyed, in: frame)
+          }
           try Memory.write(a, frame.slots[source])
           traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
-        case .copyAddr(let source, let destination, let take):
+        case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
+          if let destroyed {
+            try checkDeinits(destroying: try Memory.read(to), of: destroyed, in: frame)
+          }
           let value = try Memory.read(from)
           try Memory.write(to, value)
           traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
@@ -378,10 +384,15 @@ public struct Engine {
             try Memory.write(from, .uninitialized)
             traceMemory("take \(Tracer.format(from))", in: frame)
           }
-        case .destroyAddr(let address):
+        case .destroyAddr(let address, let destroyed):
           let a = try toAddress(frame.slots[address])
+          if let destroyed {
+            try checkDeinits(destroying: try Memory.read(a), of: destroyed, in: frame)
+          }
           try Memory.write(a, .uninitialized)
           traceMemory("destroy \(Tracer.format(a))", in: frame)
+        case .destroyValue(let source, let type):
+          try checkDeinits(destroying: frame.slots[source], of: type, in: frame)
         case .injectEnum(let address, let caseIndex):
           // init_enum_data_addr may already have selected the case and written
           // its payload; otherwise this is a case without a payload.
@@ -627,6 +638,71 @@ public struct Engine {
       return false
     }
     return true
+  }
+
+  /// Stops the run if destroying `value`, of `type` in the frame's generic
+  /// context, runs a deinit. Compiled code runs it (at -Onone, through the
+  /// type's value witness), and the interpreter does not run deinits yet.
+  ///
+  /// The walk follows the value as the deinit devirtualizer
+  /// (`Optimizer/Utilities/Devirtualization.swift`) follows the type: a
+  /// struct or enum with a deinit runs it; one without destroys its fields,
+  /// or the payload of the case the value holds, and a tuple its elements;
+  /// a copyable type has no deinit to run. So destroying an `Optional` that
+  /// holds `nil` runs none. A value the walk cannot take apart stops too.
+  private func checkDeinits(destroying value: InterpValue, of type: CanonicalType, in frame: Frame) throws {
+    let function = frame.code.function
+    let whole = frame.substitute(type).loweredType(in: function)
+    try checkDeinits(destroying: value, of: whole, in: function, whole: whole)
+  }
+
+  private func checkDeinits(destroying value: InterpValue, of type: SIL.`Type`, in function: Function,
+                            whole: SIL.`Type`) throws {
+    guard type.isMoveOnly else { return }
+    let name = whole.canonicalType.printedName
+    if let nominal = type.nominal {
+      // A C++ type runs its destructor, which the interpreter cannot see.
+      guard !nominal.hasClangNode else {
+        throw limitation("the deinits that destroying \(name) runs are not known")
+      }
+      if nominal.valueTypeDestructor != nil {
+        let runs = type == whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
+        throw limitation("destroying \(name) runs \(runs), which the interpreter does not run yet")
+      }
+    }
+    switch value {
+    case .aggregate(let parts) where type.isTuple:
+      let elements = type.tupleElements
+      if elements.count == parts.count {
+        for (part, partType) in zip(parts, elements) {
+          try checkDeinits(destroying: part, of: partType, in: function, whole: whole)
+        }
+        return
+      }
+    case .aggregate(let parts) where type.isStruct:
+      // No fields for a resilient type, whose fields are not all known.
+      if let fields = type.getNominalFields(in: function), fields.count == parts.count {
+        for (part, partType) in zip(parts, fields) {
+          try checkDeinits(destroying: part, of: partType, in: function, whole: whole)
+        }
+        return
+      }
+    case .enumCase(let caseIndex, let payload) where type.isEnum:
+      if type.getEnumCases(in: function) != nil {
+        guard let payloadType = type.getEnumCasePayload(of: caseIndex, in: function) else {
+          return
+        }
+        if let payload {
+          try checkDeinits(destroying: payload, of: payloadType, in: function, whole: whole)
+          return
+        }
+      }
+    default:
+      break
+    }
+    // A builtin array's elements, a resilient type's parts, or a value that
+    // does not fit its type, such as uninitialized memory.
+    throw limitation("the deinits that destroying \(name) runs are not known")
   }
 
   /// The runtime tag of an enum value, which compiled code's `getEnumTag`
