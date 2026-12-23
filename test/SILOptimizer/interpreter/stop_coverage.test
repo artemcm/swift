@@ -1,0 +1,26 @@
+// Every stop of the SIL interpreter is checked by a test here, or carries a
+// `// stop-coverage:` note that says why no test reaches it
+// (Inputs/stop_coverage.py says how it matches a stop to a test).
+
+// RUN: %{python} %S/Inputs/stop_coverage.py --missing %swift_src_root | %FileCheck %s
+
+// CHECK-NOT: NOT COVERED
+// CHECK: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 0 with neither
+
+// A stop that no test checks is reported, in a copy of the checkout's files
+// with one more source file, and without this test, whose check line below
+// would cover it.
+
+// RUN: %empty-directory(%t/SwiftCompilerSources/Sources/Optimizer/ModulePasses)
+// RUN: %empty-directory(%t/include/swift/AST)
+// RUN: %empty-directory(%t/test/SILOptimizer)
+// RUN: cp -R %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter %t/SwiftCompilerSources/Sources/
+// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/Optimizer/ModulePasses/SILInterpreterPass.swift %t/SwiftCompilerSources/Sources/Optimizer/ModulePasses/
+// RUN: cp %swift_src_root/include/swift/AST/DiagnosticsSIL.def %t/include/swift/AST/
+// RUN: cp -R %S %t/test/SILOptimizer/
+// RUN: rm %t/test/SILOptimizer/interpreter/stop_coverage.test
+// RUN: echo 'func f() throws { throw limitation("a stop that no test checks") }' > %t/SwiftCompilerSources/Sources/SILInterpreter/Untested.swift
+// RUN: not %{python} %S/Inputs/stop_coverage.py --missing %t | %FileCheck %s --check-prefix=UNTESTED
+
+// UNTESTED: Untested.swift:1  limitation  "a stop that no test checks"  NOT COVERED
+// UNTESTED: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 1 with neither

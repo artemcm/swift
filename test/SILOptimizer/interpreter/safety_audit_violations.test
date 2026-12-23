@@ -21,11 +21,20 @@
 // CHECK-DAG: Escape.swift:3: `@_extern`
 // CHECK-NOT: clean
 
-// Lines 1, 3, 4, and 5 force an unwrap; the lines after them do not.
+// Each line that forces an unwrap is reported, inside a string's
+// interpolation too; a `!` that only looks like one, or sits in a comment or
+// a string's text, is not.
 // UNWRAP: safety audit: Unwrap.swift:1: a force unwrap
 // UNWRAP-NEXT: safety audit: Unwrap.swift:3: a force unwrap
 // UNWRAP-NEXT: safety audit: Unwrap.swift:4: a force unwrap
 // UNWRAP-NEXT: safety audit: Unwrap.swift:5: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:6: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:7: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:8: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:10: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:12: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:13: a force unwrap
+// UNWRAP-NEXT: safety audit: Unwrap.swift:15: a force unwrap
 // UNWRAP-NOT: safety audit
 
 //--- Unwrap.swift
@@ -34,10 +43,24 @@ func f() -> Int? { nil }
 let b = f()!
 let c = [[1]][0].first!.description
 let d: Int! = 1
-let e = a != 2 && !(b == 3) && (c as AnyObject) !== (d as AnyObject)
+let e = "\(f()!)"
+let g = [1].first { $0 > 0 }!
+var h: Array<Int>! = nil
+let `default`: Int? = 1
+let i = `default`!
+let j: Int?? = 1
+let k = j?!
+let l = #"\"# + String(f()!)
+let m = """
+  Stop! "\(f()!)"
+  """
+let n = a != 2 && !(b == 3) && (c as AnyObject) !== (d as AnyObject)
 let s = "x!" // y!
-func g() -> Never { fatalError("no!") }
-func h() -> Never { preconditionFailure("never") }
+let t = #"z!"# + """
+  Done!
+  """
+func g2() -> Never { fatalError("no!") }
+func h2() -> Never { preconditionFailure("never") }
 
 //--- Escape.swift
 @_silgen_name("free") func free(_: Int)

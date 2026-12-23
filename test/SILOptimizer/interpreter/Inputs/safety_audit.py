@@ -22,7 +22,8 @@
 #      passes strict memory safety unchecked; and no force unwrap (a postfix
 #      `!`, or an implicitly unwrapped optional type), which crashes the
 #      compiler where a stop would report what the interpreter cannot do.
-#      `!=`, `!==`, a prefix `!`, and a `!` in a comment or string pass, and
+#      `!=`, `!==`, a prefix `!`, and a `!` in a comment or in a string's
+#      text pass (a string's interpolations are code, and are checked), and
 #      so do `preconditionFailure` and `fatalError` on states the code rules
 #      out.
 #   2. They import only the modules below the interpreter, plus SILBridging in
@@ -69,7 +70,9 @@ FORBIDDEN = [
     (r"@_silgen_name\b", "`@_silgen_name`"),
     (r"@_cdecl\b", "`@_cdecl`"),
     (r"@_extern\b", "`@_extern`"),
-    (r"[\w)\]](?<!\btry)(?<!\bas)!(?!=)", "a force unwrap"),
+    # A postfix `!`: after a name, a call, a subscript, a trailing closure, a
+    # generic type, a backticked name, or an optional chain.
+    (r"[\w)\]}>`?](?<!\btry)(?<!\bas)!(?!=)", "a force unwrap"),
     (r"\bBridged\w*", "a bridging type"),
 ]
 
@@ -80,42 +83,75 @@ violations = []
 
 
 def code_only(text):
-    """The text with comments and string literals blanked, line by line."""
+    """The text with comments and the text of string literals blanked, line
+    by line. Single-line, multi-line (`\"\"\"`) and raw (`#"`) literals are
+    known; the code of a literal's interpolations is kept, since it is code."""
     out = []
-    in_block = 0
-    for line in text.split("\n"):
-        result = []
-        i = 0
-        while i < len(line):
-            if in_block:
-                if line.startswith("*/", i):
-                    in_block -= 1
-                    i += 2
-                elif line.startswith("/*", i):
-                    in_block += 1
-                    i += 2
-                else:
-                    i += 1
-                continue
-            if line.startswith("//", i):
-                break
-            if line.startswith("/*", i):
-                in_block += 1
-                i += 2
-                continue
-            if line[i] == '"':
-                # Skip the literal, honoring escapes; interpolations are
-                # skipped with it, which only hides code from the check.
-                i += 1
-                while i < len(line) and line[i] != '"':
-                    i += 2 if line[i] == "\\" else 1
-                i += 1
-                result.append('""')
-                continue
-            result.append(line[i])
+    i, n = 0, len(text)
+    literal_start = re.compile(r'(#*)("""|")')
+    # What the scan is in, innermost last: ["code", open parentheses], the
+    # outermost entry being the file's code and the others interpolations;
+    # or ["string", number of #s, multi-line].
+    stack = [["code", 0]]
+    comments = 0
+    while i < n:
+        c = text[i]
+        top = stack[-1]
+        if c == "\n":
+            out.append("\n")
+            # A single-line literal ends on its line, and so does all in it.
+            for k, entry in enumerate(stack):
+                if entry[0] == "string" and not entry[2]:
+                    del stack[k:]
+                    break
             i += 1
-        out.append("".join(result))
-    return out
+        elif comments:
+            if text.startswith("*/", i):
+                comments -= 1
+                i += 2
+            elif text.startswith("/*", i):
+                comments += 1
+                i += 2
+            else:
+                i += 1
+        elif top[0] == "string":
+            close = ('"""' if top[2] else '"') + "#" * top[1]
+            escape = "\\" + "#" * top[1]
+            if text.startswith(close, i):
+                stack.pop()
+                out.append('""')
+                i += len(close)
+            elif text.startswith(escape + "(", i):
+                stack.append(["code", 1])
+                out.append("(")
+                i += len(escape) + 1
+            elif text.startswith(escape, i):
+                # An escaped character; a newline, which continues a
+                # multi-line literal's line, still counts as one.
+                i += len(escape)
+                if i < n and text[i] != "\n":
+                    i += 1
+            else:
+                i += 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            comments += 1
+            i += 2
+        elif m := literal_start.match(text, i):
+            stack.append(["string", len(m.group(1)), m.group(2) == '"""'])
+            i = m.end()
+        else:
+            if c == "(":
+                top[1] += 1
+            elif c == ")" and len(stack) > 1:
+                top[1] -= 1
+                if top[1] == 0:
+                    stack.pop()
+            out.append(c)
+            i += 1
+    return "".join(out).split("\n")
 
 
 # 1 and 2: the sources.
