@@ -244,6 +244,8 @@ public struct Engine<Host: InterpreterHost> {
   private let assertConfiguration: Int
   private var tracer: Tracer
   private var blockCount = 0
+  /// Releases blocks one at a time, however long a chain of them is.
+  private let releaser = BlockReleaser()
   /// Whether `[dynamic]` accesses are checked (-enforce-exclusivity=checked).
   private let checksExclusivity: Bool
   /// The open dynamic accesses that are tracked, innermost last.
@@ -1096,6 +1098,10 @@ public struct Engine<Host: InterpreterHost> {
       function = f
       calleeSubstitutions = targetSubstitutions
     case .witness(let f, let conformance):
+      // The witness's substitutions come from the apply that calls it.
+      guard targetSite is any ApplySite else {
+        throw limitation("call of witness method \(Tracer.name(of: f)) by \(targetSite.kindName), which is not an apply")
+      }
       function = f
       resolution.witness = conformance
       let key = WitnessSubstitutionsKey(site: ObjectIdentifier(targetSite), witness: f, conformance: conformance,
@@ -1286,7 +1292,13 @@ public struct Engine<Host: InterpreterHost> {
         if case .unsupported(let what, _) = op {
           throw limitation("static initializer of @\(global.name): \(what)", category: .decoder)
         }
-        guard try evaluateValue(op, &slots, in: nil) else {
+        let evaluated: Bool
+        do {
+          evaluated = try evaluateValue(op, &slots, in: nil)
+        } catch let reason as any StopReason where reason.kind == .limitation {
+          throw limitation("static initializer of @\(global.name): \(reason.message)", category: .decoder)
+        }
+        guard evaluated else {
           throw limitation("static initializer of @\(global.name): instruction not implemented", category: .decoder)
         }
       }
@@ -1394,7 +1406,7 @@ public struct Engine<Host: InterpreterHost> {
 
   private mutating func newBlock(_ value: InterpValue = .uninitialized, kind: String) -> MemoryBlock {
     blockCount += 1
-    return MemoryBlock(value, kind: kind, id: blockCount)
+    return MemoryBlock(value, kind: kind, id: blockCount, releaser: releaser)
   }
 
   /// The trace level in `frame`: the chosen level inside the traced

@@ -612,6 +612,16 @@ struct Decoder {
         }
       }
       try Decoder.checkOperandCount(of: i, op.operandCount)
+      switch op {
+      case .bitCount, .byteSwap, .assumeNonNegative:
+        // Each gives a value of its operand's type, which the SIL verifier
+        // does not check is the result's.
+        if i.arguments[0].type != i.type {
+          return .unsupported("\(i.name.string) of a \(i.arguments[0].type) operand for a \(i.type) result")
+        }
+      default:
+        break
+      }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:
       if i.enforcement == .dynamic {
@@ -653,8 +663,12 @@ struct Decoder {
     case let i as GlobalAddrInst:
       return .globalAddr(dst: try slot(i), global: i.global, onceToken: Decoder.isOnceToken(i))
     case let i as StructElementAddrInst:
-      guard let function,
-            let count = i.operand.value.type.getNominalFields(in: function)?.count else { return nil }
+      guard let function else { return nil }
+      guard let count = i.operand.value.type.getNominalFields(in: function)?.count else {
+        // A resilient struct, or one with storage Swift cannot name, such as
+        // a C struct with a bit-field.
+        return .unsupported("struct_element_addr of \(i.operand.value.type), whose fields are not known")
+      }
       return .project(dst: try slot(i), base: try slot(i.operand.value), component: .field(i.fieldIndex, count: count))
     case let i as TupleElementAddrInst:
       let count = i.operand.value.type.tupleElements.count
@@ -704,7 +718,9 @@ struct Decoder {
                            site: i, substitutions: i.substitutionMap, owned: captures.owned,
                            defersOwned: i.isOnStack && i.isNoncopyable, moved: captures.moved)
     case let i as BeginApplyInst:
-      if i.isCalleeAllocated { return nil }
+      if i.isCalleeAllocated {
+        return .unsupported("begin_apply of a coroutine that allocates its own frame (yield_once_2)")
+      }
       return .beginApply(yields: try slots(i.yieldedValues), token: try slot(i.token), callee: try slot(i.callee),
                          arguments: try slots(i.arguments), site: i, substitutions: i.substitutionMap)
     case let i as EndApplyInst:
@@ -849,8 +865,6 @@ struct Decoder {
     return nil
   }
 
-  /// The SIL parser and verifier accept a builtin with any number of
-  /// operands, and the interpreter's builtins read the ones they take.
   /// Whether `globalAddr` is the address of a lazy global's once token: a
   /// `Builtin.Word` global whose address `address_to_pointer` turns into
   /// the token of a `builtin "once"` or `"onceWithContext"`, as a lazy
@@ -869,6 +883,8 @@ struct Decoder {
     }
   }
 
+  /// The SIL parser and verifier accept a builtin with any number of
+  /// operands, and the interpreter's builtins read the ones they take.
   private static func checkOperandCount(of i: BuiltinInst, _ count: Int) throws {
     let n = i.arguments.count
     guard n == count else {

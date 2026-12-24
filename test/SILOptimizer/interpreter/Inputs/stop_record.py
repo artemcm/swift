@@ -13,9 +13,11 @@
 # exit_status.py does, and then the record, field by field as
 # `name: value` in the record's order (each value as JSON, so null stays
 # null; a location's file as its base name). Fails if the record is not one
-# JSON object on one line with exactly the record's fields, or if COMMAND
-# run again without the option gives a different stdout, stderr, or exit
-# status.
+# JSON object on one line with exactly the record's fields, if COMMAND run
+# again without the option gives a different stdout, stderr, or exit
+# status, or if the record of a stop does not hold the stop's diagnostic:
+# its message, and a line of stderr that starts with its location as
+# `file:line:column: ` (LLVM-style diagnostics show that).
 #
 # Usage: stop_record.py RECORD COMMAND [ARGS...]
 
@@ -48,6 +50,15 @@ if len(lines) != 2 or lines[1] != "":
 record = json.loads(lines[0])
 if list(record) != FIELDS:
     sys.exit(f"stop_record.py: fields {list(record)}, expected {FIELDS}")
+if record["kind"] != "exit":
+    stderr = with_record.stderr.decode("utf-8", errors="replace")
+    if record["message"] not in stderr:
+        sys.exit(f"stop_record.py: no diagnostic holds the message {record['message']!r}")
+    location = record["location"]
+    if location is not None:
+        prefix = f"{location['file']}:{location['line']}:{location['column']}: "
+        if not any(line.startswith(prefix) for line in stderr.splitlines()):
+            sys.exit(f"stop_record.py: no diagnostic is at {prefix!r}")
 for name in FIELDS:
     value = record[name]
     if name == "location" and value is not None:

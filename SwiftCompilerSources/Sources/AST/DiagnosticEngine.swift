@@ -180,8 +180,9 @@ public struct DiagnosticEngine {
              warnUntilLanguageMode: diagnostic.warnUntilLanguageMode)
   }
 
-  /// Where `loc` is, as diagnostics show it: the file's display name, and
-  /// the line and column, counted from 1.
+  /// Where `loc` is, as an LLVM-style diagnostic printed before shows it:
+  /// the file's display name (for a macro expansion, the copy of its buffer
+  /// on disk, if printing wrote one), and the line and column, counted from 1.
   public func position(of loc: SourceLoc) -> (file: String, line: Int, column: Int) {
     let position = bridged.getSourcePosition(loc.bridged)
     return (String(position.file), position.line, position.column)

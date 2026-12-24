@@ -64,11 +64,48 @@ final class MemoryBlock {
   /// The block's number in allocation order, for traces (`#<id>`).
   let id: Int
   var isLive = true
+  /// Releases the block's value when the block goes.
+  private let releaser: BlockReleaser
 
-  init(_ value: InterpValue = .uninitialized, kind: String, id: Int) {
+  init(_ value: InterpValue = .uninitialized, kind: String, id: Int, releaser: BlockReleaser) {
     self.value = value
     self.kind = kind
     self.id = id
+    self.releaser = releaser
+  }
+
+  deinit {
+    switch value {
+    case .int, .float, .function, .witness, .metatype, .bytes, .opaque, .uninitialized:
+      return  // It holds no block.
+    default:
+      releaser.release(&value)
+    }
+  }
+}
+
+/// Releases the values of the blocks that go, one block at a time. A block
+/// can hold a pointer to another (`address_to_pointer`), so a program can
+/// chain as many blocks as it likes, and Swift would release such a chain
+/// recursively, one host-stack frame per block, overflowing the compiler's
+/// stack. Instead a block that goes moves its value here, and a block that
+/// goes while values here are released only adds its own.
+final class BlockReleaser {
+  private var pending: [InterpValue] = []
+  private var releasing = false
+
+  /// Takes `value`, leaving `.uninitialized`, so that the block it was in
+  /// releases nothing when it goes, and releases it.
+  func release(_ value: inout InterpValue) {
+    pending.append(.uninitialized)
+    swap(&pending[pending.count - 1], &value)
+    if releasing { return }
+    releasing = true
+    // Dropping a value can free blocks, which add their values.
+    while let value = pending.popLast() {
+      _ = consume value
+    }
+    releasing = false
   }
 }
 

@@ -48,7 +48,8 @@ enum Builtins {
     case .bitCount(let count):
       return .int(try bitCount(count, args))
     case .byteSwap:
-      // The decoder admits only widths that are a multiple of 16.
+      // The decoder admits only an operand of the result's type, whose width
+      // is a multiple of 16.
       let w = args[0].effectiveWidth
       return .int(IntValue(bits: args[0].bits.byteSwapped >> UInt64(64 - w), width: w))
     case .assumeNonNegative:

@@ -18,6 +18,12 @@
 // RUN: %FileCheck %s --check-prefix=RETURNED < %t/returned.out
 // RUN: %{python} %S/Inputs/stop_record.py %t/opaque.json %target-swift-frontend -interpret-sil %t/opaque.sil > %t/opaque.out 2>&1
 // RUN: %FileCheck %s --check-prefix=OPAQUE < %t/opaque.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/opaque_sil_opt.json %target-sil-opt -sil-interpreter %t/opaque.sil -o /dev/null > %t/opaque_sil_opt.out 2>&1
+// RUN: %FileCheck %s --check-prefix=OPAQUE-SIL-OPT < %t/opaque_sil_opt.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/wide.json %target-swift-frontend -interpret-sil %t/wide.sil > %t/wide.out 2>&1
+// RUN: %FileCheck %s --check-prefix=WIDE < %t/wide.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/payload.json %target-sil-opt -sil-interpreter %t/payload.sil -o /dev/null > %t/payload.out 2>&1
+// RUN: %FileCheck %s --check-prefix=PAYLOAD < %t/payload.out
 // RUN: %{python} %S/Inputs/stop_record.py %t/no_main.json %target-sil-opt -sil-interpreter %t/no_main.sil -o /dev/null > %t/no_main.out 2>&1
 // RUN: %FileCheck %s --check-prefix=NO-MAIN < %t/no_main.out
 // RUN: %{python} %S/Inputs/stop_record.py %t/lowered.json %target-sil-opt -sil-interpreter %t/lowered.sil -o /dev/null > %t/lowered.out 2>&1
@@ -278,6 +284,15 @@ bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>
 // OPAQUE-NEXT: status: null
 // OPAQUE-NEXT: steps: 1
 
+// sil-opt reports such a value, and the run goes on to its end: an exit
+// with no status.
+// OPAQUE-SIL-OPT:      sil-interpreter: main returned <argument 0 of main>
+// OPAQUE-SIL-OPT-NEXT: exit status: 0
+// OPAQUE-SIL-OPT-NEXT: kind: "exit"
+// OPAQUE-SIL-OPT-NEXT: category: "returned"
+// OPAQUE-SIL-OPT:      message: "main returned <argument 0 of main>"
+// OPAQUE-SIL-OPT-NEXT: status: null
+
 //--- no_main.sil
 sil_stage canonical
 import Builtin
@@ -342,3 +357,47 @@ bb0:
 // LOWERED-NEXT: message: "function @main is not in OSSA; the interpreter runs SIL before ownership lowering"
 // LOWERED-NEXT: status: null
 // LOWERED-NEXT: steps: 0
+
+//--- wide.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The status is the one a POSIX parent sees, the value's low 8 bits, as for
+// the frontend's own exit status.
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, -2
+  %1 = struct $Int32 (%0)
+  return %1
+}
+
+// WIDE:      exit status: 254
+// WIDE-NEXT: kind: "exit"
+// WIDE:      message: "main returned -2"
+// WIDE-NEXT: status: 254
+
+//--- payload.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Builtin.Int64 = {
+  %0 = enum $Optional<Builtin.Int64>, #Optional.none!enumelt
+  %initval = unchecked_enum_data %0, #Optional.some!enumelt
+}
+
+// A static initializer whose evaluation stops is the decoder's too, and
+// its message says which initializer it is.
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  // PAYLOAD: payload.sil:[[@LINE+1]]:8: error: cannot interpret program: static initializer of @g: payload of case 1 taken from
+  %0 = global_addr @g : $*Builtin.Int64
+  %1 = load [trivial] %0
+  return %1
+}
+
+// PAYLOAD:      exit status: 1
+// PAYLOAD-NEXT: kind: "limitation"
+// PAYLOAD-NEXT: category: "decoder"
+// PAYLOAD-NEXT: instruction: "global_addr"

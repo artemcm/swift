@@ -8,6 +8,7 @@
 // RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/reentry.out
 // RUN: not %target-sil-opt -sil-interpreter %t/not_word.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NOT-WORD
 // RUN: not %target-sil-opt -sil-interpreter %t/written.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WRITTEN
+// RUN: not %target-sil-opt -sil-interpreter %t/witness.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WITNESS
 
 // A lazy global's addressor passes its once token, a Builtin.Word global
 // that nothing allocates, to builtin "once", which calls the initializer
@@ -252,4 +253,41 @@ bb0:
   %6 = integer_literal $Builtin.Int32, 0
   %7 = struct $Int32 (%6)
   return %7
+}
+
+//--- witness.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+protocol P {
+  static func initialize()
+}
+struct S: P {
+  static func initialize()
+}
+
+sil_global @token : $Builtin.Word
+
+sil [ossa] @S_initialize : $@convention(witness_method: P) (@thick S.Type) -> () {
+bb0(%0 : $@thick S.Type):
+  %1 = tuple ()
+  return %1
+}
+
+sil_witness_table S: P module M {
+  method #P.initialize: <Self where Self : P> (Self.Type) -> () -> () : @S_initialize
+}
+
+// The initializer is a witness method, whose substitutions come from the
+// apply that calls it, and once is not an apply.
+// WITNESS: witness.sil:[[@LINE+6]]:8: error: cannot interpret program: call of witness method @S_initialize by builtin, which is not an apply
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = witness_method $S, #P.initialize : <Self where Self : P> (Self.Type) -> () -> () : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@thick τ_0_0.Type) -> ()
+  %3 = builtin "once"(%1, %2) : $Builtin.SILToken
+  %4 = integer_literal $Builtin.Int32, 0
+  return %4
 }

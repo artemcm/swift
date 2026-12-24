@@ -94,8 +94,12 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
                           steps: engine.stepCount)
     } else {
       let shown = integer.map { String($0) } ?? description
+      // The status a POSIX parent sees: the return value's low 8 bits. Only
+      // sil-opt runs a main that returns something else to its end, and its
+      // record has no status.
       record = StopRecord(kind: "exit", category: "returned", function: entryPoint,
-                          message: "main returned \(shown)", status: integer, steps: engine.stepCount)
+                          message: "main returned \(shown)", status: integer.map { $0 & 0xFF },
+                          steps: engine.stepCount)
       if !context.options.interpretSIL {
         let separator = engine.outputEndsLine ? "" : "\n"
         writeToStdout(Array((separator + "sil-interpreter: main returned \(shown)\n").utf8), context)
@@ -140,8 +144,8 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
 /// How the run ended, as -interpret-sil-stop-json writes it: the kind (a
 /// `StopKind`, or `exit`) and category (a `StopCategory`, or `returned` for
 /// an exit); the instruction it stopped at; the function, as a SIL name; the
-/// message; the exit status; and the steps the run took (terminators plus
-/// calls).
+/// message, as the stop's diagnostic has it; the exit status, as a POSIX
+/// parent sees it; and the steps the run took (terminators plus calls).
 private struct StopRecord {
   let kind: String
   let category: String

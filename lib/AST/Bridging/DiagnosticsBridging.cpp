@@ -120,7 +120,14 @@ BridgedDiagnosticEngine_getSourcePosition(BridgedDiagnosticEngine bridgedEngine,
     return {BridgedStringRef(), 0, 0};
   auto &sourceManager = bridgedEngine.unbridged()->SourceMgr;
   auto lineAndColumn = sourceManager.getPresumedLineAndColumnForLoc(loc);
-  return {sourceManager.getDisplayNameForLoc(loc),
+  // A macro expansion's file as a diagnostic printed before names it: by the
+  // copy of its buffer that printing wrote to disk, if the printer writes one
+  // (-emit-macro-expansion-files). Asking for a copy here would write one
+  // that no diagnostic names.
+  auto *generated = sourceManager.getGeneratedSourceInfo(
+      sourceManager.findBufferContainingLoc(loc));
+  bool written = generated && !generated->onDiskBufferCopyFileName.empty();
+  return {sourceManager.getDisplayNameForLoc(loc, written),
           (SwiftInt)lineAndColumn.first, (SwiftInt)lineAndColumn.second};
 }
 

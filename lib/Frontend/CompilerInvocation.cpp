@@ -3351,6 +3351,19 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
                          ClangImporterOptions &ClangOpts) {
   using namespace options;
 
+  // The interpreter's stop record first, so that whatever argument is
+  // refused after it, performFrontend removes an earlier run's record.
+  if (const Arg *A = Args.getLastArg(OPT_interpret_sil_stop_json_EQ)) {
+    // A file: "-" would mean stdout, which the program's output takes.
+    // (performFrontend refuses an input, which the record would replace.)
+    StringRef path = A->getValue();
+    if (path.empty() || path == "-") {
+      Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                     A->getAsString(Args), A->getValue());
+      return true;
+    }
+    Opts.InterpreterStopJSONPath = path.str();
+  }
 
   if (const Arg *A = Args.getLastArg(OPT_sil_inline_threshold)) {
     if (StringRef(A->getValue()).getAsInteger(10, Opts.InlineThreshold)) {
@@ -3697,16 +3710,6 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
       return true;
     }
     Opts.InterpreterRecentEvents = count;
-  }
-  if (const Arg *A = Args.getLastArg(OPT_interpret_sil_stop_json_EQ)) {
-    // A file: "-" would mean stdout, which the program's output takes.
-    StringRef path = A->getValue();
-    if (path.empty() || path == "-") {
-      Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
-                     A->getAsString(Args), A->getValue());
-      return true;
-    }
-    Opts.InterpreterStopJSONPath = path.str();
   }
   if (const Arg *A = Args.getLastArg(OPT_interpret_sil_max_steps_EQ)) {
     // A positive Int64, as the interpreter counts steps in an Int.

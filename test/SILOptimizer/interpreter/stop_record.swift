@@ -28,6 +28,20 @@
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/broken.swift -module-name M -interpret-sil-stop-json=%t/reused.json 2>&1 | %FileCheck %s --check-prefix=BROKEN
 // RUN: test ! -e %t/reused.json
 // BROKEN: error: cannot convert value of type 'String' to specified type 'Int'
+// So does a run that ends at an argument refused after the option, or at
+// an input that is missing.
+// RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/reused.json -interpret-sil-max-steps=0 2>&1 | %FileCheck %s --check-prefix=ZERO
+// RUN: test ! -e %t/reused.json
+// RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/missing.swift -module-name M -interpret-sil-stop-json=%t/reused.json 2>&1 | %FileCheck %s --check-prefix=MISSING
+// RUN: test ! -e %t/reused.json
+// MISSING: error: {{.*}}missing.swift
+// The path cannot name an input, which the record would replace.
+// RUN: cp %t/exit.swift %t/input.swift
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/input.swift -module-name M -interpret-sil-stop-json=%t/input.swift 2>&1 | %FileCheck %s --check-prefix=INPUT
+// RUN: %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/input.swift -module-name M
+// INPUT: error: invalid value '{{.*}}input.swift' in '-interpret-sil-stop-json={{.*}}input.swift'
 // RUN: echo 'a record an earlier run wrote,' > %t/stale.json
 // RUN: echo 'and a line after it that is longer than the record this run writes, which a write that did not truncate the file would leave behind it' >> %t/stale.json
 // RUN: %{python} %S/Inputs/stop_record.py %t/stale.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT

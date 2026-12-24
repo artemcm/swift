@@ -639,9 +639,10 @@ swift::SourceLoc BridgedDiagnostic_getLocationFromExternalSource(
     BridgedDiagnosticEngine bridgedEngine, BridgedStringRef path, SwiftInt line,
     SwiftInt column);
 
-/// Where a source location is, as diagnostics show it: the file's display
-/// name, and the line and column, counted from 1. An invalid location has an
-/// empty file name.
+/// Where a source location is, as an LLVM-style diagnostic printed before
+/// shows it: the file's display name (for a macro expansion, the copy of its
+/// buffer on disk, if printing wrote one), and the line and column, counted
+/// from 1. An invalid location has an empty file name.
 struct BridgedSourcePosition {
   BridgedStringRef file;
   SwiftInt line;

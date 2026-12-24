@@ -1,0 +1,64 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/loop.sil -o /dev/null | %FileCheck %s --check-prefix=LOOP
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -interpret-sil-recent=0 -diagnostic-style llvm %t/recursion.swift -module-name M > %t/recursion.out 2> %t/recursion.err
+// RUN: %FileCheck %s --check-prefix=RECURSION-STATUS < %t/recursion.out
+// RUN: %FileCheck %s --check-prefix=RECURSION < %t/recursion.err
+
+// A memory block can hold a pointer to another (address_to_pointer), so a
+// program can chain as many blocks as it likes. The interpreter releases a
+// chain one block at a time, not recursively on the compiler's stack, which
+// a chain of some ten thousand blocks overflows.
+
+//--- loop.sil
+sil_stage canonical
+import Builtin
+
+// Each pass through the loop stores the pointer to the block before into a
+// new block, so the last pointer holds a chain of 200,000 blocks, which goes
+// when main returns.
+// LOOP: sil-interpreter: main returned 0
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $Builtin.RawPointer
+  %1 = string_literal utf8 ""
+  store %1 to [trivial] %0
+  %3 = address_to_pointer %0 to $Builtin.RawPointer
+  %4 = integer_literal $Builtin.Int64, 200000
+  br bb1(%3, %4)
+
+bb1(%6 : $Builtin.RawPointer, %7 : $Builtin.Int64):
+  %8 = integer_literal $Builtin.Int64, 0
+  %9 = builtin "cmp_eq_Int64"(%7, %8) : $Builtin.Int1
+  cond_br %9, bb3, bb2
+
+bb2:
+  %11 = alloc_stack $Builtin.RawPointer
+  store %6 to [trivial] %11
+  %13 = address_to_pointer %11 to $Builtin.RawPointer
+  dealloc_stack %11
+  %15 = integer_literal $Builtin.Int64, 1
+  %16 = builtin "sub_Int64"(%7, %15) : $Builtin.Int64
+  br bb1(%13, %16)
+
+bb3:
+  dealloc_stack %0
+  %19 = integer_literal $Builtin.Int32, 0
+  return %19
+}
+
+//--- recursion.swift
+// Each call stores a pointer to its own variable into its caller's, until the
+// frames hold too many values; the run then stops, and the frames go, the
+// innermost first, so the outermost variable's block holds a chain of all
+// the others.
+// RECURSION-STATUS: exit status: 1
+// RECURSION: recursion.swift:[[@LINE+5]]:3: error: cannot interpret program: frames hold more than 8000000 values
+// RECURSION-NOT: Stack dump
+func f(_ p: UnsafeMutablePointer<UnsafeMutableRawPointer?>) {
+  var x: UnsafeMutableRawPointer? = nil
+  p.pointee = UnsafeMutableRawPointer(&x)
+  f(&x)
+}
+var root: UnsafeMutableRawPointer? = nil
+f(&root)

@@ -6,6 +6,7 @@
 // RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/unwind.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNWIND
 // RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/ended.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ENDED
 // RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/unstarted.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNSTARTED
+// RUN: not %target-sil-opt -sil-interpreter %t/callee_allocated.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CALLEE-ALLOCATED
 
 // A yield_once coroutine yields once, after a begin_apply, and then returns
 // or, after an abort_apply, unwinds; its token is ended once. A run that
@@ -152,4 +153,33 @@ bb3:
   end_apply %4 as $()
   %8 = integer_literal $Builtin.Int64, 0
   return %8
+}
+
+//--- callee_allocated.sil
+sil_stage canonical
+import Builtin
+
+// A yield_once_2 coroutine allocates its own frame, which the interpreter
+// does not model.
+sil [ossa] @coroutine : $@yield_once_2 @convention(thin) () -> @yields Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  yield %0, resume bb1, unwind bb2
+
+bb1:
+  %2 = tuple ()
+  return %2
+
+bb2:
+  unwind
+}
+
+// CALLEE-ALLOCATED: callee_allocated.sil:[[@LINE+4]]:18: error: cannot interpret program: begin_apply of a coroutine that allocates its own frame (yield_once_2)
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @coroutine : $@yield_once_2 @convention(thin) () -> @yields Builtin.Int64
+  (%1, %2, %3) = begin_apply %0() : $@yield_once_2 @convention(thin) () -> @yields Builtin.Int64
+  end_apply %2 as $()
+  dealloc_stack %3 : $*Builtin.SILToken
+  return %1
 }

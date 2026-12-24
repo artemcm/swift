@@ -694,6 +694,24 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
 
   llvm::cl::ParseCommandLineOptions(argv.size(), argv.data(), "Swift SIL optimizer\n");
 
+  // The interpreter's stop record first: an earlier run's record must not
+  // pass for this run's, which can end before the pass writes one, at an
+  // option refused below or SIL that does not parse, say.
+  if (options.InterpreterStopJSON.getNumOccurrences()) {
+    // A file, and not the input, which the record would replace: "-" would
+    // mean stdout, which the program's output takes.
+    StringRef path = options.InterpreterStopJSON;
+    StringRef input = options.InputFilename;
+    if (path.empty() || path == "-" ||
+        (input != "-" &&
+         (path == input || llvm::sys::fs::equivalent(path, input)))) {
+      llvm::errs() << "error: invalid value '" << path
+                   << "' for -interpret-sil-stop-json\n";
+      exit(-1);
+    }
+    removeInterpreterStopRecord(path);
+  }
+
   if (options.PrintStats)
     llvm::EnableStatistics();
 
@@ -906,20 +924,7 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
       options.InterpreterTraceFunctions.begin(),
       options.InterpreterTraceFunctions.end());
   SILOpts.InterpreterRecentEvents = options.InterpreterRecentEvents;
-  if (options.InterpreterStopJSON.getNumOccurrences()) {
-    // A file: "-" would mean stdout, which the program's output takes.
-    if (options.InterpreterStopJSON.empty() ||
-        options.InterpreterStopJSON == "-") {
-      llvm::errs() << "error: invalid value '" << options.InterpreterStopJSON
-                   << "' for -interpret-sil-stop-json\n";
-      exit(-1);
-    }
-    SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
-    // An earlier run's record must not pass for this run's, which can end
-    // before the pass writes one (the SIL does not parse, say).
-    if (llvm::sys::fs::is_regular_file(SILOpts.InterpreterStopJSONPath))
-      llvm::sys::fs::remove(SILOpts.InterpreterStopJSONPath);
-  }
+  SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
   if (options.InterpreterMaxSteps.getNumOccurrences()) {
     // A positive Int64, as the interpreter counts steps in an Int.
     int64_t steps;

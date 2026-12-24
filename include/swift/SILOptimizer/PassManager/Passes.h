@@ -67,6 +67,11 @@ namespace swift {
   /// Perform SIL Inst Count on M if needed.
   void performSILInstCountIfNeeded(SILModule *M);
 
+  /// Removes a regular file at `path`, the stop record of an earlier run of
+  /// the SIL interpreter (-interpret-sil-stop-json), so that a run that ends
+  /// before the interpreter writes its own record leaves none.
+  void removeInterpreterStopRecord(StringRef path);
+
   /// Identifiers for all passes. Used to procedurally create passes from
   /// lists of passes.
   enum class PassKind {

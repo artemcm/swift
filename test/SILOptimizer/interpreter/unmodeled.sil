@@ -9,6 +9,8 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/float_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FLOAT-OPERAND
 // RUN: %target-sil-opt -sil-interpreter %t/same_type_cast.sil -o /dev/null | %FileCheck %s --check-prefix=SAME-TYPE
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/float_operand.sil 2>/dev/null | %FileCheck %s --check-prefix=STATUS
+// RUN: %target-swift-frontend -emit-module -enable-library-evolution -module-name Resilient -o %t/Resilient.swiftmodule %t/resilient.swift
+// RUN: %{python} %S/Inputs/stop_record.py %t/fields.json %target-sil-opt -sil-verify-none -sil-interpreter -I %t %t/fields.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FIELDS
 
 // The interpreter stops, as a limitation, at an operation it does not model,
 // instead of computing a value compiled code would not: integers wider than
@@ -109,3 +111,32 @@ bb0:
   %6 = struct $Int32 (%4)
   return %6
 }
+
+//--- resilient.swift
+public struct S {
+  public var x: Int32
+  public var y: Int32
+}
+
+//--- fields.sil
+sil_stage canonical
+import Builtin
+import Swift
+import Resilient
+
+// Another module's resilient struct has fields the interpreter does not
+// know, so it cannot project one (which only SIL that is not verified does
+// outside the struct's module).
+// FIELDS: fields.sil:[[@LINE+4]]:8: error: cannot interpret program: struct_element_addr of $*S, whose fields are not known
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $S
+  %1 = struct_element_addr %0 : $*S, #S.x
+  dealloc_stack %0
+  %3 = integer_literal $Builtin.Int32, 0
+  return %3
+}
+
+// FIELDS:      kind: "limitation"
+// FIELDS-NEXT: category: "decoder"
+// FIELDS-NEXT: instruction: "struct_element_addr"

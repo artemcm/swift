@@ -33,8 +33,17 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/IOSandbox.h"
 
 using namespace swift;
+
+void swift::removeInterpreterStopRecord(StringRef path) {
+  // The virtual file system cannot remove a file.
+  auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
+  if (!path.empty() && llvm::sys::fs::is_regular_file(path))
+    llvm::sys::fs::remove(path);
+}
 
 void swift::runSILGenPasses(SILModule &Module, bool VerifySILGen) {
   auto &opts = Module.getOptions();

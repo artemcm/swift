@@ -3,6 +3,8 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/before.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BEFORE
 // RUN: not %target-sil-opt -sil-interpreter %t/initializer.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INITIALIZER
 // RUN: not %target-sil-opt -sil-interpreter %t/word.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WORD
+// RUN: not %target-sil-opt -sil-interpreter %t/word_context.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WORD-CONTEXT
+// RUN: not %target-sil-opt -sil-interpreter %t/word_builtin.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WORD-BUILTIN
 // RUN: not %target-sil-opt -sil-interpreter %t/twice.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TWICE
 // RUN: %{python} %S/Inputs/stop_record.py %t/before.json %target-sil-opt -sil-interpreter %t/before.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BEFORE-RECORD
 // RUN: %{python} %S/Inputs/stop_record.py %t/twice.json %target-sil-opt -sil-interpreter %t/twice.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TWICE-RECORD
@@ -91,4 +93,50 @@ bb0:
   alloc_global @g
   %5 = load [trivial] %1
   return %5
+}
+
+//--- word_context.sil
+sil_stage canonical
+import Builtin
+
+sil_global @token : $Builtin.Word
+sil_global @word : $Builtin.Word
+
+sil [ossa] @initialize : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = tuple ()
+  return %1
+}
+
+// A pointer to @word is the context of onceWithContext, not its token, so
+// @word is no token.
+// WORD-CONTEXT: word_context.sil:[[@LINE+6]]:8: error: cannot interpret program: global @word accessed before it is allocated
+sil [ossa] @main : $@convention(thin) () -> Builtin.Word {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = function_ref @initialize : $@convention(c) (Builtin.RawPointer) -> ()
+  %3 = global_addr @word : $*Builtin.Word
+  %4 = address_to_pointer %3 to $Builtin.RawPointer
+  %5 = builtin "onceWithContext"(%1, %2, %4) : $()
+  %6 = load [trivial] %3
+  return %6
+}
+
+//--- word_builtin.sil
+sil_stage canonical
+import Builtin
+
+sil_global @word : $Builtin.Word
+
+// A pointer to @word is the operand of another builtin, so @word is no
+// token.
+// WORD-BUILTIN: word_builtin.sil:[[@LINE+3]]:8: error: cannot interpret program: global @word accessed before it is allocated
+sil [ossa] @main : $@convention(thin) () -> Builtin.Word {
+bb0:
+  %0 = global_addr @word : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = builtin "ptrtoint_Word"(%1) : $Builtin.Word
+  %3 = load [trivial] %0
+  return %3
 }

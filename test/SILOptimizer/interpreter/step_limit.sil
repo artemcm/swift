@@ -16,6 +16,15 @@
 // RUN: test -s %t/reused.json
 // RUN: not %target-sil-opt -sil-interpreter %t/missing.sil -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
 // RUN: test ! -e %t/reused.json
+// So does one that ends at an option refused before the input is read.
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1000 -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
+// RUN: test -s %t/reused.json
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-trace=everything -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
+// RUN: test ! -e %t/reused.json
+// The path cannot name the input, which the record would replace.
+// RUN: cp %s %t/input.sil
+// RUN: not %target-sil-opt -sil-interpreter %t/input.sil -interpret-sil-stop-json=%t/input.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INPUT
+// RUN: not %target-sil-opt -sil-interpreter %t/input.sil -interpret-sil-max-steps=1000 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INPUT-RUNS
 
 // A loop that never ends stops at the step limit, which counts terminators
 // and calls: the only limit on a run that does not recurse. The loop has an
@@ -23,6 +32,8 @@
 // -interpret-sil-max-steps sets the limit, as a positive Int64.
 
 // NO-STEPS: error: invalid value '' for -interpret-sil-max-steps
+// INPUT: error: invalid value '{{.*}}input.sil' for -interpret-sil-stop-json
+// INPUT-RUNS: input.sil:{{[0-9]+}}:3: error: cannot interpret program: step limit of 1000 reached
 // STDOUT: error: invalid value '-' for -interpret-sil-stop-json
 // NO-PATH: error: invalid value '' for -interpret-sil-stop-json
 

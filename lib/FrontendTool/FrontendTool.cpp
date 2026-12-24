@@ -2329,14 +2329,6 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
   const auto &opts = Invocation.getFrontendOptions();
   const FrontendOptions::ActionType Action = opts.RequestedAction;
 
-  // An earlier run's stop record must not pass for this run's, which can end
-  // before the interpreter writes one (a compile error, say).
-  const std::string &stopRecord =
-      Invocation.getSILOptions().InterpreterStopJSONPath;
-  if (Action == FrontendOptions::ActionType::InterpretSIL &&
-      !stopRecord.empty() && llvm::sys::fs::is_regular_file(stopRecord))
-    llvm::sys::fs::remove(stopRecord);
-
   if (tryReplayCompilerResults(Instance))
     return false;
 
@@ -3155,6 +3147,33 @@ collectSupplementaryOutputPaths(ArrayRef<const char *> Args,
   return paths;
 }
 
+/// Prepares the path of -interpret-sil-stop-json, if the arguments, even
+/// ones refused, set it: refuses an input, which the record would replace,
+/// and removes an earlier run's record, so that a run that ends before the
+/// interpreter writes its own (at an argument refused after the option, a
+/// missing input, or a compile error, say) leaves none. Returns true if it
+/// refuses the path.
+static bool prepareInterpreterStopRecord(const CompilerInvocation &invocation,
+                                         llvm::vfs::FileSystem &fs,
+                                         DiagnosticEngine &diags) {
+  StringRef path = invocation.getSILOptions().InterpreterStopJSONPath;
+  if (path.empty())
+    return false;
+  auto record = fs.status(path);
+  for (const InputFile &input :
+       invocation.getFrontendOptions().InputsAndOutputs.getAllInputs()) {
+    auto status = fs.status(input.getFileName());
+    if (input.getFileName() == path ||
+        (record && status && record->equivalent(*status))) {
+      diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                     "-interpret-sil-stop-json=" + path.str(), path);
+      return true;
+    }
+  }
+  removeInterpreterStopRecord(path);
+  return false;
+}
+
 int swift::performFrontend(ArrayRef<const char *> Args,
                            const char *Argv0, void *MainAddr,
                            FrontendObserver *observer) {
@@ -3228,9 +3247,13 @@ int swift::performFrontend(ArrayRef<const char *> Args,
 
   // Parse arguments.
   SmallVector<std::unique_ptr<llvm::MemoryBuffer>, 4> configurationFileBuffers;
-  if (Invocation.parseArgs(Args, Instance->getDiags(),
+  bool argumentsFailed =
+      Invocation.parseArgs(Args, Instance->getDiags(),
                            &configurationFileBuffers, workingDirectory,
-                           MainExecutablePath, RealFS)) {
+                           MainExecutablePath, RealFS);
+  if (prepareInterpreterStopRecord(Invocation, *RealFS, Instance->getDiags()))
+    argumentsFailed = true;
+  if (argumentsFailed) {
     return finishDiagProcessing(1, /*verifierEnabled*/ false);
   }
 
