@@ -40,6 +40,8 @@ enum Op {
   case aggregate(dst: Slot, fields: [Slot])
   /// `struct_extract` and `tuple_extract`.
   case extract(dst: Slot, source: Slot, field: Int)
+  /// `destructure_struct` and `destructure_tuple`: one result per field.
+  case destructure(results: [Slot], source: Slot)
   case enumValue(dst: Slot, caseIndex: Int, payload: Slot?)
   case uncheckedEnumData(dst: Slot, source: Slot, caseIndex: Int)
   /// `select_enum`: the result for the source's case, or the default.
@@ -467,6 +469,16 @@ struct Decoder {
       return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
     case let i as TupleExtractInst:
       return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
+    case let i as DestructureStructInst:
+      // Destructuring a struct that has a deinit would skip the deinit; the
+      // verifier requires a drop_deinit first, which the interpreter does
+      // not handle yet, so only unverified SIL gets here.
+      if i.struct.type.isValueTypeWithDeinit {
+        return .unsupported("destructuring \(i.struct.type.canonicalType.printedName), which has a deinit, without drop_deinit")
+      }
+      return .destructure(results: try slots(i.results), source: try slot(i.struct))
+    case let i as DestructureTupleInst:
+      return .destructure(results: try slots(i.results), source: try slot(i.tuple))
     case let i as EnumInst:
       return .enumValue(dst: try slot(i), caseIndex: i.caseIndex, payload: try i.payload.map { try slot($0) })
     case let i as UncheckedEnumDataInst:

@@ -305,7 +305,7 @@ public struct Engine<Host: InterpreterHost> {
           continue
         }
         switch op {
-        case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract,
+        case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract, .destructure,
              .enumValue, .uncheckedEnumData, .selectEnum, .builtin, .floatBuiltin, .pointerToWord,
              .wordToPointer, .sameMetatype, .forward:
           preconditionFailure("evaluateValue handles it")
@@ -647,6 +647,14 @@ public struct Engine<Host: InterpreterHost> {
         throw limitation("extract of field \(field) from \(slots[source])")
       }
       slots[dst] = fields[field]
+    case .destructure(let results, let source):
+      guard case .aggregate(let fields) = slots[source], fields.count == results.count else {
+        let n = results.count
+        throw limitation("destructure of \(slots[source]) into \(n) value\(n == 1 ? "" : "s")")
+      }
+      for (result, field) in zip(results, fields) {
+        slots[result] = field
+      }
     case .enumValue(let dst, let caseIndex, let payload):
       slots[dst] = .enumCase(caseIndex, payload.map { slots[$0] })
     case .uncheckedEnumData(let dst, let source, let caseIndex):

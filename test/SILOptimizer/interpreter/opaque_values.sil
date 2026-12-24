@@ -14,6 +14,7 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/read.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=READ
 // RUN: not %target-sil-opt -sil-interpreter %t/write.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WRITE
 // RUN: not %target-sil-opt -sil-interpreter %t/undef.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNDEF
+// RUN: not %target-sil-opt -sil-interpreter %t/destructure.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DESTRUCTURE
 
 // Values the interpreter cannot know stop the run, as a limitation, where
 // an instruction needs what they are. main's arguments are such values (a
@@ -219,4 +220,16 @@ import Builtin
 sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
 bb0:
   return undef : $Builtin.Int64
+}
+
+//--- destructure.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// DESTRUCTURE: destructure.sil:[[@LINE+3]]:8: error: cannot interpret program: destructure of <argument 0 of main> into 1 value{{$}}
+sil [ossa] @main : $@convention(thin) (Int) -> Builtin.Int64 {
+bb0(%0 : $Int):
+  %1 = destructure_struct %0
+  return %1
 }
