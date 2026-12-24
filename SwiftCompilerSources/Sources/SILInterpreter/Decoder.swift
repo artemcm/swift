@@ -132,6 +132,10 @@ enum Op {
   // Calls and control flow
   case condFail(condition: Slot, message: String)
   case apply(dst: Slot, callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap)
+  /// `builtin "once"` and `"onceWithContext"`: the first time the token
+  /// that `token` points to is used, calls `initializer` with `context`
+  /// (`once` passes none), and never again.
+  case once(dst: Slot, token: Slot, initializer: Slot, context: Slot?, site: Instruction)
   /// `try_apply`: like `apply`, but a return continues at `normal` with the
   /// result as its argument, and a throw at `error`.
   case tryApply(callee: Slot, arguments: [Slot], site: Instruction, substitutions: SubstitutionMap,
@@ -220,7 +224,7 @@ extension Op {
   /// or a stop. The trace prints these instructions before they run.
   var leavesInstruction: Bool {
     switch self {
-    case .apply, .tryApply, .beginApply, .endApply, .abortApply, .yield, .unwind,
+    case .apply, .tryApply, .beginApply, .endApply, .abortApply, .yield, .unwind, .once,
          .branch, .condBranch, .switchEnum, .switchEnumAddr, .return, .throw,
          .unreachable, .trap, .condFail, .unsupported, .beginAccess:
       return true
@@ -561,6 +565,13 @@ struct Decoder {
       case .IsSameMetatype:
         guard i.arguments.count == 2 else { return nil }
         return .sameMetatype(dst: try slot(i), lhs: try slot(i.arguments[0]), rhs: try slot(i.arguments[1]))
+      case .Once, .OnceWithContext:
+        // `once(token, initializer)`, and `onceWithContext(token,
+        // initializer, context)`, whose context the initializer takes.
+        let withContext = i.id == .OnceWithContext
+        try Decoder.checkOperandCount(of: i, withContext ? 3 : 2)
+        return .once(dst: try slot(i), token: try slot(i.arguments[0]), initializer: try slot(i.arguments[1]),
+                     context: withContext ? try slot(i.arguments[2]) : nil, site: i)
       case .ErrorInMain:
         return .trap(Shim.errorInMainMessage)
       case .UnexpectedError:

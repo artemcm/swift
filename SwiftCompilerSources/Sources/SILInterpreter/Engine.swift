@@ -13,6 +13,22 @@
 import AST
 public import SIL
 
+/// The values of a once token, the `Builtin.Word` that `builtin "once"`
+/// takes: zero, as native memory starts, until the builtin calls its
+/// initializer; `running` while the initializer runs; and `done`, all ones,
+/// as `dispatch_once` marks a predicate it has run.
+private enum OnceToken {
+  static let notRun: Int64 = 0
+  static let running: Int64 = 1
+  static let done: Int64 = -1
+}
+
+extension TypeProperties {
+  /// Whether the type is `Builtin.Word`, the builtin integer whose width is
+  /// the target's pointer width rather than fixed.
+  var isBuiltinWord: Bool { isBuiltinInteger && !isBuiltinInteger(withFixedWidth: builtinIntegerWidth) }
+}
+
 /// One activation of an interpreted function. Frames live on the engine's
 /// own stack, so interpreted recursion never grows the host stack.
 final class Frame {
@@ -34,6 +50,10 @@ final class Frame {
     case coroutineResumed(resultSlot: Slot)
     /// A coroutine unwound by `abort_apply`: it ends with `unwind`.
     case coroutineAborted
+    /// The initializer `builtin "once"` calls for its token: its return
+    /// marks the token done, and the caller resumes after the builtin, with
+    /// the builtin's result in `resultSlot`.
+    case once(resultSlot: Slot, token: Address)
   }
 
   let code: DecodedFunction
@@ -448,15 +468,38 @@ public struct Engine<Host: InterpreterHost> {
             throw programTrap(message.isEmpty ? "cond_fail" : message)
           }
         case .apply(let dst, let callee, let arguments, let site, let substitutions):
-          if let result = try call(callee, arguments, site: site, substitutions, frame,
-                                   continuation: .call(resultSlot: dst)) {
+          if let result = try call(frame.slots[callee], arguments.map { frame.slots[$0] }, site: site, substitutions,
+                                   frame, continuation: .call(resultSlot: dst)) {
             frame.slots[dst] = result
           } else {
             continue  // The callee's frame runs; the caller resumes after it returns.
           }
+        case .once(let dst, let token, let initializer, let context, let site):
+          let address = try onceToken(frame.slots[token])
+          let state = try onceState(at: address)
+          switch state.signed {
+          case OnceToken.notRun:
+            try setOnceToken(address, to: OnceToken.running, width: state.width, in: frame)
+            flushMemoryEvents()  // The write comes before the call.
+            // `once` leaves the initializer's context undefined.
+            let argument = context.map { frame.slots[$0] } ?? .opaque("context of builtin \"once\"")
+            if try call(frame.slots[initializer], [argument], site: site, SubstitutionMap(), frame,
+                        continuation: .once(resultSlot: dst, token: address)) == nil {
+              continue  // The initializer's frame runs; the caller resumes after it returns.
+            }
+            // A shim ran the initializer.
+            try setOnceToken(address, to: OnceToken.done, width: state.width, in: frame)
+            frame.slots[dst] = .aggregate([])
+          case OnceToken.running:
+            // Natively `swift_once`, which is `dispatch_once` on Darwin,
+            // traps on a token used again while its initializer runs.
+            throw programTrap("builtin \"once\" of a token whose initializer is running")
+          default:
+            frame.slots[dst] = .aggregate([])
+          }
         case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
-          if let result = try call(callee, arguments, site: site, substitutions, frame,
-                                   continuation: .tryCall(normal: normal, error: error)) {
+          if let result = try call(frame.slots[callee], arguments.map { frame.slots[$0] }, site: site, substitutions,
+                                   frame, continuation: .tryCall(normal: normal, error: error)) {
             enter(block: normal, argument: result, in: frame)
           }
           continue
@@ -501,7 +544,7 @@ public struct Engine<Host: InterpreterHost> {
             callee: frame.slots[callee], captured: captured, substitutions: frame.substitute(substitutions),
             site: site, depth: depth, pendingRelease: pendingRelease))
         case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
-          if try call(callee, arguments, site: site, substitutions, frame,
+          if try call(frame.slots[callee], arguments.map { frame.slots[$0] }, site: site, substitutions, frame,
                       continuation: .coroutineStart(yieldSlots: yields, tokenSlot: token)) != nil {
             throw limitation("a shim cannot be a coroutine")
           }
@@ -522,7 +565,7 @@ public struct Engine<Host: InterpreterHost> {
             (yieldSlots, tokenSlot) = (slots, token)
           case .coroutineResumed, .coroutineAborted:
             throw limitation("a coroutine yielded twice")
-          case .entry, .call, .tryCall:
+          case .entry, .call, .tryCall, .once:
             // Only a coroutine `main` gets here: the parser rejects `apply`
             // and `try_apply` of a coroutine.
             throw limitation("a yield in a function that no begin_apply started")
@@ -595,7 +638,7 @@ public struct Engine<Host: InterpreterHost> {
             throw limitation("a coroutine returned without yielding")
           case .coroutineAborted:
             throw limitation("an aborted coroutine returned instead of unwinding")
-          case .entry, .call, .tryCall, .coroutineResumed:
+          case .entry, .call, .tryCall, .coroutineResumed, .once:
             break
           }
           let value = frame.slots[slot]
@@ -611,6 +654,11 @@ public struct Engine<Host: InterpreterHost> {
             caller.index += 1
           case .tryCall(let normal, _):
             try enter(block: normal, argument: value, in: callerFrame())
+          case .once(let resultSlot, let token):
+            let caller = try callerFrame()
+            try setOnceToken(token, to: OnceToken.done, width: try onceState(at: token).width, in: caller)
+            caller.slots[resultSlot] = .aggregate([])
+            caller.index += 1
           case .coroutineStart, .coroutineAborted:
             preconditionFailure("checked before the frame finished")
           }
@@ -954,13 +1002,12 @@ public struct Engine<Host: InterpreterHost> {
   /// the values in `argumentSlots`. Returns the result if a shim answered the
   /// call; returns nil if it pushed a frame, which continues as
   /// `continuation` says.
-  private mutating func call(_ calleeSlot: Slot, _ argumentSlots: [Slot], site: Instruction,
+  private mutating func call(_ callee: InterpValue, _ arguments: [InterpValue], site: Instruction,
                              _ siteSubstitutions: SubstitutionMap, _ caller: Frame,
                              continuation: Frame.Continuation) throws -> InterpValue? {
     try countStep()
-    let callee = caller.slots[calleeSlot]
     let substitutions = caller.substitute(siteSubstitutions)
-    var arguments = argumentSlots.map { caller.slots[$0] }
+    var arguments = arguments
     var target = callee
     var targetSite = site
     var targetSubstitutions = substitutions
@@ -1156,27 +1203,60 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   /// A global's storage: created by `alloc_global`, or from the global's
-  /// static initializer on first access.
+  /// static initializer on first access. A `Builtin.Word` global that
+  /// nothing allocates, a lazy global's once token, starts as zero, as
+  /// native memory does.
   private mutating func storage(of global: GlobalVariable) throws -> MemoryBlock {
     if let block = globals[global] { return block }
-    guard let initializer = Decoder.decodeInitializer(of: global, assertConfiguration: assertConfiguration) else {
+    let value: InterpValue
+    if let initializer = Decoder.decodeInitializer(of: global, assertConfiguration: assertConfiguration) {
+      var slots = [InterpValue](repeating: .uninitialized, count: initializer.slotCount)
+      for op in initializer.ops {
+        if case .unsupported(let what) = op {
+          throw limitation("static initializer of @\(global.name): \(what)")
+        }
+        guard try evaluateValue(op, &slots, in: nil) else {
+          throw limitation("static initializer of @\(global.name): instruction not implemented")
+        }
+      }
+      value = slots[initializer.result]
+    } else if global.type.canonicalType.isBuiltinWord {
+      value = .int(IntValue(signed: OnceToken.notRun, width: global.type.canonicalType.builtinIntegerWidth))
+    } else {
       throw limitation("global @\(global.name) accessed before it is allocated")
     }
-    var slots = [InterpValue](repeating: .uninitialized, count: initializer.slotCount)
-    for op in initializer.ops {
-      if case .unsupported(let what) = op {
-        throw limitation("static initializer of @\(global.name): \(what)")
-      }
-      guard try evaluateValue(op, &slots, in: nil) else {
-        throw limitation("static initializer of @\(global.name): instruction not implemented")
-      }
-    }
-    let block = newBlock(slots[initializer.result], kind: "global @\(global.name)")
+    let block = newBlock(value, kind: "global @\(global.name)")
     if let frame = frames.last {
       traceMemory("alloc #\(block.id) global @\(global.name) = \(Tracer.format(block.value))", in: frame)
     }
     globals[global] = block
     return block
+  }
+
+  /// The address of the token of a `builtin "once"`: a pointer that
+  /// `address_to_pointer` made from the address of a `Builtin.Word`.
+  private func onceToken(_ value: InterpValue) throws -> Address {
+    guard case .rawPointer(let p) = value, p.byteOffset == 0, p.type?.isBuiltinWord == true else {
+      throw limitation("builtin \"once\" of \(value), which is not a pointer to a Builtin.Word")
+    }
+    return p.address
+  }
+
+  /// The value of the once token at `address`, one of `OnceToken`'s.
+  private func onceState(at address: Address) throws -> IntValue {
+    let value = try Memory.read(address)
+    guard case .int(let state) = value,
+          [OnceToken.notRun, OnceToken.running, OnceToken.done].contains(state.signed) else {
+      throw limitation("builtin \"once\" of a token that holds \(value), which no once wrote")
+    }
+    return state
+  }
+
+  /// Writes `state`, one of `OnceToken`'s, to the once token at `address`.
+  private mutating func setOnceToken(_ address: Address, to state: Int64, width: Int, in frame: Frame) throws {
+    let value = InterpValue.int(IntValue(signed: state, width: width))
+    try Memory.write(address, value)
+    traceMemory("write \(Tracer.format(address)) = \(Tracer.format(value))", in: frame)
   }
 
   // MARK: - Helpers

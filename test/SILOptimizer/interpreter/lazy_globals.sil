@@ -1,0 +1,255 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=memory %t/once.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ONCE
+// RUN: %target-sil-opt -sil-interpreter %t/context.sil -o /dev/null | %FileCheck %s --check-prefix=CONTEXT
+// RUN: not %target-sil-opt -sil-interpreter %t/no_context.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NO-CONTEXT
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/reentry.sil > %t/reentry.out 2> %t/reentry.err
+// RUN: %FileCheck %s --check-prefix=REENTRY < %t/reentry.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/reentry.out
+// RUN: not %target-sil-opt -sil-interpreter %t/not_word.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NOT-WORD
+// RUN: not %target-sil-opt -sil-interpreter %t/written.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WRITTEN
+
+// A lazy global's addressor passes its once token, a Builtin.Word global
+// that nothing allocates, to builtin "once", which calls the initializer
+// the first time and never again. The token starts as zero, as native
+// memory does; it holds 1 while the initializer runs, and all ones after,
+// as dispatch_once marks a predicate it has run. A token used again while
+// its initializer runs traps, as swift_once does natively.
+
+// STATUS: exit status: [[TRAP_STATUS]]
+
+//--- once.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global private @token : $Builtin.Word
+sil_global @g : $Int32
+sil_global @calls : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 0
+  %initval = struct $Int32 (%0)
+}
+
+// The initializer counts its calls, and gives @g the value 7.
+sil private [global_init_once_fn] [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = global_addr @calls : $*Int32
+  %2 = load [trivial] %1
+  %3 = struct_extract %2, #Int32._value
+  %4 = integer_literal $Builtin.Int32, 1
+  %5 = builtin "add_Int32"(%3, %4) : $Builtin.Int32
+  %6 = struct $Int32 (%5)
+  store %6 to [trivial] %1
+  alloc_global @g
+  %9 = global_addr @g : $*Int32
+  %10 = integer_literal $Builtin.Int32, 7
+  %11 = struct $Int32 (%10)
+  store %11 to [trivial] %9
+  %13 = tuple ()
+  return %13
+}
+
+sil [global_init] [ossa] @gAddressor : $@convention(thin) () -> Builtin.RawPointer {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  %3 = builtin "once"(%1, %2) : $Builtin.SILToken
+  %4 = global_addr @g : $*Int32 depends_on %3
+  %5 = address_to_pointer %4 to $Builtin.RawPointer
+  return %5
+}
+
+// The token is zero, then 1 while the initializer runs, then all ones; the
+// other two accesses find it done. Three accesses read 7, write 40, and
+// read 40, with one call of the initializer: 40 * 10 + 1.
+// ONCE:      alloc #[[TOKEN:[0-9]+]] global @token = 0
+// ONCE:      builtin "once"
+// ONCE-NEXT: write #[[TOKEN]] = 1{{$}}
+// ONCE-NEXT: call @initG(<context of builtin "once">)
+// ONCE:      return @initG = ()
+// ONCE-NEXT: write #[[TOKEN]] = -1{{$}}
+// ONCE-NOT:  write #[[TOKEN]]
+// ONCE:      sil-interpreter: main returned 401
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
+  %1 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %2 = pointer_to_address %1 to [strict] $*Int32
+  %3 = load [trivial] %2
+  %4 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %5 = pointer_to_address %4 to [strict] $*Int32
+  %6 = integer_literal $Builtin.Int32, 40
+  %7 = struct $Int32 (%6)
+  store %7 to [trivial] %5
+  %9 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %10 = pointer_to_address %9 to [strict] $*Int32
+  %11 = load [trivial] %10
+  %12 = global_addr @calls : $*Int32
+  %13 = load [trivial] %12
+  %14 = struct_extract %11, #Int32._value
+  %15 = integer_literal $Builtin.Int32, 10
+  %16 = builtin "mul_Int32"(%14, %15) : $Builtin.Int32
+  %17 = struct_extract %13, #Int32._value
+  %18 = builtin "add_Int32"(%16, %17) : $Builtin.Int32
+  %19 = struct $Int32 (%18)
+  return %19
+}
+
+//--- context.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global private @token : $Builtin.Word
+sil_global @g : $Int32
+
+// onceWithContext passes its context to the initializer: here a pointer to
+// the value to give @g. (Only once gives a token, which global_addr can
+// depend on; onceWithContext gives ().)
+sil private [global_init_once_fn] [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = pointer_to_address %0 to [strict] $*Int32
+  %2 = load [trivial] %1
+  alloc_global @g
+  %4 = global_addr @g : $*Int32
+  store %2 to [trivial] %4
+  %6 = tuple ()
+  return %6
+}
+
+// CONTEXT: sil-interpreter: main returned 9
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  %1 = integer_literal $Builtin.Int32, 9
+  %2 = struct $Int32 (%1)
+  store %2 to [trivial] %0
+  %4 = address_to_pointer %0 to $Builtin.RawPointer
+  %5 = global_addr @token : $*Builtin.Word
+  %6 = address_to_pointer %5 to $Builtin.RawPointer
+  %7 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  %8 = builtin "onceWithContext"(%6, %7, %4) : $()
+  dealloc_stack %0
+  %10 = global_addr @g : $*Int32
+  %11 = load [trivial] %10
+  return %11
+}
+
+//--- no_context.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global private @token : $Builtin.Word
+
+// once passes no context: an initializer that reads one stops.
+// NO-CONTEXT: no_context.sil:[[@LINE+3]]:8: error: cannot interpret program: pointer_to_address of <context of builtin "once">
+sil private [global_init_once_fn] [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = pointer_to_address %0 to [strict] $*Int32
+  %2 = tuple ()
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  %3 = builtin "once"(%1, %2) : $Builtin.SILToken
+  %4 = integer_literal $Builtin.Int32, 0
+  %5 = struct $Int32 (%4)
+  return %5
+}
+
+//--- reentry.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global private @token : $Builtin.Word
+sil_global @g : $Int32
+
+// The initializer reads the global it initializes, through its addressor.
+sil private [global_init_once_fn] [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
+  %2 = apply %1() : $@convention(thin) () -> Builtin.RawPointer
+  %3 = tuple ()
+  return %3
+}
+
+sil [global_init] [ossa] @gAddressor : $@convention(thin) () -> Builtin.RawPointer {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  // REENTRY: reentry.sil:[[@LINE+1]]:8: error: interpreted program trapped: builtin "once" of a token whose initializer is running
+  %3 = builtin "once"(%1, %2) : $Builtin.SILToken
+  %4 = global_addr @g : $*Int32 depends_on %3
+  %5 = address_to_pointer %4 to $Builtin.RawPointer
+  return %5
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
+  %1 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- not_word.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = tuple ()
+  return %1
+}
+
+// NOT-WORD: not_word.sil:[[@LINE+9]]:8: error: cannot interpret program: builtin "once" of pointer <stack allocation>+0, which is not a pointer to a Builtin.Word
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = struct $Int32 (%1)
+  store %2 to [trivial] %0
+  %4 = address_to_pointer %0 to $Builtin.RawPointer
+  %5 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  %6 = builtin "once"(%4, %5) : $Builtin.SILToken
+  dealloc_stack %0
+  return %2
+}
+
+//--- written.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global private @token : $Builtin.Word
+
+sil [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = tuple ()
+  return %1
+}
+
+// A token that holds a value no once wrote stops.
+// WRITTEN: written.sil:[[@LINE+8]]:8: error: cannot interpret program: builtin "once" of a token that holds 5 : Int{{[0-9]+}}, which no once wrote
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = integer_literal $Builtin.Word, 5
+  store %1 to [trivial] %0
+  %3 = address_to_pointer %0 to $Builtin.RawPointer
+  %4 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  %5 = builtin "once"(%3, %4) : $Builtin.SILToken
+  %6 = integer_literal $Builtin.Int32, 0
+  %7 = struct $Int32 (%6)
+  return %7
+}
