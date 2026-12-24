@@ -1,0 +1,114 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/cases.sil -o /dev/null | %FileCheck %s --check-prefix=CASES
+// RUN: %target-sil-opt -sil-interpreter %t/generic.sil -o /dev/null | %FileCheck %s --check-prefix=GENERIC
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/uninitialized.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNINITIALIZED
+
+// select_enum_addr is select_enum on the enum at the address, read with the
+// checks of any read: the operand given for the case in memory, else the
+// default.
+
+//--- cases.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+enum E {
+  case a
+  case b(Int32)
+  case c
+}
+
+// A matching case gives 1; a case not listed, the default 30; a case with
+// a payload, 100; and with every case listed and no default, b gives 2000.
+// CASES: sil-interpreter: main returned 2131
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $E
+  inject_enum_addr %0, #E.a!enumelt
+  %2 = integer_literal $Builtin.Int32, 1
+  %3 = integer_literal $Builtin.Int32, 0
+  %4 = select_enum_addr %0, case #E.a!enumelt: %2, default %3 : $Builtin.Int32
+  destroy_addr %0
+
+  inject_enum_addr %0, #E.c!enumelt
+  %7 = integer_literal $Builtin.Int32, 10
+  %8 = integer_literal $Builtin.Int32, 20
+  %9 = integer_literal $Builtin.Int32, 30
+  %10 = select_enum_addr %0, case #E.a!enumelt: %7, case #E.b!enumelt: %8, default %9 : $Builtin.Int32
+  destroy_addr %0
+
+  %12 = init_enum_data_addr %0, #E.b!enumelt
+  %13 = integer_literal $Builtin.Int32, 5
+  %14 = struct $Int32 (%13)
+  store %14 to [trivial] %12
+  inject_enum_addr %0, #E.b!enumelt
+  %17 = integer_literal $Builtin.Int32, 100
+  %18 = select_enum_addr %0, case #E.b!enumelt: %17, default %3 : $Builtin.Int32
+
+  %19 = integer_literal $Builtin.Int32, 1000
+  %20 = integer_literal $Builtin.Int32, 2000
+  %21 = integer_literal $Builtin.Int32, 3000
+  %22 = select_enum_addr %0, case #E.a!enumelt: %19, case #E.b!enumelt: %20, case #E.c!enumelt: %21 : $Builtin.Int32
+  destroy_addr %0
+  dealloc_stack %0
+
+  %25 = builtin "add_Int32"(%4, %10) : $Builtin.Int32
+  %26 = builtin "add_Int32"(%25, %18) : $Builtin.Int32
+  %27 = builtin "add_Int32"(%26, %22) : $Builtin.Int32
+  %28 = struct $Int32 (%27)
+  return %28
+}
+
+//--- generic.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// An Optional<T> in memory, in generic code.
+sil [ossa] @isSome : $@convention(thin) <T> (@in_guaranteed Optional<T>) -> Builtin.Int32 {
+bb0(%0 : $*Optional<T>):
+  %1 = integer_literal $Builtin.Int32, 1
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = select_enum_addr %0, case #Optional.some!enumelt: %1, default %2 : $Builtin.Int32
+  return %3
+}
+
+// isSome(some(7)) * 10 + isSome(none)
+// GENERIC: sil-interpreter: main returned 10
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Optional<Int32>
+  %1 = integer_literal $Builtin.Int32, 7
+  %2 = struct $Int32 (%1)
+  %3 = enum $Optional<Int32>, #Optional.some!enumelt, %2
+  store %3 to [trivial] %0
+  %5 = function_ref @isSome : $@convention(thin) <T> (@in_guaranteed Optional<T>) -> Builtin.Int32
+  %6 = apply %5<Int32>(%0) : $@convention(thin) <T> (@in_guaranteed Optional<T>) -> Builtin.Int32
+  %7 = enum $Optional<Int32>, #Optional.none!enumelt
+  store %7 to [trivial] %0
+  %9 = apply %5<Int32>(%0) : $@convention(thin) <T> (@in_guaranteed Optional<T>) -> Builtin.Int32
+  dealloc_stack %0
+  %11 = integer_literal $Builtin.Int32, 10
+  %12 = builtin "mul_Int32"(%6, %11) : $Builtin.Int32
+  %13 = builtin "add_Int32"(%12, %9) : $Builtin.Int32
+  %14 = struct $Int32 (%13)
+  return %14
+}
+
+//--- uninitialized.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// UNINITIALIZED: uninitialized.sil:[[@LINE+6]]:8: error: cannot interpret program: read of uninitialized memory at <stack allocation>
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Optional<Int32>
+  %1 = integer_literal $Builtin.Int32, 1
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = select_enum_addr %0, case #Optional.some!enumelt: %1, default %2 : $Builtin.Int32
+  dealloc_stack %0
+  %5 = struct $Int32 (%3)
+  return %5
+}

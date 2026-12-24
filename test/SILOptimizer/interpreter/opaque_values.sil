@@ -15,6 +15,7 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/write.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WRITE
 // RUN: not %target-sil-opt -sil-interpreter %t/undef.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNDEF
 // RUN: not %target-sil-opt -sil-interpreter %t/destructure.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DESTRUCTURE
+// RUN: not %target-sil-opt -sil-interpreter %t/select_addr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SELECT-ADDR
 
 // Values the interpreter cannot know stop the run, as a limitation, where
 // an instruction needs what they are. main's arguments are such values (a
@@ -232,4 +233,21 @@ sil [ossa] @main : $@convention(thin) (Int) -> Builtin.Int64 {
 bb0(%0 : $Int):
   %1 = destructure_struct %0
   return %1
+}
+
+//--- select_addr.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SELECT-ADDR: select_addr.sil:[[@LINE+7]]:8: error: cannot interpret program: select_enum_addr on <argument 0 of main>
+sil [ossa] @main : $@convention(thin) (Optional<Int>) -> Builtin.Int64 {
+bb0(%0 : $Optional<Int>):
+  %1 = alloc_stack $Optional<Int>
+  store %0 to [trivial] %1
+  %3 = integer_literal $Builtin.Int64, 1
+  %4 = integer_literal $Builtin.Int64, 0
+  %5 = select_enum_addr %1, case #Optional.some!enumelt: %3, default %4 : $Builtin.Int64
+  dealloc_stack %1
+  return %5
 }

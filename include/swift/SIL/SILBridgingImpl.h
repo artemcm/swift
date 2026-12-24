@@ -2034,6 +2034,19 @@ bool BridgedInstruction::SelectEnumInst_hasDefault() const {
   return getAs<swift::SelectEnumInst>()->hasDefault();
 }
 
+SwiftInt BridgedInstruction::SelectEnumAddrInst_getNumCases() const {
+  return getAs<swift::SelectEnumAddrInst>()->getNumCases();
+}
+
+SwiftInt BridgedInstruction::SelectEnumAddrInst_getCaseIndex(SwiftInt idx) const {
+  auto *seInst = getAs<swift::SelectEnumAddrInst>();
+  return seInst->getModule().getCaseIndex(seInst->getCase(idx).first);
+}
+
+bool BridgedInstruction::SelectEnumAddrInst_hasDefault() const {
+  return getAs<swift::SelectEnumAddrInst>()->hasDefault();
+}
+
 SwiftInt BridgedInstruction::SwitchEnumInst_getUniqueCaseForDefault() const {
   auto *seInst = getAs<swift::SwitchEnumInst>();
   if (auto caseDecl = seInst->getUniqueCaseForDefault())

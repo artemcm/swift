@@ -2883,6 +2883,20 @@ final public class SwitchEnumAddrInst : SwitchEnumInstBase {
 }
 
 final public class SelectEnumAddrInst : SingleValueInstruction {
+  public var enumAddress: Operand { operands[0] }
+
+  public var numCases: Int { bridged.SelectEnumAddrInst_getNumCases() }
+
+  /// The enum case index of case `index` of the instruction.
+  public func caseIndex(of index: Int) -> Int { bridged.SelectEnumAddrInst_getCaseIndex(index) }
+
+  /// The result for case `index` of the instruction.
+  public func result(of index: Int) -> Value { operands[1 + index].value }
+
+  /// The result for cases not listed, if any.
+  public var defaultResult: Value? {
+    bridged.SelectEnumAddrInst_hasDefault() ? operands[operands.count - 1].value : nil
+  }
 }
 
 final public class DynamicMethodBranchInst : TermInst {

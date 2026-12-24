@@ -101,6 +101,8 @@ enum Op {
   case globalAddr(dst: Slot, global: GlobalVariable)
   case project(dst: Slot, base: Slot, component: PathComponent)
   case load(dst: Slot, address: Slot, take: Bool)
+  /// `select_enum_addr`: `select_enum` on the enum at the address.
+  case selectEnumAddr(dst: Slot, address: Slot, cases: [Int: Slot], defaultResult: Slot?)
   /// `destroyed`: for a `store [assign]` of a noncopyable type, the type of
   /// the value it destroys, which the engine checks for deinits first.
   case store(source: Slot, address: Slot, destroyed: DeinitCheck?)
@@ -424,6 +426,16 @@ struct Decoder {
     Edge(block: index(of: block), arguments: try slots(operands))
   }
 
+  /// The result of each case of a `select_enum` or `select_enum_addr`, by
+  /// the case's index in its enum.
+  private func selectCases(_ count: Int, caseIndex: (Int) -> Int, result: (Int) -> any Value) throws -> [Int: Slot] {
+    var cases: [Int: Slot] = [:]
+    for index in 0 ..< count {
+      cases[caseIndex(index)] = try slot(result(index))
+    }
+    return cases
+  }
+
   private func decodeOrUnsupported(_ inst: Instruction) -> Op {
     do {
       return try decode(inst) ?? .unsupported("instruction not implemented")
@@ -484,12 +496,13 @@ struct Decoder {
     case let i as UncheckedEnumDataInst:
       return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
     case let i as SelectEnumInst:
-      var cases: [Int: Slot] = [:]
-      for index in 0 ..< i.numCases {
-        cases[i.caseIndex(of: index)] = try slot(i.result(of: index))
-      }
-      return .selectEnum(dst: try slot(i), source: try slot(i.enumOperand.value), cases: cases,
+      return .selectEnum(dst: try slot(i), source: try slot(i.enumOperand.value),
+                         cases: try selectCases(i.numCases, caseIndex: i.caseIndex(of:), result: i.result(of:)),
                          defaultResult: try i.defaultResult.map { try slot($0) })
+    case let i as SelectEnumAddrInst:
+      return .selectEnumAddr(dst: try slot(i), address: try slot(i.enumAddress.value),
+                             cases: try selectCases(i.numCases, caseIndex: i.caseIndex(of:), result: i.result(of:)),
+                             defaultResult: try i.defaultResult.map { try slot($0) })
     case let i as MetatypeInst:
       return .metatype(dst: try slot(i), type: i.type.canonicalType)
     case let i as WitnessMethodInst:

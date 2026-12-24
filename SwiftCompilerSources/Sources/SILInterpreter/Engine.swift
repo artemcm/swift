@@ -377,6 +377,16 @@ public struct Engine<Host: InterpreterHost> {
             try Memory.write(a, .uninitialized)
             traceMemory("take \(Tracer.format(a))", in: frame)
           }
+        case .selectEnumAddr(let dst, let address, let cases, let defaultResult):
+          // Read as switch_enum_addr reads, with the checks of any read.
+          let value = try Memory.read(try toAddress(frame.slots[address]))
+          guard case .enumCase(let caseIndex, _) = value else {
+            throw limitation("select_enum_addr on \(value)")
+          }
+          guard let result = cases[caseIndex] ?? defaultResult else {
+            throw limitation("select_enum_addr has no result for case \(caseIndex)")
+          }
+          frame.slots[dst] = frame.slots[result]
         case .store(let source, let address, let destroyed):
           let a = try toAddress(frame.slots[address])
           try checkDeinits(destroyed, destroying: try Memory.read(a), in: frame)

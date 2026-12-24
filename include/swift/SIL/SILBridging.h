@@ -1010,6 +1010,9 @@ struct BridgedInstruction {
   BRIDGED_INLINE SwiftInt SelectEnumInst_getNumCases() const;
   BRIDGED_INLINE SwiftInt SelectEnumInst_getCaseIndex(SwiftInt idx) const;
   BRIDGED_INLINE bool SelectEnumInst_hasDefault() const;
+  BRIDGED_INLINE SwiftInt SelectEnumAddrInst_getNumCases() const;
+  BRIDGED_INLINE SwiftInt SelectEnumAddrInst_getCaseIndex(SwiftInt idx) const;
+  BRIDGED_INLINE bool SelectEnumAddrInst_hasDefault() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getUniqueCaseForDefault() const;
   BRIDGED_INLINE OptionalBridgedBasicBlock SwitchEnumInst_getSuccessorForDefault() const;
   BRIDGED_INLINE SwiftInt SwitchEnumAddrInst_getNumCases() const;
