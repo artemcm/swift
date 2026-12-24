@@ -582,6 +582,15 @@ public:
 
   unsigned getCaseIndex(EnumElementDecl *enumElement);
 
+  /// The indices getFieldIndex and getCaseIndex return, computed without a
+  /// module's cache: for an instruction that has no function, and so no
+  /// module, such as one in a global's static initializer. A class field's
+  /// index depends on which superclasses \p module sees as resilient, so
+  /// \p module may be null only for a struct field.
+  static unsigned computeFieldIndex(NominalTypeDecl *decl, VarDecl *property,
+                                    ModuleDecl *module);
+  static unsigned computeCaseIndex(EnumElementDecl *enumElement);
+
   /// Called by SILBuilder whenever a new instruction is created and inserted.
   void notifyAddedInstruction(SILInstruction *inst);
 

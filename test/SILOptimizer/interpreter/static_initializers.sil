@@ -2,11 +2,23 @@
 // RUN: split-file --leading-lines %s %t
 // RUN: %target-sil-opt -sil-interpreter %t/values.sil -o /dev/null | %FileCheck %s --check-prefix=VALUES
 // RUN: not %target-sil-opt -sil-interpreter %t/builtin.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BUILTIN
+// RUN: %target-sil-opt -sil-interpreter %t/enums.sil -o /dev/null | %FileCheck %s --check-prefix=ENUMS
+// RUN: %target-sil-opt -sil-interpreter %t/projections.sil -o /dev/null | %FileCheck %s --check-prefix=PROJECTIONS
+// RUN: %target-sil-opt -sil-interpreter %t/forwarding.sil -o /dev/null | %FileCheck %s --check-prefix=FORWARDING
+// RUN: not %target-sil-opt -sil-interpreter %t/string.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STRING
 
 // A global's static initializer is decoded and evaluated like a function
 // body, so it may use any value instruction the interpreter implements; here
 // a float literal and nested structs. A builtin in an initializer stops the
 // run, because its kind comes from a function's module.
+//
+// An instruction of a static initializer has no function, so the indices of
+// enum cases (enum, unchecked_enum_data, select_enum) and of struct fields
+// (struct_extract) are found without one; asking a function's module for
+// them crashed the compiler. Of the instructions that give their operand
+// unchanged, the SIL parser can create only thin_to_thick_function,
+// convert_function, mark_dependence, and unchecked_ownership without a
+// function, so only those are tested here.
 
 //--- values.sil
 sil_stage canonical
@@ -61,4 +73,224 @@ bb0:
   %0 = global_addr @g : $*Int32
   %1 = load [trivial] %0
   return %1
+}
+
+//--- enums.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+enum E {
+  case a
+  case b(Int32)
+}
+
+sil_global @none : $Optional<Int32> = {
+  %initval = enum $Optional<Int32>, #Optional.none!enumelt
+}
+
+sil_global @some : $Optional<Int32> = {
+  %0 = integer_literal $Builtin.Int32, 40
+  %1 = struct $Int32 (%0)
+  %initval = enum $Optional<Int32>, #Optional.some!enumelt, %1
+}
+
+sil_global @payload : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 2
+  %1 = struct $Int32 (%0)
+  %2 = enum $E, #E.b!enumelt, %1
+  %initval = unchecked_enum_data %2, #E.b!enumelt
+}
+
+// .a takes the default.
+sil_global @selected : $Int32 = {
+  %0 = enum $E, #E.a!enumelt
+  %1 = integer_literal $Builtin.Int32, 100
+  %2 = integer_literal $Builtin.Int32, 900
+  %3 = select_enum %0, case #E.b!enumelt: %2, default %1 : $Builtin.Int32
+  %initval = struct $Int32 (%3)
+}
+
+// Every case, and no default.
+sil_global @all : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 5
+  %1 = struct $Int32 (%0)
+  %2 = enum $E, #E.b!enumelt, %1
+  %3 = integer_literal $Builtin.Int32, 1000
+  %4 = integer_literal $Builtin.Int32, 9000
+  %5 = select_enum %2, case #E.a!enumelt: %4, case #E.b!enumelt: %3 : $Builtin.Int32
+  %initval = struct $Int32 (%5)
+}
+
+// none 1 + some 40 + payload 2 + selected 100 + all 1000
+// ENUMS: sil-interpreter: main returned 1143
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @none : $*Optional<Int32>
+  %1 = load [trivial] %0
+  %2 = integer_literal $Builtin.Int32, 1
+  %3 = integer_literal $Builtin.Int32, 50000
+  %4 = select_enum %1, case #Optional.none!enumelt: %2, default %3 : $Builtin.Int32
+  %5 = global_addr @some : $*Optional<Int32>
+  %6 = load [trivial] %5
+  %7 = unchecked_enum_data %6, #Optional.some!enumelt
+  %8 = struct_extract %7, #Int32._value
+  %9 = builtin "add_Int32"(%4, %8) : $Builtin.Int32
+  %10 = global_addr @payload : $*Int32
+  %11 = load [trivial] %10
+  %12 = struct_extract %11, #Int32._value
+  %13 = builtin "add_Int32"(%9, %12) : $Builtin.Int32
+  %14 = global_addr @selected : $*Int32
+  %15 = load [trivial] %14
+  %16 = struct_extract %15, #Int32._value
+  %17 = builtin "add_Int32"(%13, %16) : $Builtin.Int32
+  %18 = global_addr @all : $*Int32
+  %19 = load [trivial] %18
+  %20 = struct_extract %19, #Int32._value
+  %21 = builtin "add_Int32"(%17, %20) : $Builtin.Int32
+  %22 = struct $Int32 (%21)
+  return %22
+}
+
+//--- projections.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Pair {
+  var x: Int32
+  var y: Int32
+}
+
+sil_global @field : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 3
+  %1 = struct $Int32 (%0)
+  %2 = integer_literal $Builtin.Int32, 4
+  %3 = struct $Int32 (%2)
+  %4 = struct $Pair (%1, %3)
+  %initval = struct_extract %4, #Pair.y
+}
+
+sil_global @element : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 10
+  %1 = struct $Int32 (%0)
+  %2 = integer_literal $Builtin.Int32, 20
+  %3 = struct $Int32 (%2)
+  %4 = tuple (%1, %3)
+  %initval = tuple_extract %4, 1
+}
+
+// field 4 * 100 + element 20
+// PROJECTIONS: sil-interpreter: main returned 420
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @field : $*Int32
+  %1 = load [trivial] %0
+  %2 = struct_extract %1, #Int32._value
+  %3 = integer_literal $Builtin.Int32, 100
+  %4 = builtin "mul_Int32"(%2, %3) : $Builtin.Int32
+  %5 = global_addr @element : $*Int32
+  %6 = load [trivial] %5
+  %7 = struct_extract %6, #Int32._value
+  %8 = builtin "add_Int32"(%4, %7) : $Builtin.Int32
+  %9 = struct $Int32 (%8)
+  return %9
+}
+
+//--- forwarding.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @seven : $@convention(thin) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = struct $Int32 (%0)
+  return %1
+}
+
+sil_global @thin : $@convention(thin) () -> Int32 = {
+  %initval = function_ref @seven : $@convention(thin) () -> Int32
+}
+
+sil_global @thick : $@callee_guaranteed () -> Int32 = {
+  %0 = function_ref @seven : $@convention(thin) () -> Int32
+  %1 = thin_to_thick_function %0 to $@callee_guaranteed () -> Int32
+  %initval = convert_function %1 to $@callee_guaranteed () -> Int32
+}
+
+sil_global @dependent : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 30
+  %1 = struct $Int32 (%0)
+  %initval = mark_dependence %1 on %0
+}
+
+sil_global @unchecked : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 4
+  %1 = struct $Int32 (%0)
+  %initval = unchecked_ownership %1
+}
+
+// thin 7 + thick 7 * 10 + dependent 30 * 100 + unchecked 4 * 10000
+// FORWARDING: sil-interpreter: main returned 43077
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @thin : $*@convention(thin) () -> Int32
+  %1 = load [trivial] %0
+  %2 = apply %1() : $@convention(thin) () -> Int32
+  %3 = struct_extract %2, #Int32._value
+  %4 = global_addr @thick : $*@callee_guaranteed () -> Int32
+  %5 = load [copy] %4
+  %6 = apply %5() : $@callee_guaranteed () -> Int32
+  destroy_value %5
+  %8 = struct_extract %6, #Int32._value
+  %9 = integer_literal $Builtin.Int32, 10
+  %10 = builtin "mul_Int32"(%8, %9) : $Builtin.Int32
+  %11 = builtin "add_Int32"(%3, %10) : $Builtin.Int32
+  %12 = global_addr @dependent : $*Int32
+  %13 = load [trivial] %12
+  %14 = struct_extract %13, #Int32._value
+  %15 = integer_literal $Builtin.Int32, 100
+  %16 = builtin "mul_Int32"(%14, %15) : $Builtin.Int32
+  %17 = builtin "add_Int32"(%11, %16) : $Builtin.Int32
+  %18 = global_addr @unchecked : $*Int32
+  %19 = load [trivial] %18
+  %20 = struct_extract %19, #Int32._value
+  %21 = integer_literal $Builtin.Int32, 10000
+  %22 = builtin "mul_Int32"(%20, %21) : $Builtin.Int32
+  %23 = builtin "add_Int32"(%17, %22) : $Builtin.Int32
+  %24 = struct $Int32 (%23)
+  return %24
+}
+
+//--- string.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+
+sil_global @s : $Builtin.RawPointer = {
+  %initval = string_literal utf8 "hi"
+}
+
+// The literal's bytes, read back as the prefix of an assertion failure.
+// STRING: error: interpreted program trapped: hi{{$}}
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = global_addr @s : $*Builtin.RawPointer
+  %1 = load [trivial] %0
+  %2 = builtin "ptrtoint_Word"(%1) : $Builtin.Word
+  %3 = integer_literal $Builtin.Word, 2
+  %4 = integer_literal $Builtin.Int8, 2
+  %5 = struct $StaticString (%2, %3, %4)
+  %6 = integer_literal $Builtin.Word, 0
+  %7 = struct $StaticString (%2, %6, %4)
+  %8 = integer_literal $Builtin.Int64, 1
+  %9 = struct $UInt (%8)
+  %10 = integer_literal $Builtin.Int32, 0
+  %11 = struct $UInt32 (%10)
+  %12 = function_ref @$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+  %13 = apply %12(%5, %7, %7, %9, %11) : $@convention(thin) (StaticString, StaticString, StaticString, UInt, UInt32) -> Never
+  unreachable
 }

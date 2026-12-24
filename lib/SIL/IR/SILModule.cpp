@@ -909,21 +909,26 @@ unsigned SILModule::getFieldIndex(NominalTypeDecl *decl, VarDecl *field) {
   if (iter != fieldIndices.end())
     return iter->second;
 
+  unsigned index = computeFieldIndex(decl, field, getSwiftModule());
+  fieldIndices[{decl, field}] = index;
+  return index;
+}
+
+unsigned SILModule::computeFieldIndex(NominalTypeDecl *decl, VarDecl *field,
+                                      ModuleDecl *module) {
   unsigned index = 0;
   if (auto *classDecl = dyn_cast<ClassDecl>(decl)) {
+    ASSERT(module && "a class field's index depends on the module");
     for (auto *superDecl = classDecl->getSuperclassDecl(); superDecl != nullptr;
          superDecl = superDecl->getSuperclassDecl()) {
-      if (!superDecl->isResilient(getSwiftModule(),
-                                  ResilienceExpansion::Maximal)) {
+      if (!superDecl->isResilient(module, ResilienceExpansion::Maximal)) {
         index += superDecl->getStoredProperties().size();
       }
     }
   }
   for (VarDecl *property : decl->getStoredProperties()) {
-    if (field == property) {
-      fieldIndices[{decl, field}] = index;
+    if (field == property)
       return index;
-    }
     ++index;
   }
   llvm_unreachable("The field decl for a struct_extract, struct_element_addr, "
@@ -936,12 +941,16 @@ unsigned SILModule::getCaseIndex(EnumElementDecl *enumElement) {
   if (iter != enumCaseIndices.end())
     return iter->second;
 
+  unsigned idx = computeCaseIndex(enumElement);
+  enumCaseIndices[enumElement] = idx;
+  return idx;
+}
+
+unsigned SILModule::computeCaseIndex(EnumElementDecl *enumElement) {
   unsigned idx = 0;
   for (EnumElementDecl *e : enumElement->getParentEnum()->getAllElements()) {
-    if (e == enumElement) {
-      enumCaseIndices[enumElement] = idx;
+    if (e == enumElement)
       return idx;
-    }
     ++idx;
   }
   ASSERT(false && "enum element not found in enum decl, broken AST?");

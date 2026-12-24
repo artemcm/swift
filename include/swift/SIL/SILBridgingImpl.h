@@ -2022,7 +2022,12 @@ SwiftInt BridgedInstruction::SelectEnumInst_getNumCases() const {
 
 SwiftInt BridgedInstruction::SelectEnumInst_getCaseIndex(SwiftInt idx) const {
   auto *seInst = getAs<swift::SelectEnumInst>();
-  return seInst->getModule().getCaseIndex(seInst->getCase(idx).first);
+  swift::EnumElementDecl *element = seInst->getCase(idx).first;
+  // A select_enum of a global's static initializer has no function, and so
+  // no module.
+  if (!seInst->getFunction())
+    return swift::SILModule::computeCaseIndex(element);
+  return seInst->getModule().getCaseIndex(element);
 }
 
 bool BridgedInstruction::SelectEnumInst_hasDefault() const {

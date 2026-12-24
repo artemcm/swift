@@ -1877,12 +1877,19 @@ bool SILInstruction::isMetaInstruction() const {
   llvm_unreachable("Instruction not handled in isMetaInstruction()!");
 }
 
+// An instruction of a global's static initializer has no function, and so no
+// module whose cache it could use; it computes the index each time.
+
 unsigned SILInstruction::getCachedFieldIndex(NominalTypeDecl *decl,
                                              VarDecl *property) {
+  if (!getFunction())
+    return SILModule::computeFieldIndex(decl, property, /*module=*/nullptr);
   return getModule().getFieldIndex(decl, property);
 }
 
 unsigned SILInstruction::getCachedCaseIndex(EnumElementDecl *enumElement) {
+  if (!getFunction())
+    return SILModule::computeCaseIndex(enumElement);
   return getModule().getCaseIndex(enumElement);
 }
 
