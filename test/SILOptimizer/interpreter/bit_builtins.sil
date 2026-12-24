@@ -1,0 +1,623 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/counts.sil -o /dev/null > %t/counts.out
+// RUN: %{python} %S/Inputs/bit_builtins.py > %t/counts.expected
+// RUN: diff %t/counts.expected %t/counts.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/ctlz_poison.sil > %t/ctlz_poison.out 2> %t/ctlz_poison.err
+// RUN: %FileCheck %s --check-prefix=CTLZ-POISON < %t/ctlz_poison.err
+// RUN: %FileCheck %s --check-prefix=STATUS < %t/ctlz_poison.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/cttz_poison.sil > %t/cttz_poison.out 2> %t/cttz_poison.err
+// RUN: %FileCheck %s --check-prefix=CTTZ-POISON < %t/cttz_poison.err
+// RUN: %FileCheck %s --check-prefix=STATUS < %t/cttz_poison.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/negative.sil > %t/negative.out 2> %t/negative.err
+// RUN: %FileCheck %s --check-prefix=NEGATIVE < %t/negative.err
+// RUN: %FileCheck %s --check-prefix=STATUS < %t/negative.out
+// RUN: not %target-sil-opt -sil-interpreter %t/bswap8.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BSWAP8
+
+// The bit builtins: int_ctpop, int_ctlz, int_cttz, int_bswap, and
+// assumeNonNegative. counts.sil prints each builtin's result for every
+// 8-bit input and for edge values at 16, 32, and 64 bits, and
+// Inputs/bit_builtins.py computes what it must print with Python's
+// unbounded integers. Where LLVM leaves the result undefined (a zero count
+// of 0 with is_zero_poison set, assumeNonNegative of a negative value),
+// which native code does not trap at, the run stops with exit status 1. The
+// operands of those cases are parameters, so the mandatory pipeline cannot
+// fold them. LLVM's bswap takes only a multiple of 16 bits.
+
+// STATUS: exit status: 1
+
+//--- counts.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// putchar of a character code.
+sil [ossa] @out : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%c : $Builtin.Int64):
+  %c32 = builtin "trunc_Int64_Int32"(%c) : $Builtin.Int32
+  %char = struct $Int32 (%c32)
+  %putchar = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %0 = apply %putchar(%char) : $@convention(c) (Int32) -> Int32
+  %1 = tuple ()
+  return %1
+}
+
+// Prints the low `n` nibbles of `v` in hex, and then a space.
+sil [ossa] @hex : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> () {
+bb0(%v : $Builtin.Int64, %n : $Builtin.Int64):
+  %out = function_ref @out : $@convention(thin) (Builtin.Int64) -> ()
+  br bb1(%n)
+
+bb1(%i : $Builtin.Int64):
+  %zero = integer_literal $Builtin.Int64, 0
+  %done = builtin "cmp_eq_Int64"(%i, %zero) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %one = integer_literal $Builtin.Int64, 1
+  %next = builtin "sub_Int64"(%i, %one) : $Builtin.Int64
+  %four = integer_literal $Builtin.Int64, 4
+  %shift = builtin "mul_Int64"(%next, %four) : $Builtin.Int64
+  %shifted = builtin "lshr_Int64"(%v, %shift) : $Builtin.Int64
+  %fifteen = integer_literal $Builtin.Int64, 15
+  %digit = builtin "and_Int64"(%shifted, %fifteen) : $Builtin.Int64
+  %nine = integer_literal $Builtin.Int64, 9
+  %isLetter = builtin "cmp_ugt_Int64"(%digit, %nine) : $Builtin.Int1
+  %letter = builtin "zext_Int1_Int64"(%isLetter) : $Builtin.Int64
+  %gap = integer_literal $Builtin.Int64, 39
+  %skip = builtin "mul_Int64"(%letter, %gap) : $Builtin.Int64
+  %zeroChar = integer_literal $Builtin.Int64, 48
+  %char = builtin "add_Int64"(%digit, %zeroChar) : $Builtin.Int64
+  %code = builtin "add_Int64"(%char, %skip) : $Builtin.Int64
+  %0 = apply %out(%code) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb1(%next)
+
+bb3:
+  %space = integer_literal $Builtin.Int64, 32
+  %1 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = tuple ()
+  return %2
+}
+
+// One line for x at 8 bits (Inputs/bit_builtins.py).
+sil [ossa] @check8 : $@convention(thin) (Builtin.Int8) -> () {
+bb0(%x : $Builtin.Int8):
+  %hex = function_ref @hex : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %out = function_ref @out : $@convention(thin) (Builtin.Int64) -> ()
+  %two = integer_literal $Builtin.Int64, 2
+  %nibbles = integer_literal $Builtin.Int64, 2
+  %width = integer_literal $Builtin.Int64, 8
+  %0 = apply %hex(%width, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %x64 = builtin "zext_Int8_Int64"(%x) : $Builtin.Int64
+  %x_shown = apply %hex(%x64, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %false = integer_literal $Builtin.Int1, 0
+  %pop = builtin "int_ctpop_Int8"(%x) : $Builtin.Int8
+  %pop64 = builtin "zext_Int8_Int64"(%pop) : $Builtin.Int64
+  %pop_shown = apply %hex(%pop64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %lz = builtin "int_ctlz_Int8"(%x, %false) : $Builtin.Int8
+  %lz64 = builtin "zext_Int8_Int64"(%lz) : $Builtin.Int64
+  %lz_shown = apply %hex(%lz64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tz = builtin "int_cttz_Int8"(%x, %false) : $Builtin.Int8
+  %tz64 = builtin "zext_Int8_Int64"(%tz) : $Builtin.Int64
+  %tz_shown = apply %hex(%tz64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %zero = integer_literal $Builtin.Int8, 0
+  %isZero = builtin "cmp_eq_Int8"(%x, %zero) : $Builtin.Int1
+  cond_br %isZero, bb2, bb1
+
+bb1:
+  %true = integer_literal $Builtin.Int1, -1
+  %lzp = builtin "int_ctlz_Int8"(%x, %true) : $Builtin.Int8
+  %lzp64 = builtin "zext_Int8_Int64"(%lzp) : $Builtin.Int64
+  %lzp_shown = apply %hex(%lzp64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tzp = builtin "int_cttz_Int8"(%x, %true) : $Builtin.Int8
+  %tzp64 = builtin "zext_Int8_Int64"(%tzp) : $Builtin.Int64
+  %tzp_shown = apply %hex(%tzp64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  br bb3
+
+bb2:
+  %dash = integer_literal $Builtin.Int64, 45
+  %space = integer_literal $Builtin.Int64, 32
+  %1 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb3
+
+bb3:
+  %newline = integer_literal $Builtin.Int64, 10
+  %5 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %6 = tuple ()
+  return %6
+}
+
+// One line for x at 16 bits (Inputs/bit_builtins.py).
+sil [ossa] @check16 : $@convention(thin) (Builtin.Int16) -> () {
+bb0(%x : $Builtin.Int16):
+  %hex = function_ref @hex : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %out = function_ref @out : $@convention(thin) (Builtin.Int64) -> ()
+  %two = integer_literal $Builtin.Int64, 2
+  %nibbles = integer_literal $Builtin.Int64, 4
+  %width = integer_literal $Builtin.Int64, 16
+  %0 = apply %hex(%width, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %x64 = builtin "zext_Int16_Int64"(%x) : $Builtin.Int64
+  %x_shown = apply %hex(%x64, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %false = integer_literal $Builtin.Int1, 0
+  %pop = builtin "int_ctpop_Int16"(%x) : $Builtin.Int16
+  %pop64 = builtin "zext_Int16_Int64"(%pop) : $Builtin.Int64
+  %pop_shown = apply %hex(%pop64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %lz = builtin "int_ctlz_Int16"(%x, %false) : $Builtin.Int16
+  %lz64 = builtin "zext_Int16_Int64"(%lz) : $Builtin.Int64
+  %lz_shown = apply %hex(%lz64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tz = builtin "int_cttz_Int16"(%x, %false) : $Builtin.Int16
+  %tz64 = builtin "zext_Int16_Int64"(%tz) : $Builtin.Int64
+  %tz_shown = apply %hex(%tz64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %zero = integer_literal $Builtin.Int16, 0
+  %isZero = builtin "cmp_eq_Int16"(%x, %zero) : $Builtin.Int1
+  cond_br %isZero, bb2, bb1
+
+bb1:
+  %true = integer_literal $Builtin.Int1, -1
+  %lzp = builtin "int_ctlz_Int16"(%x, %true) : $Builtin.Int16
+  %lzp64 = builtin "zext_Int16_Int64"(%lzp) : $Builtin.Int64
+  %lzp_shown = apply %hex(%lzp64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tzp = builtin "int_cttz_Int16"(%x, %true) : $Builtin.Int16
+  %tzp64 = builtin "zext_Int16_Int64"(%tzp) : $Builtin.Int64
+  %tzp_shown = apply %hex(%tzp64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  br bb3
+
+bb2:
+  %dash = integer_literal $Builtin.Int64, 45
+  %space = integer_literal $Builtin.Int64, 32
+  %1 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb3
+
+bb3:
+  %bs = builtin "int_bswap_Int16"(%x) : $Builtin.Int16
+  %bs64 = builtin "zext_Int16_Int64"(%bs) : $Builtin.Int64
+  %bs_shown = apply %hex(%bs64, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %newline = integer_literal $Builtin.Int64, 10
+  %5 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %6 = tuple ()
+  return %6
+}
+
+// One line for x at 32 bits (Inputs/bit_builtins.py).
+sil [ossa] @check32 : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%x : $Builtin.Int32):
+  %hex = function_ref @hex : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %out = function_ref @out : $@convention(thin) (Builtin.Int64) -> ()
+  %two = integer_literal $Builtin.Int64, 2
+  %nibbles = integer_literal $Builtin.Int64, 8
+  %width = integer_literal $Builtin.Int64, 32
+  %0 = apply %hex(%width, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %x64 = builtin "zext_Int32_Int64"(%x) : $Builtin.Int64
+  %x_shown = apply %hex(%x64, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %false = integer_literal $Builtin.Int1, 0
+  %pop = builtin "int_ctpop_Int32"(%x) : $Builtin.Int32
+  %pop64 = builtin "zext_Int32_Int64"(%pop) : $Builtin.Int64
+  %pop_shown = apply %hex(%pop64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %lz = builtin "int_ctlz_Int32"(%x, %false) : $Builtin.Int32
+  %lz64 = builtin "zext_Int32_Int64"(%lz) : $Builtin.Int64
+  %lz_shown = apply %hex(%lz64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tz = builtin "int_cttz_Int32"(%x, %false) : $Builtin.Int32
+  %tz64 = builtin "zext_Int32_Int64"(%tz) : $Builtin.Int64
+  %tz_shown = apply %hex(%tz64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %zero = integer_literal $Builtin.Int32, 0
+  %isZero = builtin "cmp_eq_Int32"(%x, %zero) : $Builtin.Int1
+  cond_br %isZero, bb2, bb1
+
+bb1:
+  %true = integer_literal $Builtin.Int1, -1
+  %lzp = builtin "int_ctlz_Int32"(%x, %true) : $Builtin.Int32
+  %lzp64 = builtin "zext_Int32_Int64"(%lzp) : $Builtin.Int64
+  %lzp_shown = apply %hex(%lzp64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tzp = builtin "int_cttz_Int32"(%x, %true) : $Builtin.Int32
+  %tzp64 = builtin "zext_Int32_Int64"(%tzp) : $Builtin.Int64
+  %tzp_shown = apply %hex(%tzp64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  br bb3
+
+bb2:
+  %dash = integer_literal $Builtin.Int64, 45
+  %space = integer_literal $Builtin.Int64, 32
+  %1 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb3
+
+bb3:
+  %bs = builtin "int_bswap_Int32"(%x) : $Builtin.Int32
+  %bs64 = builtin "zext_Int32_Int64"(%bs) : $Builtin.Int64
+  %bs_shown = apply %hex(%bs64, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %newline = integer_literal $Builtin.Int64, 10
+  %5 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %6 = tuple ()
+  return %6
+}
+
+// One line for x at 64 bits (Inputs/bit_builtins.py).
+sil [ossa] @check64 : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%x : $Builtin.Int64):
+  %hex = function_ref @hex : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %out = function_ref @out : $@convention(thin) (Builtin.Int64) -> ()
+  %two = integer_literal $Builtin.Int64, 2
+  %nibbles = integer_literal $Builtin.Int64, 16
+  %width = integer_literal $Builtin.Int64, 64
+  %0 = apply %hex(%width, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %x_shown = apply %hex(%x, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %false = integer_literal $Builtin.Int1, 0
+  %pop = builtin "int_ctpop_Int64"(%x) : $Builtin.Int64
+  %pop_shown = apply %hex(%pop, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %lz = builtin "int_ctlz_Int64"(%x, %false) : $Builtin.Int64
+  %lz_shown = apply %hex(%lz, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tz = builtin "int_cttz_Int64"(%x, %false) : $Builtin.Int64
+  %tz_shown = apply %hex(%tz, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %zero = integer_literal $Builtin.Int64, 0
+  %isZero = builtin "cmp_eq_Int64"(%x, %zero) : $Builtin.Int1
+  cond_br %isZero, bb2, bb1
+
+bb1:
+  %true = integer_literal $Builtin.Int1, -1
+  %lzp = builtin "int_ctlz_Int64"(%x, %true) : $Builtin.Int64
+  %lzp_shown = apply %hex(%lzp, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %tzp = builtin "int_cttz_Int64"(%x, %true) : $Builtin.Int64
+  %tzp_shown = apply %hex(%tzp, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  br bb3
+
+bb2:
+  %dash = integer_literal $Builtin.Int64, 45
+  %space = integer_literal $Builtin.Int64, 32
+  %1 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %out(%dash) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb3
+
+bb3:
+  %bs = builtin "int_bswap_Int64"(%x) : $Builtin.Int64
+  %bs_shown = apply %hex(%bs, %nibbles) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %newline = integer_literal $Builtin.Int64, 10
+  %5 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %6 = tuple ()
+  return %6
+}
+
+// At 16 bits: for each bit k, 1 << k, (1 << k) - 1, and ~(1 << k); then all
+// ones and the low bits of 0x0123456789abcdef.
+sil [ossa] @edges16 : $@convention(thin) () -> () {
+bb0:
+  %start = integer_literal $Builtin.Int64, 0
+  br bb1(%start)
+
+bb1(%k : $Builtin.Int64):
+  %width = integer_literal $Builtin.Int64, 16
+  %done = builtin "cmp_eq_Int64"(%k, %width) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %check = function_ref @check16 : $@convention(thin) (Builtin.Int16) -> ()
+  %one = integer_literal $Builtin.Int64, 1
+  %bit = builtin "shl_Int64"(%one, %k) : $Builtin.Int64
+  %below = builtin "sub_Int64"(%bit, %one) : $Builtin.Int64
+  %ones = integer_literal $Builtin.Int64, -1
+  %others = builtin "xor_Int64"(%bit, %ones) : $Builtin.Int64
+  %bit16 = builtin "trunc_Int64_Int16"(%bit) : $Builtin.Int16
+  %bit_checked = apply %check(%bit16) : $@convention(thin) (Builtin.Int16) -> ()
+  %below16 = builtin "trunc_Int64_Int16"(%below) : $Builtin.Int16
+  %below_checked = apply %check(%below16) : $@convention(thin) (Builtin.Int16) -> ()
+  %others16 = builtin "trunc_Int64_Int16"(%others) : $Builtin.Int16
+  %others_checked = apply %check(%others16) : $@convention(thin) (Builtin.Int16) -> ()
+  %next = builtin "add_Int64"(%k, %one) : $Builtin.Int64
+  br bb1(%next)
+
+bb3:
+  %check2 = function_ref @check16 : $@convention(thin) (Builtin.Int16) -> ()
+  %all = integer_literal $Builtin.Int64, -1
+  %bytes = integer_literal $Builtin.Int64, 81985529216486895
+  %all16 = builtin "trunc_Int64_Int16"(%all) : $Builtin.Int16
+  %all_checked = apply %check2(%all16) : $@convention(thin) (Builtin.Int16) -> ()
+  %bytes16 = builtin "trunc_Int64_Int16"(%bytes) : $Builtin.Int16
+  %bytes_checked = apply %check2(%bytes16) : $@convention(thin) (Builtin.Int16) -> ()
+  %0 = tuple ()
+  return %0
+}
+
+// At 32 bits: for each bit k, 1 << k, (1 << k) - 1, and ~(1 << k); then all
+// ones and the low bits of 0x0123456789abcdef.
+sil [ossa] @edges32 : $@convention(thin) () -> () {
+bb0:
+  %start = integer_literal $Builtin.Int64, 0
+  br bb1(%start)
+
+bb1(%k : $Builtin.Int64):
+  %width = integer_literal $Builtin.Int64, 32
+  %done = builtin "cmp_eq_Int64"(%k, %width) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %check = function_ref @check32 : $@convention(thin) (Builtin.Int32) -> ()
+  %one = integer_literal $Builtin.Int64, 1
+  %bit = builtin "shl_Int64"(%one, %k) : $Builtin.Int64
+  %below = builtin "sub_Int64"(%bit, %one) : $Builtin.Int64
+  %ones = integer_literal $Builtin.Int64, -1
+  %others = builtin "xor_Int64"(%bit, %ones) : $Builtin.Int64
+  %bit32 = builtin "trunc_Int64_Int32"(%bit) : $Builtin.Int32
+  %bit_checked = apply %check(%bit32) : $@convention(thin) (Builtin.Int32) -> ()
+  %below32 = builtin "trunc_Int64_Int32"(%below) : $Builtin.Int32
+  %below_checked = apply %check(%below32) : $@convention(thin) (Builtin.Int32) -> ()
+  %others32 = builtin "trunc_Int64_Int32"(%others) : $Builtin.Int32
+  %others_checked = apply %check(%others32) : $@convention(thin) (Builtin.Int32) -> ()
+  %next = builtin "add_Int64"(%k, %one) : $Builtin.Int64
+  br bb1(%next)
+
+bb3:
+  %check2 = function_ref @check32 : $@convention(thin) (Builtin.Int32) -> ()
+  %all = integer_literal $Builtin.Int64, -1
+  %bytes = integer_literal $Builtin.Int64, 81985529216486895
+  %all32 = builtin "trunc_Int64_Int32"(%all) : $Builtin.Int32
+  %all_checked = apply %check2(%all32) : $@convention(thin) (Builtin.Int32) -> ()
+  %bytes32 = builtin "trunc_Int64_Int32"(%bytes) : $Builtin.Int32
+  %bytes_checked = apply %check2(%bytes32) : $@convention(thin) (Builtin.Int32) -> ()
+  %0 = tuple ()
+  return %0
+}
+
+// At 64 bits: for each bit k, 1 << k, (1 << k) - 1, and ~(1 << k); then all
+// ones and the low bits of 0x0123456789abcdef.
+sil [ossa] @edges64 : $@convention(thin) () -> () {
+bb0:
+  %start = integer_literal $Builtin.Int64, 0
+  br bb1(%start)
+
+bb1(%k : $Builtin.Int64):
+  %width = integer_literal $Builtin.Int64, 64
+  %done = builtin "cmp_eq_Int64"(%k, %width) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %check = function_ref @check64 : $@convention(thin) (Builtin.Int64) -> ()
+  %one = integer_literal $Builtin.Int64, 1
+  %bit = builtin "shl_Int64"(%one, %k) : $Builtin.Int64
+  %below = builtin "sub_Int64"(%bit, %one) : $Builtin.Int64
+  %ones = integer_literal $Builtin.Int64, -1
+  %others = builtin "xor_Int64"(%bit, %ones) : $Builtin.Int64
+  %bit_checked = apply %check(%bit) : $@convention(thin) (Builtin.Int64) -> ()
+  %below_checked = apply %check(%below) : $@convention(thin) (Builtin.Int64) -> ()
+  %others_checked = apply %check(%others) : $@convention(thin) (Builtin.Int64) -> ()
+  %next = builtin "add_Int64"(%k, %one) : $Builtin.Int64
+  br bb1(%next)
+
+bb3:
+  %check2 = function_ref @check64 : $@convention(thin) (Builtin.Int64) -> ()
+  %all = integer_literal $Builtin.Int64, -1
+  %bytes = integer_literal $Builtin.Int64, 81985529216486895
+  %all_checked = apply %check2(%all) : $@convention(thin) (Builtin.Int64) -> ()
+  %bytes_checked = apply %check2(%bytes) : $@convention(thin) (Builtin.Int64) -> ()
+  %0 = tuple ()
+  return %0
+}
+
+// assumeNonNegative gives back its operand: 0, 1, and the largest value
+// at 8, 32, and 64 bits (the standard library's Int is a Builtin.Int64).
+sil [ossa] @nonNegative : $@convention(thin) () -> () {
+bb0:
+  %hex = function_ref @hex : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %out = function_ref @out : $@convention(thin) (Builtin.Int64) -> ()
+  %n = integer_literal $Builtin.Int64, 110
+  %space = integer_literal $Builtin.Int64, 32
+  %newline = integer_literal $Builtin.Int64, 10
+  %two = integer_literal $Builtin.Int64, 2
+  %width8 = integer_literal $Builtin.Int64, 8
+  %nibbles8 = integer_literal $Builtin.Int64, 2
+  %o1 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s1 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w1 = apply %hex(%width8, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v1 = integer_literal $Builtin.Int8, 0
+  %v1_64 = builtin "zext_Int8_Int64"(%v1) : $Builtin.Int64
+  %x1 = apply %hex(%v1_64, %nibbles8) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r1 = builtin "assumeNonNegative_Int8"(%v1) : $Builtin.Int8
+  %r1_64 = builtin "zext_Int8_Int64"(%r1) : $Builtin.Int64
+  %y1 = apply %hex(%r1_64, %nibbles8) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e1 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %o2 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s2 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w2 = apply %hex(%width8, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v2 = integer_literal $Builtin.Int8, 1
+  %v2_64 = builtin "zext_Int8_Int64"(%v2) : $Builtin.Int64
+  %x2 = apply %hex(%v2_64, %nibbles8) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r2 = builtin "assumeNonNegative_Int8"(%v2) : $Builtin.Int8
+  %r2_64 = builtin "zext_Int8_Int64"(%r2) : $Builtin.Int64
+  %y2 = apply %hex(%r2_64, %nibbles8) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e2 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %o3 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s3 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w3 = apply %hex(%width8, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v3 = integer_literal $Builtin.Int8, 127
+  %v3_64 = builtin "zext_Int8_Int64"(%v3) : $Builtin.Int64
+  %x3 = apply %hex(%v3_64, %nibbles8) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r3 = builtin "assumeNonNegative_Int8"(%v3) : $Builtin.Int8
+  %r3_64 = builtin "zext_Int8_Int64"(%r3) : $Builtin.Int64
+  %y3 = apply %hex(%r3_64, %nibbles8) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e3 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %width32 = integer_literal $Builtin.Int64, 32
+  %nibbles32 = integer_literal $Builtin.Int64, 8
+  %o4 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s4 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w4 = apply %hex(%width32, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v4 = integer_literal $Builtin.Int32, 0
+  %v4_64 = builtin "zext_Int32_Int64"(%v4) : $Builtin.Int64
+  %x4 = apply %hex(%v4_64, %nibbles32) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r4 = builtin "assumeNonNegative_Int32"(%v4) : $Builtin.Int32
+  %r4_64 = builtin "zext_Int32_Int64"(%r4) : $Builtin.Int64
+  %y4 = apply %hex(%r4_64, %nibbles32) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e4 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %o5 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s5 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w5 = apply %hex(%width32, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v5 = integer_literal $Builtin.Int32, 1
+  %v5_64 = builtin "zext_Int32_Int64"(%v5) : $Builtin.Int64
+  %x5 = apply %hex(%v5_64, %nibbles32) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r5 = builtin "assumeNonNegative_Int32"(%v5) : $Builtin.Int32
+  %r5_64 = builtin "zext_Int32_Int64"(%r5) : $Builtin.Int64
+  %y5 = apply %hex(%r5_64, %nibbles32) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e5 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %o6 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s6 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w6 = apply %hex(%width32, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v6 = integer_literal $Builtin.Int32, 2147483647
+  %v6_64 = builtin "zext_Int32_Int64"(%v6) : $Builtin.Int64
+  %x6 = apply %hex(%v6_64, %nibbles32) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r6 = builtin "assumeNonNegative_Int32"(%v6) : $Builtin.Int32
+  %r6_64 = builtin "zext_Int32_Int64"(%r6) : $Builtin.Int64
+  %y6 = apply %hex(%r6_64, %nibbles32) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e6 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %width64 = integer_literal $Builtin.Int64, 64
+  %nibbles64 = integer_literal $Builtin.Int64, 16
+  %o7 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s7 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w7 = apply %hex(%width64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v7 = integer_literal $Builtin.Int64, 0
+  %x7 = apply %hex(%v7, %nibbles64) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r7 = builtin "assumeNonNegative_Int64"(%v7) : $Builtin.Int64
+  %y7 = apply %hex(%r7, %nibbles64) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e7 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %o8 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s8 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w8 = apply %hex(%width64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v8 = integer_literal $Builtin.Int64, 1
+  %x8 = apply %hex(%v8, %nibbles64) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r8 = builtin "assumeNonNegative_Int64"(%v8) : $Builtin.Int64
+  %y8 = apply %hex(%r8, %nibbles64) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e8 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %o9 = apply %out(%n) : $@convention(thin) (Builtin.Int64) -> ()
+  %s9 = apply %out(%space) : $@convention(thin) (Builtin.Int64) -> ()
+  %w9 = apply %hex(%width64, %two) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %v9 = integer_literal $Builtin.Int64, 9223372036854775807
+  %x9 = apply %hex(%v9, %nibbles64) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %r9 = builtin "assumeNonNegative_Int64"(%v9) : $Builtin.Int64
+  %y9 = apply %hex(%r9, %nibbles64) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %e9 = apply %out(%newline) : $@convention(thin) (Builtin.Int64) -> ()
+  %0 = tuple ()
+  return %0
+}
+
+// Every 8-bit input, then the edge values at 16, 32, and 64 bits, then
+// assumeNonNegative.
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %start = integer_literal $Builtin.Int64, 0
+  br bb1(%start)
+
+bb1(%x : $Builtin.Int64):
+  %end = integer_literal $Builtin.Int64, 256
+  %done = builtin "cmp_eq_Int64"(%x, %end) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %x8 = builtin "trunc_Int64_Int8"(%x) : $Builtin.Int8
+  %check8 = function_ref @check8 : $@convention(thin) (Builtin.Int8) -> ()
+  %0 = apply %check8(%x8) : $@convention(thin) (Builtin.Int8) -> ()
+  %one = integer_literal $Builtin.Int64, 1
+  %next = builtin "add_Int64"(%x, %one) : $Builtin.Int64
+  br bb1(%next)
+
+bb3:
+  %edges16 = function_ref @edges16 : $@convention(thin) () -> ()
+  %1 = apply %edges16() : $@convention(thin) () -> ()
+  %edges32 = function_ref @edges32 : $@convention(thin) () -> ()
+  %2 = apply %edges32() : $@convention(thin) () -> ()
+  %edges64 = function_ref @edges64 : $@convention(thin) () -> ()
+  %3 = apply %edges64() : $@convention(thin) () -> ()
+  %nonNegative = function_ref @nonNegative : $@convention(thin) () -> ()
+  %4 = apply %nonNegative() : $@convention(thin) () -> ()
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
+
+//--- ctlz_poison.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @leadingZeros : $@convention(thin) (Builtin.Int32) -> Builtin.Int32 {
+bb0(%0 : $Builtin.Int32):
+  %1 = integer_literal $Builtin.Int1, -1
+  // CTLZ-POISON: ctlz_poison.sil:[[@LINE+1]]:8: error: cannot interpret program: int_ctlz of 0 with is_zero_poison set: the result is undefined
+  %2 = builtin "int_ctlz_Int32"(%0, %1) : $Builtin.Int32
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = function_ref @leadingZeros : $@convention(thin) (Builtin.Int32) -> Builtin.Int32
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int32) -> Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- cttz_poison.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @trailingZeros : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %1 = integer_literal $Builtin.Int1, -1
+  // CTTZ-POISON: cttz_poison.sil:[[@LINE+1]]:8: error: cannot interpret program: int_cttz of 0 with is_zero_poison set: the result is undefined
+  %2 = builtin "int_cttz_Int64"(%0, %1) : $Builtin.Int64
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  %1 = function_ref @trailingZeros : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %3 = builtin "trunc_Int64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- negative.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @assume : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  // NEGATIVE: negative.sil:[[@LINE+1]]:8: error: cannot interpret program: assumeNonNegative of -5: the result is undefined
+  %1 = builtin "assumeNonNegative_Int64"(%0) : $Builtin.Int64
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, -5
+  %1 = function_ref @assume : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %3 = builtin "trunc_Int64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- bswap8.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int8, 1
+  // BSWAP8: bswap8.sil:[[@LINE+1]]:8: error: cannot interpret program: int_bswap of 8 bits, which LLVM allows only for a multiple of 16
+  %1 = builtin "int_bswap_Int8"(%0) : $Builtin.Int8
+  %2 = builtin "zext_Int8_Int32"(%1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}

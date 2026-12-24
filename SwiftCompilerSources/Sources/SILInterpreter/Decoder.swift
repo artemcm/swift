@@ -191,6 +191,7 @@ enum BuiltinOp {
   enum Binary { case add, sub, mul, sdiv, udiv, srem, urem, and, or, xor, shl, lshr, ashr }
   enum Overflow { case sadd, uadd, ssub, usub, smul, umul }
   enum Compare { case eq, ne, slt, sle, sgt, sge, ult, ule, ugt, uge }
+  enum BitCount { case population, leadingZeros, trailingZeros }
 
   case binary(Binary)
   /// Returns `(result, overflowed)`.
@@ -205,14 +206,24 @@ enum BuiltinOp {
   /// `int_expect`: returns its first argument.
   case expect
   case assertConfiguration(Int)
+  /// `int_ctpop`, `int_ctlz`, and `int_cttz`: the number of bits set, of
+  /// leading zeros, or of trailing zeros, at the operand's width. The zero
+  /// counts' second operand says whether a zero operand is poison.
+  case bitCount(BitCount)
+  /// `int_bswap`: the operand's bytes in reverse order.
+  case byteSwap
+  /// `assumeNonNegative`: returns its operand, which is not negative.
+  case assumeNonNegative
 
   /// The number of operands the builtin takes. (The overflow builtins'
   /// third says whether to check for overflow; the interpreter always does.)
   var operandCount: Int {
     switch self {
-    case .binary, .compare, .expect: return 2
+    case .binary, .compare, .expect, .bitCount(.leadingZeros), .bitCount(.trailingZeros): return 2
     case .overflow: return 3
-    case .truncate, .zeroExtend, .signExtend, .checkedTruncate: return 1
+    case .truncate, .zeroExtend, .signExtend, .checkedTruncate, .bitCount(.population), .byteSwap,
+         .assumeNonNegative:
+      return 1
     case .assertConfiguration: return 0
     }
   }
@@ -589,6 +600,12 @@ struct Decoder {
       }
       guard let op = builtinOp(i) else {
         return .unsupported("builtin not implemented")
+      }
+      if case .byteSwap = op {
+        let width = i.type.canonicalType.builtinIntegerWidth
+        if width % 16 != 0 {
+          return .unsupported("int_bswap of \(width) bits, which LLVM allows only for a multiple of 16")
+        }
       }
       try Decoder.checkOperandCount(of: i, op.operandCount)
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
@@ -976,7 +993,17 @@ struct Decoder {
       return .checkedTruncate(sourceSigned: sourceSigned, resultSigned: resultSigned, width: width)
     case .Expect: return .expect
     case .AssertConf: return .assertConfiguration(assertConfiguration)
-    default: return nil
+    case .AssumeNonNegative: return resultWidth > 0 ? .assumeNonNegative : nil
+    default:
+      // An LLVM intrinsic has no builtin kind, so it is matched by name,
+      // which ends with its type: `int_ctpop_Int16`.
+      guard resultWidth > 0 else { return nil }
+      let name = i.name.string
+      for (prefix, op) in [("int_ctpop_", BuiltinOp.bitCount(.population)), ("int_ctlz_", .bitCount(.leadingZeros)),
+                           ("int_cttz_", .bitCount(.trailingZeros)), ("int_bswap_", .byteSwap)] {
+        if name.hasPrefix(prefix) { return op }
+      }
+      return nil
     }
   }
 }
