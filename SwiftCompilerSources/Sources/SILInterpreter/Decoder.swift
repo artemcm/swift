@@ -106,6 +106,10 @@ enum Op {
   /// `destroyed`: for a `store [assign]` of a noncopyable type, the type of
   /// the value it destroys, which the engine checks for deinits first.
   case store(source: Slot, address: Slot, destroyed: DeinitCheck?)
+  /// `store_borrow`: writes the value at the address, an `alloc_stack`, and
+  /// gives the address. The copy in memory stays its source's, so nothing
+  /// destroys it: `end_borrow` does nothing, and `dealloc_stack` follows.
+  case storeBorrow(dst: Slot, source: Slot, address: Slot)
   /// `destroyed`: as for `store`, for a `copy_addr` that assigns rather than
   /// initializes its destination.
   case copyAddr(source: Slot, destination: Slot, take: Bool, destroyed: DeinitCheck?)
@@ -626,6 +630,9 @@ struct Decoder {
     case let i as StoreInst:
       return .store(source: try slot(i.sourceOperand.value), address: try slot(i.destinationOperand.value),
                     destroyed: i.storeOwnership == .assign ? Decoder.deinitCheck(i.source.type) : nil)
+    case let i as StoreBorrowInst:
+      return .storeBorrow(dst: try slot(i), source: try slot(i.sourceOperand.value),
+                          address: try slot(i.destinationOperand.value))
     case let i as CopyAddrInst:
       return .copyAddr(source: try slot(i.sourceOperand.value), destination: try slot(i.destinationOperand.value),
                        take: i.isTakeOfSource,

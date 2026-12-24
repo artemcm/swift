@@ -392,6 +392,11 @@ public struct Engine<Host: InterpreterHost> {
           try checkDeinits(destroyed, destroying: try Memory.read(a), in: frame)
           try Memory.write(a, frame.slots[source])
           traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
+        case .storeBorrow(let dst, let source, let address):
+          let a = try toAddress(frame.slots[address])
+          try Memory.write(a, frame.slots[source])
+          traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
+          frame.slots[dst] = frame.slots[address]
         case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
