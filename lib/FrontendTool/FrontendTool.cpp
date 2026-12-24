@@ -2329,6 +2329,14 @@ static bool performCompile(CompilerInstance &Instance, int &ReturnValue,
   const auto &opts = Invocation.getFrontendOptions();
   const FrontendOptions::ActionType Action = opts.RequestedAction;
 
+  // An earlier run's stop record must not pass for this run's, which can end
+  // before the interpreter writes one (a compile error, say).
+  const std::string &stopRecord =
+      Invocation.getSILOptions().InterpreterStopJSONPath;
+  if (Action == FrontendOptions::ActionType::InterpretSIL &&
+      !stopRecord.empty() && llvm::sys::fs::is_regular_file(stopRecord))
+    llvm::sys::fs::remove(stopRecord);
+
   if (tryReplayCompilerResults(Instance))
     return false;
 

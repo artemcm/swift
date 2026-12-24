@@ -85,6 +85,17 @@ final class Frame {
     substitutions.isEmpty ? type : type.subst(with: substitutions)
   }
 
+  /// `type`, the type of a SIL value, in this activation, as a lowered type.
+  /// A substitution's replacement is a formal type (`Int.Type`, not
+  /// `@thick Int.Type`), so the result is lowered again, as memory of an
+  /// archetype's type holds it (maximally abstracted); lowering leaves a
+  /// lowered type as it is.
+  func substituteLowered(_ type: CanonicalType) -> CanonicalType {
+    substitutions.isEmpty
+      ? type
+      : type.subst(with: substitutions).loweredType(in: code.function, maximallyAbstracted: true).canonicalType
+  }
+
   /// `map`, whose replacements may mention the function's archetypes, in
   /// this activation.
   func substitute(_ map: SubstitutionMap) -> SubstitutionMap {
@@ -405,9 +416,9 @@ public struct Engine<Host: InterpreterHost> {
           frame.slots[dst] = frame.slots[source]
         case .addressToPointer(let dst, let address, let type):
           let a = try toAddress(frame.slots[address])
-          frame.slots[dst] = .rawPointer(Pointer(address: a, byteOffset: 0, type: frame.substitute(type)))
+          frame.slots[dst] = .rawPointer(Pointer(address: a, byteOffset: 0, type: frame.substituteLowered(type)))
         case .pointerToAddress(let dst, let pointer, let type):
-          let concrete = frame.substitute(type)
+          let concrete = frame.substituteLowered(type)
           guard case .rawPointer(let p) = frame.slots[pointer] else {
             throw limitation("pointer_to_address of \(frame.slots[pointer])")
           }
@@ -446,11 +457,18 @@ public struct Engine<Host: InterpreterHost> {
           }
         case .allocGlobal(let global, let cxxCheck):
           try checkCxxValues(cxxCheck, in: frame)
+          // Its storage could come from an earlier `alloc_global`, a static
+          // initializer, or a once token's zero; SIL leaves another
+          // `alloc_global` then undefined, and addresses of the old storage
+          // would outlive it.
+          guard globals[global] == nil else {
+            throw limitation("alloc_global of @\(global.name), which already has storage", category: .memory)
+          }
           let block = newBlock(kind: "global @\(global.name)")
           traceMemory("alloc #\(block.id) global @\(global.name)", in: frame)
           globals[global] = block
-        case .globalAddr(let dst, let global):
-          frame.slots[dst] = .address(Address(try storage(of: global)))
+        case .globalAddr(let dst, let global, let onceToken):
+          frame.slots[dst] = .address(Address(try storage(of: global, onceToken: onceToken)))
         case .project(let dst, let base, let component):
           frame.slots[dst] = .address(try toAddress(frame.slots[base]).appending(component))
         case .load(let dst, let address, let take):
@@ -1046,10 +1064,11 @@ public struct Engine<Host: InterpreterHost> {
 
   // MARK: - Calls
 
-  /// Counts a step and calls the callee in slot `calleeSlot` of `caller` with
-  /// the values in `argumentSlots`. Returns the result if a shim answered the
-  /// call; returns nil if it pushed a frame, which continues as
-  /// `continuation` says.
+  /// Counts a step and calls `callee` with `arguments`, for the instruction
+  /// `site` in `caller` (`builtin "once"` passes values of its own, not
+  /// read from slots). Returns the result if a shim answered the call;
+  /// returns nil if it pushed a frame, which continues as `continuation`
+  /// says.
   private mutating func call(_ callee: InterpValue, _ arguments: [InterpValue], site: Instruction,
                              _ siteSubstitutions: SubstitutionMap, _ caller: Frame,
                              continuation: Frame.Continuation) throws -> InterpValue? {
@@ -1169,11 +1188,13 @@ public struct Engine<Host: InterpreterHost> {
     traceBlockEntry(frame)
   }
 
+  /// Counts a step, or stops if the run has taken `limits.steps`; a step
+  /// refused is not counted, so `stepCount` is the limit at that stop.
   private mutating func countStep() throws {
-    steps += 1
-    if steps > limits.steps {
+    guard steps < limits.steps else {
       throw limitation("step limit of \(limits.steps) reached", category: .limit)
     }
+    steps += 1
   }
 
   /// The frame that continues after the innermost one returned, threw,
@@ -1251,10 +1272,10 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   /// A global's storage: created by `alloc_global`, or from the global's
-  /// static initializer on first access. A `Builtin.Word` global that
-  /// nothing allocates, a lazy global's once token, starts as zero, as
-  /// native memory does.
-  private mutating func storage(of global: GlobalVariable) throws -> MemoryBlock {
+  /// static initializer on first access. A lazy global's once token
+  /// (`onceToken`, which the decoder decides), which nothing allocates,
+  /// starts as zero, as native memory does.
+  private mutating func storage(of global: GlobalVariable, onceToken: Bool = false) throws -> MemoryBlock {
     if let block = globals[global] { return block }
     let value: InterpValue
     if let initializer = Decoder.decodeInitializer(of: global, assertConfiguration: assertConfiguration) {
@@ -1270,7 +1291,7 @@ public struct Engine<Host: InterpreterHost> {
         }
       }
       value = slots[initializer.result]
-    } else if global.type.canonicalType.isBuiltinWord {
+    } else if onceToken {
       value = .int(IntValue(signed: OnceToken.notRun, width: global.type.canonicalType.builtinIntegerWidth))
     } else {
       throw limitation("global @\(global.name) accessed before it is allocated", category: .memory)

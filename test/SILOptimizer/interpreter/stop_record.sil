@@ -20,6 +20,8 @@
 // RUN: %FileCheck %s --check-prefix=OPAQUE < %t/opaque.out
 // RUN: %{python} %S/Inputs/stop_record.py %t/no_main.json %target-sil-opt -sil-interpreter %t/no_main.sil -o /dev/null > %t/no_main.out 2>&1
 // RUN: %FileCheck %s --check-prefix=NO-MAIN < %t/no_main.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/lowered.json %target-sil-opt -sil-interpreter %t/lowered.sil -o /dev/null > %t/lowered.out 2>&1
+// RUN: %FileCheck %s --check-prefix=LOWERED < %t/lowered.out
 // RUN: %{python} %S/Inputs/stop_record.py %t/declared.json %target-sil-opt -sil-interpreter %t/declared.sil -o /dev/null > %t/declared.out 2>&1
 // RUN: %FileCheck %s --check-prefix=DECLARED < %t/declared.out
 
@@ -35,13 +37,14 @@ sil_stage canonical
 import Builtin
 import Swift
 
-// A message with quotes, a backslash, a newline, a tab, and a control
-// character, which JSON escapes.
+// A message with quotes, a backslash, a newline, a carriage return, a tab,
+// and control characters with one and two hexadecimal digits, which JSON
+// escapes, and a letter outside ASCII, which it does not.
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int1, -1
   // ESCAPES: escapes.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: interpreted program trapped: a "quoted" back\slash,
-  cond_fail %0, "a \"quoted\" back\\slash,\nnew line,\ttab and \u{1}"
+  cond_fail %0, "a \"quoted\" back\\slash,\nnew line,\r return,\ttab, \u{1} and \u{1b}, caf\u{e9}"
   %2 = integer_literal $Builtin.Int32, 0
   %3 = struct $Int32 (%2)
   return %3
@@ -54,7 +57,7 @@ bb0:
 // ESCAPES-NEXT: builtin: null
 // ESCAPES-NEXT: function: "main"
 // ESCAPES-NEXT: location: {"file": "escapes.sil", "line": [[LINE]], "column": [[COLUMN]]}
-// ESCAPES-NEXT: message: "a \"quoted\" back\\slash,\nnew line,\ttab and \u0001"
+// ESCAPES-NEXT: message: "a \"quoted\" back\\slash,\nnew line,\r return,\ttab, \u0001 and \u001b, caf\u00e9"
 // ESCAPES-NEXT: status: [[TRAP_STATUS]]
 // ESCAPES-NEXT: steps: 0
 
@@ -316,3 +319,26 @@ sil @main : $@convention(c) () -> Int32
 // DECLARED-NEXT: message: "@main is declared in this module but defined elsewhere"
 // DECLARED-NEXT: status: null
 // DECLARED-NEXT: steps: 0
+
+//--- lowered.sil
+sil_stage canonical
+import Builtin
+
+// A stop before the entry point has a frame is the entry point's.
+sil @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  return %0
+}
+
+// LOWERED:      error: cannot interpret program: function @main is not in OSSA; the interpreter runs SIL before ownership lowering
+// LOWERED:      exit status: 1
+// LOWERED-NEXT: kind: "limitation"
+// LOWERED-NEXT: category: "decoder"
+// LOWERED-NEXT: instruction: null
+// LOWERED-NEXT: builtin: null
+// LOWERED-NEXT: function: "main"
+// LOWERED-NEXT: location: null
+// LOWERED-NEXT: message: "function @main is not in OSSA; the interpreter runs SIL before ownership lowering"
+// LOWERED-NEXT: status: null
+// LOWERED-NEXT: steps: 0

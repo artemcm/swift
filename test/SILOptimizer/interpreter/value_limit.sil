@@ -1,4 +1,6 @@
 // RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+// RUN: %empty-directory(%t)
+// RUN: %{python} %S/Inputs/stop_record.py %t/record.json %target-sil-opt -sil-interpreter -interpret-sil-recent=0 %s -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RECORD
 
 // Frames have a slot for every value of their function, so deep recursion in
 // a function with many values takes memory long before the frame limit. The
@@ -6,6 +8,8 @@
 // after about 190,000 frames, well short of the frame limit of 500,000.
 
 // CHECK:     error: cannot interpret program: frames hold more than 8000000 values
+// RECORD:      kind: "limitation"
+// RECORD-NEXT: category: "limit"
 // CHECK-COUNT-8: note: in @deep
 // CHECK:     note: ... {{[0-9]+}} more frames
 // CHECK:     note: in @deep

@@ -106,7 +106,9 @@ enum Op {
   case deallocStack(address: Slot)
   /// `cxxCheck`: as for `allocStack`.
   case allocGlobal(GlobalVariable, cxxCheck: CanonicalType?)
-  case globalAddr(dst: Slot, global: GlobalVariable)
+  /// `onceToken`: whether the global is a lazy global's once token
+  /// (`isOnceToken`), whose storage starts as zero.
+  case globalAddr(dst: Slot, global: GlobalVariable, onceToken: Bool)
   case project(dst: Slot, base: Slot, component: PathComponent)
   case load(dst: Slot, address: Slot, take: Bool)
   /// `select_enum_addr`: `select_enum` on the enum at the address.
@@ -547,7 +549,8 @@ struct Decoder {
       }
       switch i.id {
       case .GetEnumTag:
-        guard let source = i.arguments.first else { return nil }
+        try Decoder.checkOperandCount(of: i, 1)
+        let source = i.arguments[0]
         let type = i.substitutionMap.replacementTypes.first?.canonical ?? source.type.canonicalType
         return .enumTag(dst: try slot(i), source: try slot(source), type: type)
       case .TargetOSVersionAtLeast, .TargetVariantOSVersionAtLeast, .TargetOSVersionOrVariantOSVersionAtLeast:
@@ -569,13 +572,13 @@ struct Decoder {
         return .layout(dst: try slot(i), query: query, type: type.canonical,
                        width: i.type.canonicalType.builtinIntegerWidth)
       case .PtrToInt:
-        guard let source = i.arguments.first else { return nil }
-        return .pointerToWord(dst: try slot(i), source: try slot(source))
+        try Decoder.checkOperandCount(of: i, 1)
+        return .pointerToWord(dst: try slot(i), source: try slot(i.arguments[0]))
       case .IntToPtr:
-        guard let source = i.arguments.first else { return nil }
-        return .wordToPointer(dst: try slot(i), source: try slot(source))
+        try Decoder.checkOperandCount(of: i, 1)
+        return .wordToPointer(dst: try slot(i), source: try slot(i.arguments[0]))
       case .IsSameMetatype:
-        guard i.arguments.count == 2 else { return nil }
+        try Decoder.checkOperandCount(of: i, 2)
         return .sameMetatype(dst: try slot(i), lhs: try slot(i.arguments[0]), rhs: try slot(i.arguments[1]))
       case .Once, .OnceWithContext:
         // `once(token, initializer)`, and `onceWithContext(token,
@@ -648,7 +651,7 @@ struct Decoder {
     case let i as AllocGlobalInst:
       return .allocGlobal(i.global, cxxCheck: cxxCheck(i.global.type))
     case let i as GlobalAddrInst:
-      return .globalAddr(dst: try slot(i), global: i.global)
+      return .globalAddr(dst: try slot(i), global: i.global, onceToken: Decoder.isOnceToken(i))
     case let i as StructElementAddrInst:
       guard let function,
             let count = i.operand.value.type.getNominalFields(in: function)?.count else { return nil }
@@ -848,6 +851,24 @@ struct Decoder {
 
   /// The SIL parser and verifier accept a builtin with any number of
   /// operands, and the interpreter's builtins read the ones they take.
+  /// Whether `globalAddr` is the address of a lazy global's once token: a
+  /// `Builtin.Word` global whose address `address_to_pointer` turns into
+  /// the token of a `builtin "once"` or `"onceWithContext"`, as a lazy
+  /// global's addressor does. Only a token starts as zero without an
+  /// `alloc_global`; any other global read before one stops.
+  private static func isOnceToken(_ globalAddr: GlobalAddrInst) -> Bool {
+    guard globalAddr.global.type.canonicalType.isBuiltinWord else { return false }
+    return globalAddr.uses.contains { use in
+      guard let pointer = use.instruction as? AddressToPointerInst else { return false }
+      return pointer.uses.contains { use in
+        guard let once = use.instruction as? BuiltinInst, once.id == .Once || once.id == .OnceWithContext else {
+          return false
+        }
+        return use.index == 0
+      }
+    }
+  }
+
   private static func checkOperandCount(of i: BuiltinInst, _ count: Int) throws {
     let n = i.arguments.count
     guard n == count else {

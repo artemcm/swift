@@ -2,12 +2,28 @@
 // RUN: split-file --leading-lines %s %t
 // RUN: not %target-sil-opt -sil-interpreter %t/before.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BEFORE
 // RUN: not %target-sil-opt -sil-interpreter %t/initializer.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INITIALIZER
+// RUN: not %target-sil-opt -sil-interpreter %t/word.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WORD
+// RUN: not %target-sil-opt -sil-interpreter %t/twice.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TWICE
+// RUN: %{python} %S/Inputs/stop_record.py %t/before.json %target-sil-opt -sil-interpreter %t/before.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BEFORE-RECORD
+// RUN: %{python} %S/Inputs/stop_record.py %t/twice.json %target-sil-opt -sil-interpreter %t/twice.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TWICE-RECORD
 
 // A global's storage comes from alloc_global, or from its static
 // initializer on first access. A global with neither stops the run where
 // it is accessed, and so does a static initializer with an instruction the
 // interpreter evaluates only in a function (here global_addr, the address
 // of another global). Each program is valid SIL.
+//
+// Only a lazy global's once token, a Builtin.Word whose address
+// address_to_pointer makes the token of a builtin "once", starts as zero
+// without an alloc_global (lazy_globals.sil); any other Builtin.Word global
+// read first stops. And an alloc_global of a global that already has
+// storage stops, since SIL leaves it undefined and the addresses of the
+// storage it would replace live on.
+//
+// BEFORE-RECORD: kind: "limitation"
+// BEFORE-RECORD-NEXT: category: "memory"
+// TWICE-RECORD: kind: "limitation"
+// TWICE-RECORD-NEXT: category: "memory"
 
 //--- before.sil
 sil_stage canonical
@@ -43,4 +59,36 @@ bb0:
   %1 = load [trivial] %0
   %2 = integer_literal $Builtin.Int64, 0
   return %2
+}
+
+//--- word.sil
+sil_stage canonical
+import Builtin
+
+sil_global @counter : $Builtin.Word
+
+// WORD: word.sil:[[@LINE+3]]:8: error: cannot interpret program: global @counter accessed before it is allocated
+sil [ossa] @main : $@convention(thin) () -> Builtin.Word {
+bb0:
+  %0 = global_addr @counter : $*Builtin.Word
+  %1 = load [trivial] %0
+  return %1
+}
+
+//--- twice.sil
+sil_stage canonical
+import Builtin
+
+sil_global @g : $Builtin.Int64
+
+// TWICE: twice.sil:[[@LINE+7]]:3: error: cannot interpret program: alloc_global of @g, which already has storage
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  alloc_global @g
+  %1 = global_addr @g : $*Builtin.Int64
+  %2 = integer_literal $Builtin.Int64, 5
+  store %2 to [trivial] %1
+  alloc_global @g
+  %5 = load [trivial] %1
+  return %5
 }

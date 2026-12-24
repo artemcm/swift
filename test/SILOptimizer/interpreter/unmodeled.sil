@@ -3,6 +3,9 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/int128.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INT128
 // RUN: not %target-sil-opt -sil-interpreter %t/float16.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FLOAT16
 // RUN: not %target-sil-opt -sil-interpreter %t/reinterpret.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=REINTERPRET
+// RUN: %{python} %S/Inputs/stop_record.py %t/reinterpret.json %target-sil-opt -sil-interpreter %t/reinterpret.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=REINTERPRET-RECORD
+// REINTERPRET-RECORD:      kind: "limitation"
+// REINTERPRET-RECORD-NEXT: category: "memory"
 // RUN: not %target-sil-opt -sil-interpreter %t/float_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FLOAT-OPERAND
 // RUN: %target-sil-opt -sil-interpreter %t/same_type_cast.sil -o /dev/null | %FileCheck %s --check-prefix=SAME-TYPE
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/float_operand.sil 2>/dev/null | %FileCheck %s --check-prefix=STATUS

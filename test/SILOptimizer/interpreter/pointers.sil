@@ -3,9 +3,12 @@
 // RUN: %target-sil-opt -sil-interpreter %t/round_trip.sil -o /dev/null | %FileCheck %s --check-prefix=ROUND-TRIP
 // RUN: %target-sil-opt -sil-interpreter %t/addressor.sil -o /dev/null | %FileCheck %s --check-prefix=ADDRESSOR
 // RUN: %target-sil-opt -sil-interpreter %t/generic.sil -o /dev/null | %FileCheck %s --check-prefix=GENERIC
+// RUN: %target-sil-opt -sil-interpreter %t/generic_metatype.sil -o /dev/null | %FileCheck %s --check-prefix=GENERIC-METATYPE
 // RUN: not %target-sil-opt -sil-interpreter %t/another_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ANOTHER-TYPE
+// RUN: %{python} %S/Inputs/stop_record.py %t/another_type.json %target-sil-opt -sil-interpreter %t/another_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MEMORY-RECORD
 // RUN: not %target-sil-opt -sil-interpreter %t/field_as_whole.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FIELD-AS-WHOLE
 // RUN: not %target-sil-opt -sil-interpreter %t/string_literal.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STRING-LITERAL
+// RUN: %{python} %S/Inputs/stop_record.py %t/string_literal.json %target-sil-opt -sil-interpreter %t/string_literal.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MEMORY-RECORD
 // RUN: not %target-sil-opt -sil-interpreter %t/freed.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FREED
 
 // address_to_pointer gives a raw pointer to an address, at byte offset 0,
@@ -14,6 +17,9 @@
 // or through a pointer made another way, needs byte views, which the
 // interpreter does not have, so those stop; so does a read through a
 // pointer whose memory is gone.
+//
+// MEMORY-RECORD:      kind: "limitation"
+// MEMORY-RECORD-NEXT: category: "memory"
 
 //--- round_trip.sil
 sil_stage canonical
@@ -135,6 +141,39 @@ bb0:
   %7 = load [trivial] %6
   dealloc_stack %0
   return %7
+}
+
+//--- generic_metatype.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// main keeps the lowered type of its memory, @thick Int32.Type, and @read
+// asks for T, which is Int32.Type, a formal type: memory of type T holds it
+// as @thick Int32.Type, so the two are the same.
+sil [ossa] @read : $@convention(thin) <T> (Builtin.RawPointer) -> @out T {
+bb0(%0 : $*T, %1 : $Builtin.RawPointer):
+  %2 = pointer_to_address %1 to [strict] $*T
+  copy_addr %2 to [init] %0
+  %4 = tuple ()
+  return %4
+}
+
+// GENERIC-METATYPE: sil-interpreter: main returned 7
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $@thick Int32.Type
+  %1 = metatype $@thick Int32.Type
+  store %1 to [trivial] %0
+  %3 = address_to_pointer %0 to $Builtin.RawPointer
+  %4 = alloc_stack $@thick Int32.Type
+  %5 = function_ref @read : $@convention(thin) <T> (Builtin.RawPointer) -> @out T
+  %6 = apply %5<Int32.Type>(%4, %3) : $@convention(thin) <T> (Builtin.RawPointer) -> @out T
+  dealloc_stack %4
+  dealloc_stack %0
+  %9 = integer_literal $Builtin.Int32, 7
+  %10 = struct $Int32 (%9)
+  return %10
 }
 
 //--- another_type.sil

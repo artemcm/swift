@@ -8,6 +8,7 @@
 // RUN: %FileCheck %s --check-prefix=NOBODY < %t/nobody.err
 // RUN: not %target-sil-opt -sil-interpreter %t/recursion.sil -o /dev/null > %t/recursion.out 2> %t/recursion.err
 // RUN: %FileCheck %s --check-prefix=RECURSION < %t/recursion.err
+// RUN: %{python} %S/Inputs/stop_record.py %t/recursion.json %target-sil-opt -sil-interpreter -interpret-sil-recent=0 %t/recursion.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RECURSION-RECORD
 // RUN: not %target-sil-opt -sil-interpreter %t/unsupported.sil -o /dev/null > %t/unsupported.out 2> %t/unsupported.err
 // RUN: %FileCheck %s --check-prefix=NOHANDLER < %t/unsupported.err
 // RUN: not %target-sil-opt -sil-interpreter %t/raw.sil -o /dev/null > %t/raw.out 2> %t/raw.err
@@ -110,6 +111,8 @@ import Swift
 // Unbounded recursion stops at the frame limit, on the interpreter's own
 // stack, without exhausting the host stack.
 // RECURSION:     error: cannot interpret program: frame limit of 500000 reached
+// RECURSION-RECORD:      kind: "limitation"
+// RECURSION-RECORD-NEXT: category: "limit"
 // RECURSION-COUNT-8: note: in @forever
 // RECURSION:     note: ... 499990 more frames
 // RECURSION:     note: in @forever

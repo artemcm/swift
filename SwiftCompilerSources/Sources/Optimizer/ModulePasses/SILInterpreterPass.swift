@@ -113,10 +113,12 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
     }
     trapped = stop.kind.isProgramFailure
     diagnose(stop, context)
+    // A stop with no frame is one in pushing the entry point's own frame
+    // (its body cannot be decoded, say), so it is the entry point's.
     let frame = stop.backtrace.first
     record = StopRecord(kind: stop.kind.rawValue, category: stop.category.rawValue, instruction: frame?.instruction,
-                        function: frame?.function.name.string, message: stop.message, status: status,
-                        steps: engine.stepCount)
+                        function: frame?.function.name.string ?? entryPoint, message: stop.message,
+                        status: status, steps: engine.stepCount)
     // How the run got there, unless a trace of calls already shows it. The
     // default diagnostic style holds diagnostics back to group them by file,
     // so they are flushed first, to come before the report.

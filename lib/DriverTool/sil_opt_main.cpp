@@ -906,8 +906,21 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
       options.InterpreterTraceFunctions.begin(),
       options.InterpreterTraceFunctions.end());
   SILOpts.InterpreterRecentEvents = options.InterpreterRecentEvents;
-  SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
-  if (!options.InterpreterMaxSteps.empty()) {
+  if (options.InterpreterStopJSON.getNumOccurrences()) {
+    // A file: "-" would mean stdout, which the program's output takes.
+    if (options.InterpreterStopJSON.empty() ||
+        options.InterpreterStopJSON == "-") {
+      llvm::errs() << "error: invalid value '" << options.InterpreterStopJSON
+                   << "' for -interpret-sil-stop-json\n";
+      exit(-1);
+    }
+    SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
+    // An earlier run's record must not pass for this run's, which can end
+    // before the pass writes one (the SIL does not parse, say).
+    if (llvm::sys::fs::is_regular_file(SILOpts.InterpreterStopJSONPath))
+      llvm::sys::fs::remove(SILOpts.InterpreterStopJSONPath);
+  }
+  if (options.InterpreterMaxSteps.getNumOccurrences()) {
     // A positive Int64, as the interpreter counts steps in an Int.
     int64_t steps;
     if (StringRef(options.InterpreterMaxSteps).getAsInteger(10, steps) ||

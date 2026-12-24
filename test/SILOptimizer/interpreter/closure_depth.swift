@@ -1,4 +1,8 @@
 // RUN: not %target-swift-frontend -interpret-sil %s -module-name M 2>&1 | %FileCheck %s
+// RUN: %empty-directory(%t)
+// RUN: %{python} %S/Inputs/stop_record.py %t/record.json %target-swift-frontend -interpret-sil -interpret-sil-recent=0 %s -module-name M 2>&1 | %FileCheck %s --check-prefix=RECORD
+// RECORD:      kind: "limitation"
+// RECORD-NEXT: category: "limit"
 
 // A closure that captures a closure makes a chain of values, which the
 // compiler releases recursively on its own stack. A chain deeper than the

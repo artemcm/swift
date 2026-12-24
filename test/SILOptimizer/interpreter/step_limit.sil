@@ -4,11 +4,27 @@
 // RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=-1 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NEGATIVE
 // RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1e9 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WORD
 // RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=9223372036854775808 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TOO-LARGE
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps= -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NO-STEPS
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-stop-json=- -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STDOUT
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-stop-json= -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NO-PATH
+
+// sil-opt removes an earlier run's stop record before it reads its input,
+// so a run that ends before the pass, here at an input it cannot read,
+// leaves none.
+// RUN: %empty-directory(%t)
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1000 -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
+// RUN: test -s %t/reused.json
+// RUN: not %target-sil-opt -sil-interpreter %t/missing.sil -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
+// RUN: test ! -e %t/reused.json
 
 // A loop that never ends stops at the step limit, which counts terminators
 // and calls: the only limit on a run that does not recurse. The loop has an
 // exit the program never takes (the verifier rejects a loop without one).
 // -interpret-sil-max-steps sets the limit, as a positive Int64.
+
+// NO-STEPS: error: invalid value '' for -interpret-sil-max-steps
+// STDOUT: error: invalid value '-' for -interpret-sil-stop-json
+// NO-PATH: error: invalid value '' for -interpret-sil-stop-json
 
 // CHECK: step_limit.sil:[[@LINE+21]]:3: error: cannot interpret program: step limit of 100000000 reached
 // CHECK: step_limit.sil:[[@LINE+20]]:3: note: in @main

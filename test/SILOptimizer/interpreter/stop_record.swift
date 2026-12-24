@@ -20,6 +20,18 @@
 // trap, an abort, and a limitation, at an instruction and at the step limit
 // (stop_record.sil has the others, and a message that JSON escapes).
 
+// A run with an earlier run's record at its path removes it first, so a run
+// that ends before the pass writes, here at a compile error, leaves none;
+// and a run that writes leaves only its own record.
+// RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: test -s %t/reused.json
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/broken.swift -module-name M -interpret-sil-stop-json=%t/reused.json 2>&1 | %FileCheck %s --check-prefix=BROKEN
+// RUN: test ! -e %t/reused.json
+// BROKEN: error: cannot convert value of type 'String' to specified type 'Int'
+// RUN: echo 'a record an earlier run wrote,' > %t/stale.json
+// RUN: echo 'and a line after it that is longer than the record this run writes, which a write that did not truncate the file would leave behind it' >> %t/stale.json
+// RUN: %{python} %S/Inputs/stop_record.py %t/stale.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT
+
 // A path the record cannot be written to is diagnosed, and the frontend
 // fails, though the program returned 0.
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/missing/record.json > %t/unwritable.out 2>&1
@@ -28,17 +40,26 @@
 // UNWRITABLE-NEXT: error: error opening '{{.*}}record.json' for output: {{.+}}
 // UNWRITABLE-NEXT: exit status: 1
 
+// The record goes to a file: not to stdout, "-", which the program's
+// output takes, and not to an empty path.
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-stop-json=- 2>&1 | %FileCheck %s --check-prefix=STDOUT
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-stop-json= 2>&1 | %FileCheck %s --check-prefix=NO-PATH
+// STDOUT: error: invalid value '-' in '-interpret-sil-stop-json=-'
+// NO-PATH: error: invalid value '' in '-interpret-sil-stop-json='
+
 // -interpret-sil-max-steps takes a positive Int64.
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/limit.swift -module-name M -interpret-sil-max-steps=9223372036854775807 2>&1 | %FileCheck %s --check-prefix=LARGEST
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-max-steps=0 2>&1 | %FileCheck %s --check-prefix=ZERO
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-max-steps=-5 2>&1 | %FileCheck %s --check-prefix=NEGATIVE
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-max-steps=ten 2>&1 | %FileCheck %s --check-prefix=WORD
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-max-steps=9223372036854775808 2>&1 | %FileCheck %s --check-prefix=TOO-LARGE
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-max-steps= 2>&1 | %FileCheck %s --check-prefix=NO-STEPS
 // LARGEST: {{^}}exit status: 0
 // ZERO: error: invalid value '0' in '-interpret-sil-max-steps=0'
 // NEGATIVE: error: invalid value '-5' in '-interpret-sil-max-steps=-5'
 // WORD: error: invalid value 'ten' in '-interpret-sil-max-steps=ten'
 // TOO-LARGE: error: invalid value '9223372036854775808' in '-interpret-sil-max-steps=9223372036854775808'
+// NO-STEPS: error: invalid value '' in '-interpret-sil-max-steps='
 
 //--- exit.swift
 @_silgen_name("putchar")
@@ -58,6 +79,9 @@ _ = putchar(10)
 // EXIT-NEXT: message: "main returned 0"
 // EXIT-NEXT: status: 0
 // EXIT-NEXT: steps: {{[1-9][0-9]*}}
+
+//--- broken.swift
+let n: Int = "five"
 
 //--- trap.swift
 func add(_ a: Int8, _ b: Int8) -> Int8 {
@@ -136,4 +160,4 @@ while n < 1000 {
 // LIMIT-NEXT: location: {"file": "limit.swift", "line": [[LINE]], "column": [[COLUMN]]}
 // LIMIT-NEXT: message: "step limit of 100 reached"
 // LIMIT-NEXT: status: null
-// LIMIT-NEXT: steps: 101
+// LIMIT-NEXT: steps: 100

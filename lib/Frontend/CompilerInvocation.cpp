@@ -3698,8 +3698,16 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
     }
     Opts.InterpreterRecentEvents = count;
   }
-  if (const Arg *A = Args.getLastArg(OPT_interpret_sil_stop_json_EQ))
-    Opts.InterpreterStopJSONPath = A->getValue();
+  if (const Arg *A = Args.getLastArg(OPT_interpret_sil_stop_json_EQ)) {
+    // A file: "-" would mean stdout, which the program's output takes.
+    StringRef path = A->getValue();
+    if (path.empty() || path == "-") {
+      Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                     A->getAsString(Args), A->getValue());
+      return true;
+    }
+    Opts.InterpreterStopJSONPath = path.str();
+  }
   if (const Arg *A = Args.getLastArg(OPT_interpret_sil_max_steps_EQ)) {
     // A positive Int64, as the interpreter counts steps in an Int.
     int64_t steps;
