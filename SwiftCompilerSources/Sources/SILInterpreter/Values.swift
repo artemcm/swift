@@ -130,10 +130,13 @@ struct Address: CustomStringConvertible, Equatable {
 
 /// A `Builtin.RawPointer`: an address plus a byte offset into the value
 /// there. Only byte leaves, such as string literals, can be read through a
-/// nonzero offset.
+/// nonzero offset. `type`, for a pointer that `address_to_pointer` made, is
+/// the type of the value at the address, in the frame that made it, which
+/// `pointer_to_address` must ask for; a string literal's pointer has none.
 struct Pointer: CustomStringConvertible {
   let address: Address
   let byteOffset: Int
+  let type: CanonicalType?
 
   var description: String { "\(address)+\(byteOffset)" }
 }

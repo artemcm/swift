@@ -16,6 +16,7 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/undef.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNDEF
 // RUN: not %target-sil-opt -sil-interpreter %t/destructure.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DESTRUCTURE
 // RUN: not %target-sil-opt -sil-interpreter %t/select_addr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SELECT-ADDR
+// RUN: not %target-sil-opt -sil-interpreter %t/pointer.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=POINTER
 
 // Values the interpreter cannot know stop the run, as a limitation, where
 // an instruction needs what they are. main's arguments are such values (a
@@ -250,4 +251,17 @@ bb0(%0 : $Optional<Int>):
   %5 = select_enum_addr %1, case #Optional.some!enumelt: %3, default %4 : $Builtin.Int64
   dealloc_stack %1
   return %5
+}
+
+//--- pointer.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// POINTER: pointer.sil:[[@LINE+3]]:8: error: cannot interpret program: pointer_to_address of <argument 0 of main>
+sil [ossa] @main : $@convention(thin) (Builtin.RawPointer) -> Builtin.Int64 {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = pointer_to_address %0 to [strict] $*Builtin.Int64
+  %2 = load [trivial] %1
+  return %2
 }

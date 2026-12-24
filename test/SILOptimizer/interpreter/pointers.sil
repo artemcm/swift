@@ -1,0 +1,221 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/round_trip.sil -o /dev/null | %FileCheck %s --check-prefix=ROUND-TRIP
+// RUN: %target-sil-opt -sil-interpreter %t/addressor.sil -o /dev/null | %FileCheck %s --check-prefix=ADDRESSOR
+// RUN: %target-sil-opt -sil-interpreter %t/generic.sil -o /dev/null | %FileCheck %s --check-prefix=GENERIC
+// RUN: not %target-sil-opt -sil-interpreter %t/another_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ANOTHER-TYPE
+// RUN: not %target-sil-opt -sil-interpreter %t/field_as_whole.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FIELD-AS-WHOLE
+// RUN: not %target-sil-opt -sil-interpreter %t/string_literal.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STRING-LITERAL
+// RUN: not %target-sil-opt -sil-interpreter %t/freed.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FREED
+
+// address_to_pointer gives a raw pointer to an address, at byte offset 0,
+// that keeps the type of the value there, and pointer_to_address gives the
+// address back when asked for that type. Reading memory as another type,
+// or through a pointer made another way, needs byte views, which the
+// interpreter does not have, so those stop; so does a read through a
+// pointer whose memory is gone.
+
+//--- round_trip.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S {
+  var a: Int32
+  var b: Int32
+}
+
+// Through [strict] the program writes 9 over 5, and reads 9 through the
+// first address; through [invariant] it reads field b, 20, through a
+// pointer that went through a word and back: 9 * 100 + 20.
+// ROUND-TRIP: sil-interpreter: main returned 920
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  %1 = integer_literal $Builtin.Int32, 5
+  %2 = struct $Int32 (%1)
+  store %2 to [trivial] %0
+  %4 = address_to_pointer %0 to $Builtin.RawPointer
+  %5 = pointer_to_address %4 to [strict] $*Int32
+  %6 = integer_literal $Builtin.Int32, 9
+  %7 = struct $Int32 (%6)
+  store %7 to [trivial] %5
+  %9 = load [trivial] %0
+  dealloc_stack %0
+
+  %11 = alloc_stack $S
+  %12 = integer_literal $Builtin.Int32, 10
+  %13 = struct $Int32 (%12)
+  %14 = integer_literal $Builtin.Int32, 20
+  %15 = struct $Int32 (%14)
+  %16 = struct $S (%13, %15)
+  store %16 to [trivial] %11
+  %18 = struct_element_addr %11, #S.b
+  %19 = address_to_pointer %18 to $Builtin.RawPointer
+  %20 = builtin "ptrtoint_Word"(%19) : $Builtin.Word
+  %21 = builtin "inttoptr_Word"(%20) : $Builtin.RawPointer
+  %22 = pointer_to_address %21 to [invariant] $*Int32
+  %23 = load [trivial] %22
+  dealloc_stack %11
+
+  %25 = struct_extract %9, #Int32._value
+  %26 = integer_literal $Builtin.Int32, 100
+  %27 = builtin "mul_Int32"(%25, %26) : $Builtin.Int32
+  %28 = struct_extract %23, #Int32._value
+  %29 = builtin "add_Int32"(%27, %28) : $Builtin.Int32
+  %30 = struct $Int32 (%29)
+  return %30
+}
+
+//--- addressor.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Int32 = {
+  %0 = integer_literal $Builtin.Int32, 3
+  %initval = struct $Int32 (%0)
+}
+
+// A global's addressor, as Swift makes it for a static property with a
+// literal initializer.
+sil [global_init] [ossa] @gAddressor : $@convention(thin) () -> Builtin.RawPointer {
+bb0:
+  %0 = global_addr @g : $*Int32
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  return %1
+}
+
+// Each access asks the addressor: it reads 3, writes 40, and reads 40.
+// ADDRESSOR: sil-interpreter: main returned 43
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
+  %1 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %2 = pointer_to_address %1 to [strict] $*Int32
+  %3 = load [trivial] %2
+  %4 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %5 = pointer_to_address %4 to [strict] $*Int32
+  %6 = integer_literal $Builtin.Int32, 40
+  %7 = struct $Int32 (%6)
+  store %7 to [trivial] %5
+  %9 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %10 = pointer_to_address %9 to [strict] $*Int32
+  %11 = load [trivial] %10
+  %12 = struct_extract %3, #Int32._value
+  %13 = struct_extract %11, #Int32._value
+  %14 = builtin "add_Int32"(%12, %13) : $Builtin.Int32
+  %15 = struct $Int32 (%14)
+  return %15
+}
+
+//--- generic.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The pointer keeps T as the frame that made it has it, Int32, which
+// main asks for.
+sil [ossa] @pointer : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.RawPointer {
+bb0(%0 : $*T):
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  return %1
+}
+
+// GENERIC: sil-interpreter: main returned 6
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  %1 = integer_literal $Builtin.Int32, 6
+  %2 = struct $Int32 (%1)
+  store %2 to [trivial] %0
+  %4 = function_ref @pointer : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.RawPointer
+  %5 = apply %4<Int32>(%0) : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.RawPointer
+  %6 = pointer_to_address %5 to [strict] $*Int32
+  %7 = load [trivial] %6
+  dealloc_stack %0
+  return %7
+}
+
+//--- another_type.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// ANOTHER-TYPE: another_type.sil:[[@LINE+8]]:8: error: cannot interpret program: pointer_to_address as UInt32 of a pointer to Int32 reinterprets memory, which the interpreter does not model yet
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  %1 = integer_literal $Builtin.Int32, 5
+  %2 = struct $Int32 (%1)
+  store %2 to [trivial] %0
+  %4 = address_to_pointer %0 to $Builtin.RawPointer
+  %5 = pointer_to_address %4 to [strict] $*UInt32
+  %6 = load [trivial] %5
+  dealloc_stack %0
+  return %2
+}
+
+//--- field_as_whole.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Wrapper {
+  var value: Int32
+}
+
+// The first field starts where the struct starts, but the pointer keeps
+// the field's type, so asking for the struct stops.
+// FIELD-AS-WHOLE: field_as_whole.sil:[[@LINE+10]]:8: error: cannot interpret program: pointer_to_address as Wrapper of a pointer to Int32 reinterprets memory, which the interpreter does not model yet
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Wrapper
+  %1 = integer_literal $Builtin.Int32, 5
+  %2 = struct $Int32 (%1)
+  %3 = struct $Wrapper (%2)
+  store %3 to [trivial] %0
+  %5 = struct_element_addr %0, #Wrapper.value
+  %6 = address_to_pointer %5 to $Builtin.RawPointer
+  %7 = pointer_to_address %6 to [strict] $*Wrapper
+  %8 = load [trivial] %7
+  dealloc_stack %0
+  return %2
+}
+
+//--- string_literal.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// STRING-LITERAL: string_literal.sil:[[@LINE+4]]:8: error: cannot interpret program: pointer_to_address of pointer <string literal>+0, which address_to_pointer did not make
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = string_literal utf8 "hi"
+  %1 = pointer_to_address %0 to [strict] $*UInt8
+  %2 = load [trivial] %1
+  %3 = integer_literal $Builtin.Int32, 0
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- freed.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The pointer outlives its stack allocation: pointer_to_address gives the
+// address, and the read through it stops.
+// FREED: freed.sil:[[@LINE+10]]:8: error: cannot interpret program: access to deallocated stack allocation
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  %1 = integer_literal $Builtin.Int32, 5
+  %2 = struct $Int32 (%1)
+  store %2 to [trivial] %0
+  %4 = address_to_pointer %0 to $Builtin.RawPointer
+  dealloc_stack %0
+  %6 = pointer_to_address %4 to [strict] $*Int32
+  %7 = load [trivial] %6
+  return %7
+}

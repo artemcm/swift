@@ -336,6 +336,22 @@ public struct Engine<Host: InterpreterHost> {
                              + "reinterprets memory, which the interpreter does not model yet")
           }
           frame.slots[dst] = frame.slots[source]
+        case .addressToPointer(let dst, let address, let type):
+          let a = try toAddress(frame.slots[address])
+          frame.slots[dst] = .rawPointer(Pointer(address: a, byteOffset: 0, type: frame.substitute(type)))
+        case .pointerToAddress(let dst, let pointer, let type):
+          let concrete = frame.substitute(type)
+          guard case .rawPointer(let p) = frame.slots[pointer] else {
+            throw limitation("pointer_to_address of \(frame.slots[pointer])")
+          }
+          guard p.byteOffset == 0, let kept = p.type else {
+            throw limitation("pointer_to_address of pointer \(p), which address_to_pointer did not make")
+          }
+          guard kept == concrete else {
+            throw limitation("pointer_to_address as \(concrete.printedName) of a pointer to \(kept.printedName) "
+                             + "reinterprets memory, which the interpreter does not model yet")
+          }
+          frame.slots[dst] = .address(p.address)
         case .beginAccess(let dst, let source, let modify, let tracked):
           let address = try toAddress(frame.slots[source])
           if checksExclusivity {
@@ -652,7 +668,7 @@ public struct Engine<Host: InterpreterHost> {
       if let frame {
         traceMemory("alloc #\(block.id) string literal \(Tracer.format(block.value))", in: frame)
       }
-      slots[dst] = .rawPointer(Pointer(address: Address(block), byteOffset: 0))
+      slots[dst] = .rawPointer(Pointer(address: Address(block), byteOffset: 0, type: nil))
     case .functionRef(let dst, let function):
       slots[dst] = .function(function)
     case .aggregate(let dst, let fields):

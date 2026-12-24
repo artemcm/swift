@@ -82,6 +82,14 @@ enum Op {
   /// same in the frame's generic context. Reinterpreting memory as another
   /// type needs byte views, which the interpreter does not have yet.
   case addressCast(dst: Slot, source: Slot, from: CanonicalType, to: CanonicalType)
+  /// `address_to_pointer`: a raw pointer to the address, at byte offset 0,
+  /// that keeps `type`, the type of the value there.
+  case addressToPointer(dst: Slot, address: Slot, type: CanonicalType)
+  /// `pointer_to_address`: the address of a pointer that
+  /// `address_to_pointer` made, if `type` is the type it keeps in the
+  /// frame's generic context; reading memory as another type, or through a
+  /// pointer made another way, needs byte views.
+  case pointerToAddress(dst: Slot, pointer: Slot, type: CanonicalType)
   /// A `begin_access [dynamic]`: checked against the open dynamic accesses,
   /// as the runtime's exclusivity checking does, then forwards the address.
   /// An access that is not `tracked` (`[no_nested_conflict]`) is checked
@@ -588,6 +596,10 @@ struct Decoder {
     case let i as UncheckedAddrCastInst:
       return .addressCast(dst: try slot(i), source: try slot(i.fromAddress),
                           from: i.fromAddress.type.canonicalType, to: i.type.canonicalType)
+    case let i as AddressToPointerInst:
+      return .addressToPointer(dst: try slot(i), address: try slot(i.address), type: i.address.type.canonicalType)
+    case let i as PointerToAddressInst:
+      return .pointerToAddress(dst: try slot(i), pointer: try slot(i.pointer), type: i.type.canonicalType)
     case is CopyValueInst, is BeginBorrowInst, is MoveValueInst,
          is InitExistentialMetatypeInst,
          is ThinToThickFunctionInst, is ConvertFunctionInst, is ConvertEscapeToNoEscapeInst,
