@@ -1,0 +1,318 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/stop_record.py %t/escapes.json %target-sil-opt -sil-interpreter %t/escapes.sil -o /dev/null > %t/escapes.out 2>&1
+// RUN: %FileCheck %s --check-prefix=ESCAPES -DTRAP_STATUS=%trap-status < %t/escapes.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/undefined.json %target-sil-opt -sil-interpreter %t/undefined.sil -o /dev/null > %t/undefined.out 2>&1
+// RUN: %FileCheck %s --check-prefix=UNDEFINED < %t/undefined.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/builtin.json %target-sil-opt -sil-interpreter %t/builtin.sil -o /dev/null > %t/builtin.out 2>&1
+// RUN: %FileCheck %s --check-prefix=BUILTIN < %t/builtin.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/decoder.json %target-sil-opt -sil-interpreter %t/decoder.sil -o /dev/null > %t/decoder.out 2>&1
+// RUN: %FileCheck %s --check-prefix=DECODER < %t/decoder.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/memory.json %target-sil-opt -sil-interpreter -sil-verify-none %t/memory.sil -o /dev/null > %t/memory.out 2>&1
+// RUN: %FileCheck %s --check-prefix=MEMORY < %t/memory.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/initializer.json %target-sil-opt -sil-interpreter %t/initializer.sil -o /dev/null > %t/initializer.out 2>&1
+// RUN: %FileCheck %s --check-prefix=INITIALIZER < %t/initializer.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/argc.json %target-sil-opt -sil-interpreter %t/argc.sil -o /dev/null > %t/argc.out 2>&1
+// RUN: %FileCheck %s --check-prefix=ARGC < %t/argc.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/returned.json %target-sil-opt -sil-interpreter %t/returned.sil -o /dev/null > %t/returned.out 2>&1
+// RUN: %FileCheck %s --check-prefix=RETURNED < %t/returned.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/opaque.json %target-swift-frontend -interpret-sil %t/opaque.sil > %t/opaque.out 2>&1
+// RUN: %FileCheck %s --check-prefix=OPAQUE < %t/opaque.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/no_main.json %target-sil-opt -sil-interpreter %t/no_main.sil -o /dev/null > %t/no_main.out 2>&1
+// RUN: %FileCheck %s --check-prefix=NO-MAIN < %t/no_main.out
+// RUN: %{python} %S/Inputs/stop_record.py %t/declared.json %target-sil-opt -sil-interpreter %t/declared.sil -o /dev/null > %t/declared.out 2>&1
+// RUN: %FileCheck %s --check-prefix=DECLARED < %t/declared.out
+
+// -interpret-sil-stop-json with sil-opt, and the kinds and categories that
+// only SIL reaches. Inputs/stop_record.py runs each case with the option
+// and again without it, fails if the option changes the stdout, stderr, or
+// exit status, and prints the record field by field, as Python's json
+// reads it, after the run's stdout and stderr. The record's location is
+// the one the stop's diagnostic shows. stop_record.swift has the rest.
+
+//--- escapes.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// A message with quotes, a backslash, a newline, a tab, and a control
+// character, which JSON escapes.
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int1, -1
+  // ESCAPES: escapes.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: interpreted program trapped: a "quoted" back\slash,
+  cond_fail %0, "a \"quoted\" back\\slash,\nnew line,\ttab and \u{1}"
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+// ESCAPES:      exit status: 1
+// ESCAPES-NEXT: kind: "trap"
+// ESCAPES-NEXT: category: "program"
+// ESCAPES-NEXT: instruction: "cond_fail"
+// ESCAPES-NEXT: builtin: null
+// ESCAPES-NEXT: function: "main"
+// ESCAPES-NEXT: location: {"file": "escapes.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// ESCAPES-NEXT: message: "a \"quoted\" back\\slash,\nnew line,\ttab and \u0001"
+// ESCAPES-NEXT: status: [[TRAP_STATUS]]
+// ESCAPES-NEXT: steps: 0
+
+//--- undefined.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @leadingZeros : $@convention(thin) (Builtin.Int32) -> Builtin.Int32 {
+bb0(%0 : $Builtin.Int32):
+  %1 = integer_literal $Builtin.Int1, -1
+  // UNDEFINED: undefined.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: int_ctlz of 0 with is_zero_poison set: the result is undefined
+  %2 = builtin "int_ctlz_Int32"(%0, %1) : $Builtin.Int32
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = function_ref @leadingZeros : $@convention(thin) (Builtin.Int32) -> Builtin.Int32
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int32) -> Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+// UNDEFINED:      exit status: 1
+// UNDEFINED-NEXT: kind: "undefined"
+// UNDEFINED-NEXT: category: "operation"
+// UNDEFINED-NEXT: instruction: "builtin"
+// UNDEFINED-NEXT: builtin: "int_ctlz_Int32"
+// UNDEFINED-NEXT: function: "leadingZeros"
+// UNDEFINED-NEXT: location: {"file": "undefined.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// UNDEFINED-NEXT: message: "int_ctlz of 0 with is_zero_poison set: the result is undefined"
+// UNDEFINED-NEXT: status: null
+// UNDEFINED-NEXT: steps: 1
+
+//--- builtin.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x0
+  // BUILTIN: builtin.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: builtin not implemented: `%1 = builtin "int_cos_FPIEEE64"
+  %1 = builtin "int_cos_FPIEEE64"(%0) : $Builtin.FPIEEE64
+  %2 = integer_literal $Builtin.Int32, 0
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+// BUILTIN:      exit status: 1
+// BUILTIN-NEXT: kind: "limitation"
+// BUILTIN-NEXT: category: "builtin"
+// BUILTIN-NEXT: instruction: "builtin"
+// BUILTIN-NEXT: builtin: "int_cos_FPIEEE64"
+// BUILTIN-NEXT: function: "main"
+// BUILTIN-NEXT: location: {"file": "builtin.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// BUILTIN-NEXT: message: "builtin not implemented: `%1 = builtin \"int_cos_FPIEEE64\"{{.*}}`"
+// BUILTIN-NEXT: status: null
+// BUILTIN-NEXT: steps: 0
+
+//--- decoder.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  // DECODER: decoder.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: 128-bit integers: `%1 = builtin "zext_Int64_Int128"
+  %1 = builtin "zext_Int64_Int128"(%0) : $Builtin.Int128
+  %2 = builtin "trunc_Int128_Int32"(%1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+// DECODER:      exit status: 1
+// DECODER-NEXT: kind: "limitation"
+// DECODER-NEXT: category: "decoder"
+// DECODER-NEXT: instruction: "builtin"
+// DECODER-NEXT: builtin: "zext_Int64_Int128"
+// DECODER-NEXT: function: "main"
+// DECODER-NEXT: location: {"file": "decoder.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// DECODER-NEXT: message: "128-bit integers: `%1 = builtin \"zext_Int64_Int128\"{{.*}}`"
+// DECODER-NEXT: status: null
+// DECODER-NEXT: steps: 0
+
+//--- memory.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = alloc_stack $Int32
+  // MEMORY: memory.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: read of uninitialized memory at
+  %1 = load [trivial] %0
+  dealloc_stack %0
+  return %1
+}
+
+// MEMORY:      exit status: 1
+// MEMORY-NEXT: kind: "limitation"
+// MEMORY-NEXT: category: "memory"
+// MEMORY-NEXT: instruction: "load"
+// MEMORY-NEXT: builtin: null
+// MEMORY-NEXT: function: "main"
+// MEMORY-NEXT: location: {"file": "memory.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// MEMORY-NEXT: message: "read of uninitialized memory at {{.+}}"
+// MEMORY-NEXT: status: null
+// MEMORY-NEXT: steps: 0
+
+//--- initializer.sil
+sil_stage canonical
+import Builtin
+
+sil_global @other : $Builtin.Int64 = {
+  %initval = integer_literal $Builtin.Int64, 1
+}
+
+sil_global @p : $Builtin.RawPointer = {
+  %0 = global_addr @other : $*Builtin.Int64
+  %initval = address_to_pointer %0 to $Builtin.RawPointer
+}
+
+// A static initializer the interpreter cannot evaluate stops at the
+// instruction that reads the global, so the category is the decoder's,
+// whatever the initializer's instruction is.
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  // INITIALIZER: initializer.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: static initializer of @p: instruction not implemented
+  %0 = global_addr @p : $*Builtin.RawPointer
+  %1 = load [trivial] %0
+  %2 = integer_literal $Builtin.Int64, 0
+  return %2
+}
+
+// INITIALIZER:      exit status: 1
+// INITIALIZER-NEXT: kind: "limitation"
+// INITIALIZER-NEXT: category: "decoder"
+// INITIALIZER-NEXT: instruction: "global_addr"
+// INITIALIZER-NEXT: builtin: null
+// INITIALIZER-NEXT: function: "main"
+// INITIALIZER-NEXT: location: {"file": "initializer.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// INITIALIZER-NEXT: message: "static initializer of @p: instruction not implemented"
+// INITIALIZER-NEXT: status: null
+// INITIALIZER-NEXT: steps: 0
+
+//--- argc.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  // ARGC: argc.sil:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: extract of field 0 from <argument 0 of main>
+  %2 = struct_extract %0, #Int32._value
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+// ARGC:      exit status: 1
+// ARGC-NEXT: kind: "limitation"
+// ARGC-NEXT: category: "run"
+// ARGC-NEXT: instruction: "struct_extract"
+// ARGC-NEXT: builtin: null
+// ARGC-NEXT: function: "main"
+// ARGC-NEXT: location: {"file": "argc.sil", "line": [[LINE]], "column": [[COLUMN]]}
+// ARGC-NEXT: message: "extract of field 0 from <argument 0 of main>"
+// ARGC-NEXT: status: null
+// ARGC-NEXT: steps: 0
+
+//--- returned.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// sil-opt reports what main returned on stdout.
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 42
+  %1 = struct $Int32 (%0)
+  return %1
+}
+
+// RETURNED:      sil-interpreter: main returned 42
+// RETURNED-NEXT: exit status: 0
+// RETURNED-NEXT: kind: "exit"
+// RETURNED-NEXT: category: "returned"
+// RETURNED-NEXT: instruction: null
+// RETURNED-NEXT: builtin: null
+// RETURNED-NEXT: function: "main"
+// RETURNED-NEXT: location: null
+// RETURNED-NEXT: message: "main returned 42"
+// RETURNED-NEXT: status: 42
+// RETURNED-NEXT: steps: 1
+
+//--- opaque.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// OPAQUE: error: cannot interpret program: main returned <argument 0 of main>, which is not an integer
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  return %0
+}
+
+// OPAQUE:      exit status: 1
+// OPAQUE-NEXT: kind: "limitation"
+// OPAQUE-NEXT: category: "run"
+// OPAQUE-NEXT: instruction: null
+// OPAQUE-NEXT: builtin: null
+// OPAQUE-NEXT: function: "main"
+// OPAQUE-NEXT: location: null
+// OPAQUE-NEXT: message: "main returned <argument 0 of main>, which is not an integer"
+// OPAQUE-NEXT: status: null
+// OPAQUE-NEXT: steps: 1
+
+//--- no_main.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// NO-MAIN: error: no 'main' function to interpret in the module
+sil [ossa] @not_main : $@convention(thin) () -> () {
+bb0:
+  %0 = tuple ()
+  return %0
+}
+
+// NO-MAIN:      exit status: 1
+// NO-MAIN-NEXT: kind: "limitation"
+// NO-MAIN-NEXT: category: "run"
+// NO-MAIN-NEXT: instruction: null
+// NO-MAIN-NEXT: builtin: null
+// NO-MAIN-NEXT: function: null
+// NO-MAIN-NEXT: location: null
+// NO-MAIN-NEXT: message: "no 'main' function to interpret in the module"
+// NO-MAIN-NEXT: status: null
+// NO-MAIN-NEXT: steps: 0
+
+//--- declared.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// DECLARED: error: cannot interpret program: @main is declared in this module but defined elsewhere
+sil @main : $@convention(c) () -> Int32
+
+// DECLARED:      exit status: 1
+// DECLARED-NEXT: kind: "limitation"
+// DECLARED-NEXT: category: "run"
+// DECLARED-NEXT: instruction: null
+// DECLARED-NEXT: builtin: null
+// DECLARED-NEXT: function: "main"
+// DECLARED-NEXT: location: null
+// DECLARED-NEXT: message: "@main is declared in this module but defined elsewhere"
+// DECLARED-NEXT: status: null
+// DECLARED-NEXT: steps: 0

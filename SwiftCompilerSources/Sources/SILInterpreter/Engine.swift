@@ -98,13 +98,18 @@ final class Frame {
   }
 }
 
-/// What kind of stop a run came to. (Sendable for the stop errors, which
+/// What kind of stop a run came to; the raw values are the names
+/// -interpret-sil-stop-json gives them. (Sendable for the stop errors, which
 /// are Errors: Swift 6.4 only warns where a public type in an Error is not
 /// Sendable, even with -warnings-as-errors, but later compilers reject it.)
-public enum StopKind: Sendable {
+public enum StopKind: String, Sendable {
   /// The program does something the interpreter cannot interpret yet, or a
   /// limit is reached.
   case limitation
+  /// The program reaches a result that LLVM leaves undefined where native
+  /// code does not trap, such as `int_ctlz` of 0 with the zero-is-poison
+  /// flag (`Roadmap.md` decision 10). The run stops as for a limitation.
+  case undefined
   /// A trap of the program itself (`cond_fail`, `unreachable`, a fatal
   /// error, undefined behaviour in a builtin), which compiled code ends with
   /// a trap instruction.
@@ -114,14 +119,46 @@ public enum StopKind: Sendable {
   case abort
 
   /// Whether the program itself failed, rather than the interpreter.
-  public var isProgramFailure: Bool { self != .limitation }
+  public var isProgramFailure: Bool { self == .trap || self == .abort }
 }
 
-/// An error that stops a run: what kind of stop it is, and why. The engine's
-/// own `Trap`, and the errors of its parts (builtins, floats, memory, the
-/// decoder), which `Engine.run` turns into a stop where it catches them.
+/// What a stop is about, a closed list for tools that sort stops, such as
+/// the pass's `-interpret-sil-stop-json` record. The raw values are the
+/// record's.
+public enum StopCategory: String, Sendable {
+  /// An instruction the interpreter does not implement.
+  case instruction
+  /// A builtin the interpreter does not implement.
+  case builtin
+  /// Another construct the decoder refuses: an operand or type it does not
+  /// model, a body it cannot decode, or a global's static initializer it
+  /// cannot evaluate.
+  case decoder
+  /// A limit of the run: steps, frames, the values frames hold, or closures
+  /// nested.
+  case limit
+  /// A memory access the interpreter's model gives no meaning to: a read of
+  /// uninitialized or deallocated memory, a payload of another case, memory
+  /// reinterpreted as another type, a pointer `address_to_pointer` did not
+  /// make, or a global read before it is allocated.
+  case memory
+  /// A builtin operation that traps, such as division by zero, or whose
+  /// result is undefined.
+  case operation
+  /// Another trap or abort of the program: `cond_fail`, `unreachable`, a
+  /// fatal error, an exclusivity conflict.
+  case program
+  /// Anything else the interpreter cannot run, met as the program runs.
+  case run
+}
+
+/// An error that stops a run: what kind of stop it is, what it is about,
+/// and why. The engine's own `Trap`, and the errors of its parts (builtins,
+/// floats, memory, the decoder), which `Engine.run` turns into a stop where
+/// it catches them.
 protocol StopReason: Error {
   var kind: StopKind { get }
+  var category: StopCategory { get }
   var message: String { get }
 }
 
@@ -130,6 +167,7 @@ protocol StopReason: Error {
 /// catches the error, which is the stack the error was thrown from.
 struct Trap: StopReason {
   let kind: StopKind
+  let category: StopCategory
   let message: String
 }
 
@@ -146,6 +184,7 @@ public struct StopFrame {
 /// Why a run stopped before the function returned.
 public struct Stop {
   public let kind: StopKind
+  public let category: StopCategory
   public let message: String
   /// Innermost frame first.
   public let backtrace: [StopFrame]
@@ -233,10 +272,15 @@ public struct Engine<Host: InterpreterHost> {
   /// `checksExclusivity` turns on the run-time exclusivity checking of
   /// `[dynamic]` accesses, which compiled code does unless built with
   /// -enforce-exclusivity=unchecked.
+  /// `stepLimit` replaces the default limit of steps (`Limits.steps`).
   public init(host: Host, assertConfiguration: Int, checksExclusivity: Bool = true,
-              trace: TraceOptions = TraceOptions()) {
+              trace: TraceOptions = TraceOptions(), stepLimit: Int? = nil) {
     self.host = host
-    self.limits = Limits()
+    var limits = Limits()
+    if let stepLimit {
+      limits.steps = stepLimit
+    }
+    self.limits = limits
     self.assertConfiguration = assertConfiguration
     self.checksExclusivity = checksExclusivity
     self.tracer = Tracer(trace)
@@ -247,6 +291,9 @@ public struct Engine<Host: InterpreterHost> {
   public func recentEvents() -> [String] {
     tracer.recentLines()
   }
+
+  /// The steps the run took: terminators plus calls (`Limits.steps`).
+  public var stepCount: Int { steps }
 
   /// Interprets `function`. Its arguments are values the interpreter cannot
   /// look into, one per description: the program may pass them on, but any
@@ -298,7 +345,7 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   private func stop(_ reason: any StopReason) -> Stop {
-    Stop(kind: reason.kind, message: reason.message,
+    Stop(kind: reason.kind, category: reason.category, message: reason.message,
          backtrace: frames.reversed().map {
            StopFrame(function: $0.code.function, instruction: $0.currentInstruction)
          })
@@ -353,7 +400,7 @@ public struct Engine<Host: InterpreterHost> {
           let (concreteFrom, concreteTo) = (frame.substitute(from), frame.substitute(to))
           guard concreteFrom == concreteTo else {
             throw limitation("unchecked_addr_cast from \(concreteFrom.printedName) to \(concreteTo.printedName) "
-                             + "reinterprets memory, which the interpreter does not model yet")
+                             + "reinterprets memory, which the interpreter does not model yet", category: .memory)
           }
           frame.slots[dst] = frame.slots[source]
         case .addressToPointer(let dst, let address, let type):
@@ -365,11 +412,12 @@ public struct Engine<Host: InterpreterHost> {
             throw limitation("pointer_to_address of \(frame.slots[pointer])")
           }
           guard p.byteOffset == 0, let kept = p.type else {
-            throw limitation("pointer_to_address of pointer \(p), which address_to_pointer did not make")
+            throw limitation("pointer_to_address of pointer \(p), which address_to_pointer did not make",
+                             category: .memory)
           }
           guard kept == concrete else {
             throw limitation("pointer_to_address as \(concrete.printedName) of a pointer to \(kept.printedName) "
-                             + "reinterprets memory, which the interpreter does not model yet")
+                             + "reinterprets memory, which the interpreter does not model yet", category: .memory)
           }
           frame.slots[dst] = .address(p.address)
         case .beginAccess(let dst, let source, let modify, let tracked):
@@ -538,7 +586,7 @@ public struct Engine<Host: InterpreterHost> {
           }
           let depth = 1 + captured.reduce(0) { max($0, $1.closureDepth) }
           if depth > limits.closureDepth {
-            throw limitation("closures nested more than \(limits.closureDepth) deep")
+            throw limitation("closures nested more than \(limits.closureDepth) deep", category: .limit)
           }
           frame.slots[dst] = .closure(InterpClosure(
             callee: frame.slots[callee], captured: captured, substitutions: frame.substitute(substitutions),
@@ -683,9 +731,9 @@ public struct Engine<Host: InterpreterHost> {
           throw programTrap(message)
         case .nop:
           break
-        case .unsupported(let what):
+        case .unsupported(let what, let category):
           // stop-coverage: passes on an unsupported op's text; each is listed at its own site in the decoder
-          throw limitation("\(what): `\(frame.code.text(of: frame.currentInstruction))`")
+          throw limitation("\(what): `\(frame.code.text(of: frame.currentInstruction))`", category: category)
         }
       } catch {
         // An op traced after it runs did not get there; show where it stopped.
@@ -1109,7 +1157,7 @@ public struct Engine<Host: InterpreterHost> {
       throw limitation("@\(function.name) takes \(code.blockArguments[0].count) arguments, called with \(arguments.count)")
     }
     if frameValues + code.slotCount > limits.frameValues {
-      throw limitation("frames hold more than \(limits.frameValues) values")
+      throw limitation("frames hold more than \(limits.frameValues) values", category: .limit)
     }
     frameValues += code.slotCount
     let frame = Frame(code: code, arguments: arguments, substitutions: substitutions,
@@ -1124,7 +1172,7 @@ public struct Engine<Host: InterpreterHost> {
   private mutating func countStep() throws {
     steps += 1
     if steps > limits.steps {
-      throw limitation("step limit of \(limits.steps) reached")
+      throw limitation("step limit of \(limits.steps) reached", category: .limit)
     }
   }
 
@@ -1148,7 +1196,7 @@ public struct Engine<Host: InterpreterHost> {
 
   private func checkFrameLimit() throws {
     if frames.count >= limits.frames {
-      throw limitation("frame limit of \(limits.frames) reached")
+      throw limitation("frame limit of \(limits.frames) reached", category: .limit)
     }
   }
 
@@ -1212,18 +1260,20 @@ public struct Engine<Host: InterpreterHost> {
     if let initializer = Decoder.decodeInitializer(of: global, assertConfiguration: assertConfiguration) {
       var slots = [InterpValue](repeating: .uninitialized, count: initializer.slotCount)
       for op in initializer.ops {
-        if case .unsupported(let what) = op {
-          throw limitation("static initializer of @\(global.name): \(what)")
+        // The stop is at the instruction that reads the global, so it is
+        // the decoder's, whatever the initializer's op is about.
+        if case .unsupported(let what, _) = op {
+          throw limitation("static initializer of @\(global.name): \(what)", category: .decoder)
         }
         guard try evaluateValue(op, &slots, in: nil) else {
-          throw limitation("static initializer of @\(global.name): instruction not implemented")
+          throw limitation("static initializer of @\(global.name): instruction not implemented", category: .decoder)
         }
       }
       value = slots[initializer.result]
     } else if global.type.canonicalType.isBuiltinWord {
       value = .int(IntValue(signed: OnceToken.notRun, width: global.type.canonicalType.builtinIntegerWidth))
     } else {
-      throw limitation("global @\(global.name) accessed before it is allocated")
+      throw limitation("global @\(global.name) accessed before it is allocated", category: .memory)
     }
     let block = newBlock(value, kind: "global @\(global.name)")
     if let frame = frames.last {
@@ -1277,15 +1327,15 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   func programTrap(_ message: String) -> Trap {
-    Trap(kind: .trap, message: message)
+    Trap(kind: .trap, category: .program, message: message)
   }
 
   func programAbort(_ message: String) -> Trap {
-    Trap(kind: .abort, message: message)
+    Trap(kind: .abort, category: .program, message: message)
   }
 
-  func limitation(_ message: String) -> Trap {
-    Trap(kind: .limitation, message: message)
+  func limitation(_ message: String, category: StopCategory = .run) -> Trap {
+    Trap(kind: .limitation, category: category, message: message)
   }
 
   /// The answer to an OS version query for its version arguments, from

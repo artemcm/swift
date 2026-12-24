@@ -1,0 +1,55 @@
+# stop_record.py - Run the interpreter with a stop record, and print it -*- python -*-
+#
+# This source file is part of the Swift.org open source project
+#
+# Copyright (c) 2026 Apple Inc. and the Swift project authors
+# Licensed under Apache License v2.0 with Runtime Library Exception
+#
+# See https://swift.org/LICENSE.txt for license information
+# See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+
+# Runs COMMAND with -interpret-sil-stop-json=RECORD added, passing its stdout
+# and stderr through, then prints its exit status on stdout as
+# exit_status.py does, and then the record, field by field as
+# `name: value` in the record's order (each value as JSON, so null stays
+# null; a location's file as its base name). Fails if the record is not one
+# JSON object on one line with exactly the record's fields, or if COMMAND
+# run again without the option gives a different stdout, stderr, or exit
+# status.
+#
+# Usage: stop_record.py RECORD COMMAND [ARGS...]
+
+import json
+import os
+import subprocess
+import sys
+
+FIELDS = ["kind", "category", "instruction", "builtin", "function",
+          "location", "message", "status", "steps"]
+
+record_path, command = sys.argv[1], sys.argv[2:]
+with_record = subprocess.run(command + ["-interpret-sil-stop-json=" + record_path],
+                             capture_output=True)
+without = subprocess.run(command, capture_output=True)
+sys.stdout.buffer.write(with_record.stdout)
+sys.stderr.buffer.write(with_record.stderr)
+sys.stdout.flush()
+sys.stderr.flush()
+for what in ("stdout", "stderr", "returncode"):
+    if getattr(with_record, what) != getattr(without, what):
+        sys.exit(f"stop_record.py: the option changes the {what}")
+print(f"exit status: {with_record.returncode}")
+
+with open(record_path) as f:
+    text = f.read()
+lines = text.split("\n")
+if len(lines) != 2 or lines[1] != "":
+    sys.exit(f"stop_record.py: the record is not one line: {text!r}")
+record = json.loads(lines[0])
+if list(record) != FIELDS:
+    sys.exit(f"stop_record.py: fields {list(record)}, expected {FIELDS}")
+for name in FIELDS:
+    value = record[name]
+    if name == "location" and value is not None:
+        value = dict(value, file=os.path.basename(value["file"]))
+    print(f"{name}: {json.dumps(value)}")

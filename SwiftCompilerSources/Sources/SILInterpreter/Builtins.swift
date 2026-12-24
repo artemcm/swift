@@ -14,23 +14,11 @@
 /// instead of choosing a value. A result that LLVM leaves undefined where
 /// native code does not trap (a zero count of zero with the zero-is-poison
 /// flag, `assumeNonNegative` of a negative value), which only SIL reaches,
-/// stops the run instead (`Roadmap.md` decision 10).
+/// stops the run instead, with kind `undefined` (`Roadmap.md` decision 10).
 struct BuiltinError: StopReason {
   let message: String
-  let kind: StopKind
-
-  /// A trap of the program, as for division by zero.
-  init(message: String) {
-    self.message = message
-    kind = .trap
-  }
-
-  /// A stop at a result that LLVM leaves undefined: `what` names the
-  /// builtin and its operands.
-  init(undefined what: String) {
-    message = "\(what): the result is undefined"
-    kind = .limitation
-  }
+  var kind: StopKind = .trap
+  var category: StopCategory { .operation }
 }
 
 /// The semantics of the integer builtins, on values of 1 to 64 bits. They
@@ -65,7 +53,7 @@ enum Builtins {
       return .int(IntValue(bits: args[0].bits.byteSwapped >> UInt64(64 - w), width: w))
     case .assumeNonNegative:
       guard args[0].signed >= 0 else {
-        throw BuiltinError(undefined: "assumeNonNegative of \(args[0].signed)")
+        throw BuiltinError(message: "assumeNonNegative of \(args[0].signed): the result is undefined", kind: .undefined)
       }
       return .int(args[0])
     }
@@ -82,7 +70,7 @@ enum Builtins {
       if x.bits == 0 {
         guard !args[1].isTrue else {
           let name = count == .leadingZeros ? "int_ctlz" : "int_cttz"
-          throw BuiltinError(undefined: "\(name) of 0 with is_zero_poison set")
+          throw BuiltinError(message: "\(name) of 0 with is_zero_poison set: the result is undefined", kind: .undefined)
         }
         n = w
       } else {

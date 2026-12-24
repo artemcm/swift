@@ -97,6 +97,11 @@ public class Instruction : CustomStringConvertible, Hashable {
     return Location(bridged: bridged.getLocation())
   }
 
+  /// The instruction's name in textual SIL, such as `alloc_stack`.
+  final public var kindName: StringRef {
+    StringRef(bridged: bridged.getKindName())
+  }
+
   final public func set(location: Location, _ context: some MutatingContext) {
     bridged.setLocation(location.bridged)
     context.notifyInstructionsChanged()

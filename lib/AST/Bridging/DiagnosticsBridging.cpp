@@ -113,6 +113,17 @@ SourceLoc BridgedDiagnostic_getLocationFromExternalSource(
   return loc;
 }
 
+BridgedSourcePosition
+BridgedDiagnosticEngine_getSourcePosition(BridgedDiagnosticEngine bridgedEngine,
+                                          SourceLoc loc) {
+  if (loc.isInvalid())
+    return {BridgedStringRef(), 0, 0};
+  auto &sourceManager = bridgedEngine.unbridged()->SourceMgr;
+  auto lineAndColumn = sourceManager.getPresumedLineAndColumnForLoc(loc);
+  return {sourceManager.getDisplayNameForLoc(loc),
+          (SwiftInt)lineAndColumn.first, (SwiftInt)lineAndColumn.second};
+}
+
 bool BridgedDiagnosticEngine_hadAnyError(
     BridgedDiagnosticEngine bridgedEngine) {
   return bridgedEngine.unbridged()->hadAnyError();

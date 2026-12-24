@@ -1,11 +1,24 @@
 // RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1000 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MAX-STEPS
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=0 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ZERO
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=-1 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NEGATIVE
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1e9 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WORD
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=9223372036854775808 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TOO-LARGE
 
 // A loop that never ends stops at the step limit, which counts terminators
 // and calls: the only limit on a run that does not recurse. The loop has an
 // exit the program never takes (the verifier rejects a loop without one).
+// -interpret-sil-max-steps sets the limit, as a positive Int64.
 
-// CHECK: step_limit.sil:[[@LINE+14]]:3: error: cannot interpret program: step limit of 100000000 reached
-// CHECK: step_limit.sil:[[@LINE+13]]:3: note: in @main
+// CHECK: step_limit.sil:[[@LINE+21]]:3: error: cannot interpret program: step limit of 100000000 reached
+// CHECK: step_limit.sil:[[@LINE+20]]:3: note: in @main
+// MAX-STEPS: step_limit.sil:[[@LINE+19]]:3: error: cannot interpret program: step limit of 1000 reached
+// MAX-STEPS: step_limit.sil:[[@LINE+18]]:3: note: in @main
+// ZERO: error: invalid value '0' for -interpret-sil-max-steps
+// NEGATIVE: error: invalid value '-1' for -interpret-sil-max-steps
+// WORD: error: invalid value '1e9' for -interpret-sil-max-steps
+// TOO-LARGE: error: invalid value '9223372036854775808' for -interpret-sil-max-steps
+// ZERO-NOT: step limit
 sil_stage canonical
 import Builtin
 

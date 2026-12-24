@@ -180,6 +180,13 @@ public struct DiagnosticEngine {
              warnUntilLanguageMode: diagnostic.warnUntilLanguageMode)
   }
 
+  /// Where `loc` is, as diagnostics show it: the file's display name, and
+  /// the line and column, counted from 1.
+  public func position(of loc: SourceLoc) -> (file: String, line: Int, column: Int) {
+    let position = bridged.getSourcePosition(loc.bridged)
+    return (String(position.file), position.line, position.column)
+  }
+
   /// Loads the file at `path` and returns a `SourceLoc` pointing to `line` and `column` in the file.
   /// Returns nil if the file cannot be loaded.
   public func getLocationFromExternalSource(path: StringRef, line: Int, column: Int) -> SourceLoc? {

@@ -88,6 +88,7 @@ enum Floats {
   struct OperandError: StopReason {
     let message: String
     var kind: StopKind { .limitation }
+    var category: StopCategory { .run }
   }
 
   static func evaluate(_ op: FloatBuiltinOp, _ args: [InterpValue]) throws -> InterpValue {

@@ -31,6 +31,10 @@ import OptimizerBridging
 ///
 ///   sil-interpreter: main returned <value>
 ///
+/// With `-interpret-sil-stop-json=<file>`, the pass also writes how the run
+/// ended to the file, after its diagnostics, as one JSON object on a line
+/// (`StopRecord`). A path it cannot write is diagnosed.
+///
 /// The interpreter expects canonical OSSA: the module after the mandatory
 /// pipeline, before ownership lowering. It does not modify the module, apart
 /// from deserializing bodies it calls.
@@ -45,12 +49,16 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   let entryPoint = String(taking: context.bridgedPassContext.getEntryPointFunctionName())
   guard let main = context.lookupFunction(name: entryPoint) else {
     context.diagnosticEngine.diagnose(.sil_interpreter_no_main, entryPoint, at: nil)
+    write(StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue, function: nil,
+                     message: "no '\(entryPoint)' function to interpret in the module"), context)
     return
   }
   guard main.isDefinition else {
     context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
                                       "@\(entryPoint) is declared in this module but defined elsewhere",
                                       at: nil)
+    write(StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue, function: entryPoint,
+                     message: "@\(entryPoint) is declared in this module but defined elsewhere"), context)
     return
   }
   let config = context.options.assertConfiguration
@@ -63,13 +71,15 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
                            functions: context.options.interpreterTraceFunctions,
                            recentEvents: context.options.interpreterRecentEvents)
   var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration,
-                      checksExclusivity: context.options.enforceExclusivityDynamic, trace: trace)
+                      checksExclusivity: context.options.enforceExclusivityDynamic, trace: trace,
+                      stepLimit: context.options.interpreterMaxSteps)
   let outcome = engine.run(main, opaqueArguments: arguments)
 
   // The engine wrote the program's output through `PassHost` as the program
   // ran, so all of it comes before any diagnostic.
   let status: Int?
   let trapped: Bool
+  let record: StopRecord
   switch outcome {
   case .returned(let integer, let description):
     status = integer
@@ -79,23 +89,34 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
       // argc returned as is.
       context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
                                         "main returned \(description), which is not an integer", at: nil)
-    }
-    if !context.options.interpretSIL {
+      record = StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue,
+                          function: entryPoint, message: "main returned \(description), which is not an integer",
+                          steps: engine.stepCount)
+    } else {
       let shown = integer.map { String($0) } ?? description
-      let separator = engine.outputEndsLine ? "" : "\n"
-      writeToStdout(Array((separator + "sil-interpreter: main returned \(shown)\n").utf8), context)
+      record = StopRecord(kind: "exit", category: "returned", function: entryPoint,
+                          message: "main returned \(shown)", status: integer, steps: engine.stepCount)
+      if !context.options.interpretSIL {
+        let separator = engine.outputEndsLine ? "" : "\n"
+        writeToStdout(Array((separator + "sil-interpreter: main returned \(shown)\n").utf8), context)
+      }
     }
   case .stopped(let stop):
     // A trap of the program ends it with the status of a native trap; a
-    // limitation of the interpreter means the program did not run to its
-    // end, so there is no status and the frontend fails.
+    // limitation of the interpreter, or a result it leaves undefined, means
+    // the program did not run to its end, so there is no status and the
+    // frontend fails.
     switch stop.kind {
-    case .limitation: status = nil
+    case .limitation, .undefined: status = nil
     case .trap: status = context.bridgedPassContext.getNativeTrapExitStatus()
     case .abort: status = 128 + 6  // SIGABRT
     }
     trapped = stop.kind.isProgramFailure
     diagnose(stop, context)
+    let frame = stop.backtrace.first
+    record = StopRecord(kind: stop.kind.rawValue, category: stop.category.rawValue, instruction: frame?.instruction,
+                        function: frame?.function.name.string, message: stop.message, status: status,
+                        steps: engine.stepCount)
     // How the run got there, unless a trace of calls already shows it. The
     // default diagnostic style holds diagnostics back to group them by file,
     // so they are flushed first, to come before the report.
@@ -108,8 +129,88 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
       }
     }
   }
+  write(record, context)
   if context.options.interpretSIL, let status {
     context.bridgedPassContext.setInterpretedProgramExitStatus(status, trapped)
+  }
+}
+
+/// How the run ended, as -interpret-sil-stop-json writes it: the kind (a
+/// `StopKind`, or `exit`) and category (a `StopCategory`, or `returned` for
+/// an exit); the instruction it stopped at; the function, as a SIL name; the
+/// message; the exit status; and the steps the run took (terminators plus
+/// calls).
+private struct StopRecord {
+  let kind: String
+  let category: String
+  var instruction: Instruction? = nil
+  let function: String?
+  let message: String
+  var status: Int? = nil
+  var steps = 0
+
+  /// One JSON object on a line, with the fields in this order: `kind`,
+  /// `category`, `instruction` (its SIL name, such as `alloc_ref`),
+  /// `builtin` (the builtin's name, if the instruction is one), `function`,
+  /// `location` (`file`, `line` and `column`, as the stop's diagnostic
+  /// shows them), `message`, `status` and `steps`. A field that does not
+  /// apply is null.
+  func json(_ diags: DiagnosticEngine) -> String {
+    let location = instruction.flatMap { position(of: $0, diags) }.map { loc in
+      let (file, line, column) = diags.position(of: loc)
+      return "{\"file\": \(jsonString(file)), \"line\": \(line), \"column\": \(column)}"
+    }
+    let fields: [(String, String?)] = [
+      ("kind", jsonString(kind)),
+      ("category", jsonString(category)),
+      ("instruction", instruction.map { jsonString($0.kindName.string) }),
+      ("builtin", (instruction as? BuiltinInst).map { jsonString($0.name.string) }),
+      ("function", function.map(jsonString)),
+      ("location", location),
+      ("message", jsonString(message)),
+      ("status", status.map { String($0) }),
+      ("steps", String(steps)),
+    ]
+    return "{" + fields.map { "\"\($0.0)\": \($0.1 ?? "null")" }.joined(separator: ", ") + "}\n"
+  }
+}
+
+/// `text` as a JSON string, escaped by hand: `SwiftCompilerSources` has no
+/// Foundation.
+private func jsonString(_ text: String) -> String {
+  var escaped = "\""
+  for scalar in text.unicodeScalars {
+    switch scalar {
+    case "\"": escaped += "\\\""
+    case "\\": escaped += "\\\\"
+    case "\n": escaped += "\\n"
+    case "\r": escaped += "\\r"
+    case "\t": escaped += "\\t"
+    case _ where scalar.value < 0x20:
+      let hex = String(scalar.value, radix: 16)
+      escaped += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+    default:
+      escaped.unicodeScalars.append(scalar)
+    }
+  }
+  return escaped + "\""
+}
+
+/// Writes `record` to the -interpret-sil-stop-json file, replacing it, or
+/// diagnoses why it cannot; does nothing without the option.
+private func write(_ record: StopRecord, _ context: ModulePassContext) {
+  let path = context.options.interpreterStopJSONPath
+  if path.isEmpty {
+    return
+  }
+  let text = record.json(context.diagnosticEngine)
+  let error = path._withBridgedStringRef { bridgedPath in
+    text._withBridgedStringRef { bridgedText in
+      String(taking: context.bridgedPassContext.writeFile(bridgedPath, bridgedText))
+    }
+  }
+  if !error.isEmpty {
+    context.diagnosticEngine.diagnose(.error_opening_output, path, error, at: nil)
   }
 }
 

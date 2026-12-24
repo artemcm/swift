@@ -266,6 +266,7 @@ enum InterpValue: CustomStringConvertible {
 struct MemoryError: StopReason {
   let message: String
   var kind: StopKind { .limitation }
+  var category: StopCategory { .memory }
 }
 
 /// Reading and writing value trees along a path.

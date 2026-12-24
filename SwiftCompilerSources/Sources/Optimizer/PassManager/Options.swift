@@ -48,6 +48,17 @@ struct Options {
     _bridged.getInterpreterRecentEvents()
   }
 
+  /// -interpret-sil-stop-json; empty for none.
+  var interpreterStopJSONPath: String {
+    String(_bridged.getInterpreterStopJSONPath())
+  }
+
+  /// -interpret-sil-max-steps; nil for the interpreter's own default.
+  var interpreterMaxSteps: Int? {
+    let steps = _bridged.getInterpreterMaxSteps()
+    return steps > 0 ? steps : nil
+  }
+
   var useAggressiveReg2MemForCodeSize : Bool {
     _bridged.useAggressiveReg2MemForCodeSize()
   }

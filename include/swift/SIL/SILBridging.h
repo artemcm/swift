@@ -810,6 +810,8 @@ struct BridgedInstruction {
 
   BridgedInstruction(SwiftObject obj) : obj(obj) {}
   BridgedOwnedString getDebugDescription() const;
+  /// The instruction's name in textual SIL, such as `alloc_stack`.
+  SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedStringRef getKindName() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE OptionalBridgedInstruction getNext() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE OptionalBridgedInstruction getPrevious() const;
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedBasicBlock getParent() const;

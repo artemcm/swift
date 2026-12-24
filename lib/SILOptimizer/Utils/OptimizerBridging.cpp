@@ -40,6 +40,8 @@
 #include "swift/SILOptimizer/Utils/SpecializationMangler.h"
 #include "swift/SILOptimizer/Utils/StackNesting.h"
 #include "swift/SILOptimizer/Utils/VariableNameUtils.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/raw_ostream.h"
 
 using namespace swift;
 
@@ -275,6 +277,22 @@ SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
 void BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {
   llvm::outs() << bytes.unbridged();
   llvm::outs().flush();
+}
+
+BridgedOwnedString BridgedPassContext::writeFile(BridgedStringRef path,
+                                                 BridgedStringRef bytes) const {
+  std::error_code error;
+  llvm::raw_fd_ostream out(path.unbridged(), error, llvm::sys::fs::OF_None);
+  if (!error) {
+    out << bytes.unbridged();
+    out.close();
+    if (out.has_error()) {
+      error = out.error();
+      // A stream destroyed with an error it was not asked about is fatal.
+      out.clear_error();
+    }
+  }
+  return BridgedOwnedString(error ? error.message() : std::string());
 }
 
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {

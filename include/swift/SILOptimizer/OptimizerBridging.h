@@ -319,6 +319,10 @@ struct BridgedPassContext {
   SwiftInt getNativeTrapExitStatus() const;
   /// Writes \p bytes to stdout unchanged and flushes it.
   void writeToStdout(BridgedStringRef bytes) const;
+  /// Writes \p bytes to the file at \p path, replacing it. Returns why that
+  /// failed, or an empty string.
+  BridgedOwnedString writeFile(BridgedStringRef path,
+                               BridgedStringRef bytes) const;
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap
   getWitnessMethodSubstitutions(BridgedInstruction applySite, BridgedFunction witness,
                                 BridgedConformance conformance,
@@ -382,6 +386,8 @@ struct BridgedPassContext {
   BRIDGED_INLINE SwiftInt getInterpreterTraceFunctionCount() const;
   BRIDGED_INLINE BridgedStringRef getInterpreterTraceFunction(SwiftInt index) const;
   BRIDGED_INLINE SwiftInt getInterpreterRecentEvents() const;
+  BRIDGED_INLINE BridgedStringRef getInterpreterStopJSONPath() const;
+  BRIDGED_INLINE SwiftInt getInterpreterMaxSteps() const;
   BRIDGED_INLINE void setInterpretedProgramExitStatus(SwiftInt status,
                                                       bool trapped) const;
   /// The SIL name of the program's entry point

@@ -206,6 +206,14 @@ public:
   /// (-interpret-sil-recent).
   unsigned InterpreterRecentEvents = 32;
 
+  /// Where the SIL interpreter writes a JSON record of how the run ended
+  /// (-interpret-sil-stop-json); empty for none.
+  std::string InterpreterStopJSONPath;
+
+  /// The SIL interpreter's step limit (-interpret-sil-max-steps), at most
+  /// INT64_MAX; 0 for the interpreter's own default.
+  uint64_t InterpreterMaxSteps = 0;
+
   /// The trace level named \p name, if it names one.
   static std::optional<unsigned> parseInterpreterTraceLevel(llvm::StringRef name) {
     return llvm::StringSwitch<std::optional<unsigned>>(name)

@@ -1262,6 +1262,13 @@ def interpret_sil_recent_EQ : Joined<["-"], "interpret-sil-recent=">,
   HelpText<"Interpreter events to report after the program stops early "
            "(default 32; 0 for none)">,
   MetaVarName<"<n>">;
+def interpret_sil_stop_json_EQ : Joined<["-"], "interpret-sil-stop-json=">,
+  HelpText<"Write a JSON record of how the interpreted run ended to <file>">,
+  MetaVarName<"<file>">;
+def interpret_sil_max_steps_EQ : Joined<["-"], "interpret-sil-max-steps=">,
+  HelpText<"Stop the interpreted run after <n> steps, terminators and calls "
+           "(default 100000000)">,
+  MetaVarName<"<n>">;
 
 def verify_type_layout : JoinedOrSeparate<["-"], "verify-type-layout">,
   HelpText<"Verify compile-time and runtime type layout information for type">,

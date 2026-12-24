@@ -439,6 +439,18 @@ SwiftInt BridgedPassContext::getInterpreterRecentEvents() const {
   return mod->getOptions().InterpreterRecentEvents;
 }
 
+BridgedStringRef BridgedPassContext::getInterpreterStopJSONPath() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return llvm::StringRef(mod->getOptions().InterpreterStopJSONPath);
+}
+
+SwiftInt BridgedPassContext::getInterpreterMaxSteps() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  // At most SwiftInt's largest value, on a host where it is narrower.
+  uint64_t steps = mod->getOptions().InterpreterMaxSteps;
+  return (SwiftInt)(steps < (uint64_t)INTPTR_MAX ? steps : (uint64_t)INTPTR_MAX);
+}
+
 void BridgedPassContext::setInterpretedProgramExitStatus(SwiftInt status,
                                                          bool trapped) const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();

@@ -422,6 +422,15 @@ struct SILOptOptions {
       "interpret-sil-recent", llvm::cl::init(32),
       llvm::cl::desc("Interpreter events reported after a stop."));
 
+  llvm::cl::opt<std::string> InterpreterStopJSON = llvm::cl::opt<std::string>(
+      "interpret-sil-stop-json",
+      llvm::cl::desc("Write a JSON record of how the interpreted run ended "
+                     "to the file."));
+
+  llvm::cl::opt<std::string> InterpreterMaxSteps = llvm::cl::opt<std::string>(
+      "interpret-sil-max-steps",
+      llvm::cl::desc("Stop the interpreted run after this many steps."));
+
   llvm::cl::opt<bool>
   SILVerifyAll = llvm::cl::opt<bool>("sil-verify-all",
                llvm::cl::Hidden,
@@ -897,6 +906,18 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
       options.InterpreterTraceFunctions.begin(),
       options.InterpreterTraceFunctions.end());
   SILOpts.InterpreterRecentEvents = options.InterpreterRecentEvents;
+  SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
+  if (!options.InterpreterMaxSteps.empty()) {
+    // A positive Int64, as the interpreter counts steps in an Int.
+    int64_t steps;
+    if (StringRef(options.InterpreterMaxSteps).getAsInteger(10, steps) ||
+        steps <= 0) {
+      llvm::errs() << "error: invalid value '" << options.InterpreterMaxSteps
+                   << "' for -interpret-sil-max-steps\n";
+      exit(-1);
+    }
+    SILOpts.InterpreterMaxSteps = steps;
+  }
   SILOpts.VerifyNone = options.SILVerifyNone;
   SILOpts.RemoveRuntimeAsserts = options.RemoveRuntimeAsserts;
   SILOpts.AssertConfig = options.AssertConfId;

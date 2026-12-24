@@ -180,8 +180,8 @@ enum Op {
   /// An instruction the interpreter does not implement yet, or one whose
   /// operands it does not model (such as 128-bit integers). Stops the run as
   /// a limitation of the interpreter when reached; the stop's message adds
-  /// the instruction's text.
-  case unsupported(String)
+  /// the instruction's text. `category` is what the stop is about.
+  case unsupported(String, category: StopCategory = .decoder)
 }
 
 
@@ -336,6 +336,7 @@ struct DecodedInitializer {
 struct DecodeError: StopReason {
   let message: String
   var kind: StopKind { .limitation }
+  var category: StopCategory { .decoder }
 }
 
 /// Builds a `DecodedFunction`: numbers every value, then rewrites each
@@ -465,7 +466,7 @@ struct Decoder {
 
   private func decodeOrUnsupported(_ inst: Instruction) -> Op {
     do {
-      return try decode(inst) ?? .unsupported("instruction not implemented")
+      return try decode(inst) ?? .unsupported("instruction not implemented", category: .instruction)
     } catch let error as DecodeError {
       // stop-coverage: passes on a DecodeError's message; each is listed at its own site
       return .unsupported(error.message)
@@ -599,7 +600,7 @@ struct Decoder {
         return .floatBuiltin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
       }
       guard let op = builtinOp(i) else {
-        return .unsupported("builtin not implemented")
+        return .unsupported("builtin not implemented", category: .builtin)
       }
       if case .byteSwap = op {
         let width = i.type.canonicalType.builtinIntegerWidth

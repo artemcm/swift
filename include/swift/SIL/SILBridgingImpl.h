@@ -1383,6 +1383,10 @@ BridgedType BridgedSILTypeArray::getAt(SwiftInt index) const {
 //                                BridgedInstruction
 //===----------------------------------------------------------------------===//
 
+BridgedStringRef BridgedInstruction::getKindName() const {
+  return swift::getSILInstructionName(unbridged()->getKind());
+}
+
 OptionalBridgedInstruction BridgedInstruction::getNext() const {
   auto iter = std::next(unbridged()->getIterator());
   if (iter == unbridged()->getParent()->end())
