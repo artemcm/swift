@@ -465,14 +465,14 @@ struct Decoder {
     Edge(block: index(of: block), arguments: try slots(operands))
   }
 
-  /// The result of each case of a `select_enum` or `select_enum_addr`, by
-  /// the case's index in its enum.
-  private func selectCases(_ i: SelectEnumInstBase) throws -> [Int: Slot] {
+  /// The results of a `select_enum` or `select_enum_addr`: each case's, by
+  /// the case's index in its enum, and the default's.
+  private func selectResults(_ i: SelectEnumInstBase) throws -> (cases: [Int: Slot], defaultResult: Slot?) {
     var cases: [Int: Slot] = [:]
     for index in 0 ..< i.numCases {
       cases[i.caseIndex(of: index)] = try slot(i.result(of: index))
     }
-    return cases
+    return (cases, try i.defaultResult.map { try slot($0) })
   }
 
   private func decodeOrUnsupported(_ inst: Instruction) -> Op {
@@ -535,11 +535,11 @@ struct Decoder {
     case let i as UncheckedEnumDataInst:
       return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
     case let i as SelectEnumInst:
-      return .selectEnum(dst: try slot(i), source: try slot(i.enumOperand.value),
-                         cases: try selectCases(i), defaultResult: try i.defaultResult.map { try slot($0) })
+      let (dst, source, results) = (try slot(i), try slot(i.enumOperand.value), try selectResults(i))
+      return .selectEnum(dst: dst, source: source, cases: results.cases, defaultResult: results.defaultResult)
     case let i as SelectEnumAddrInst:
-      return .selectEnumAddr(dst: try slot(i), address: try slot(i.enumAddress.value),
-                             cases: try selectCases(i), defaultResult: try i.defaultResult.map { try slot($0) })
+      let (dst, address, results) = (try slot(i), try slot(i.enumAddress.value), try selectResults(i))
+      return .selectEnumAddr(dst: dst, address: address, cases: results.cases, defaultResult: results.defaultResult)
     case let i as MetatypeInst:
       return .metatype(dst: try slot(i), type: i.type.canonicalType)
     case let i as WitnessMethodInst:
@@ -872,13 +872,9 @@ struct Decoder {
   /// `alloc_global`; any other global read before one stops.
   private static func isOnceToken(_ globalAddr: GlobalAddrInst) -> Bool {
     guard globalAddr.global.type.canonicalType.isBuiltinWord else { return false }
-    return globalAddr.uses.contains { use in
-      guard let pointer = use.instruction as? AddressToPointerInst else { return false }
-      return pointer.uses.contains { use in
-        guard let once = use.instruction as? BuiltinInst, once.id == .Once || once.id == .OnceWithContext else {
-          return false
-        }
-        return use.index == 0
+    return globalAddr.uses.users(ofType: AddressToPointerInst.self).contains { pointer in
+      pointer.uses.contains { use in
+        use.index == 0 && (use.instruction as? BuiltinInst).map { $0.id == .Once || $0.id == .OnceWithContext } == true
       }
     }
   }
