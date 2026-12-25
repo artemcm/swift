@@ -51,7 +51,9 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   // absolute against the working directory, if both name one existing file,
   // or if both name one entry of one existing directory: a file the run
   // writes need not exist yet, and a name's ".." cannot be taken away without
-  // the file system, as what precedes it can be a symbolic link.
+  // the file system, as what precedes it can be a symbolic link. One entry's
+  // names can differ in case where the directory ignores case, as macOS's
+  // default file system does.
   SmallString<128> workingDirectory;
   bool knowsWorkingDirectory = !llvm::sys::fs::current_path(workingDirectory);
   auto absolute = [&](StringRef file) {
@@ -61,10 +63,22 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     llvm::sys::path::remove_dots(result);
     return result;
   };
-  auto directoryStatus = [](StringRef file,
-                            llvm::sys::fs::file_status &status) {
+  auto directoryOf = [](StringRef file) {
     StringRef directory = llvm::sys::path::parent_path(file);
-    return !llvm::sys::fs::status(directory.empty() ? "." : directory, status);
+    return directory.empty() ? StringRef(".") : directory;
+  };
+  auto directoryStatus = [&](StringRef file,
+                             llvm::sys::fs::file_status &status) {
+    return !llvm::sys::fs::status(directoryOf(file), status);
+  };
+  // As FileCollector asks: a directory ignores case if its name in upper
+  // case finds it too.
+  auto ignoresCase = [&](StringRef file) {
+    SmallString<128> real;
+    if (llvm::sys::fs::real_path(directoryOf(file), real))
+      return false;
+    std::string upper = real.str().upper();
+    return upper != real.str() && llvm::sys::fs::equivalent(upper, real);
   };
   SmallString<128> absolutePath = absolute(path);
   llvm::sys::fs::file_status pathStatus, pathDirectoryStatus;
@@ -75,12 +89,14 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     if (file.empty() || file == "-")
       continue;
     llvm::sys::fs::file_status status, directory;
+    StringRef name = llvm::sys::path::filename(file);
     if (absolute(file) == absolutePath ||
         (pathExists && !llvm::sys::fs::status(file, status) &&
          llvm::sys::fs::equivalent(status, pathStatus)) ||
-        (pathDirectoryExists && llvm::sys::path::filename(file) == pathName &&
+        (pathDirectoryExists && name.equals_insensitive(pathName) &&
          directoryStatus(file, directory) &&
-         llvm::sys::fs::equivalent(directory, pathDirectoryStatus)))
+         llvm::sys::fs::equivalent(directory, pathDirectoryStatus) &&
+         (name == pathName || ignoresCase(path))))
       return false;
   }
   // The interpreter's pass writes one JSON object, whose first field is the
