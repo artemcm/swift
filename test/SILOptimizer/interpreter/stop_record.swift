@@ -95,6 +95,14 @@
 // STDOUT: error: invalid value '-' in '-interpret-sil-stop-json=-'
 // NO-PATH: error: invalid value '' in '-interpret-sil-stop-json='
 
+// Refusing "-" ends the SIL options' parsing, as other refused arguments do,
+// so a later one is not diagnosed, and "-" is refused once; after an
+// argument an earlier parser refuses, "-" is not diagnosed at all.
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-stop-json=- -interpret-sil-max-steps=0 2>&1 | %FileCheck %s --check-prefix=STDOUT-FIRST --implicit-check-not=error:
+// STDOUT-FIRST: error: invalid value '-' in '-interpret-sil-stop-json=-'
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -no-such-option -interpret-sil-stop-json=- 2>&1 | %FileCheck %s --check-prefix=STDOUT-LATER --implicit-check-not=error:
+// STDOUT-LATER: error: unknown argument: '-no-such-option'
+
 // -interpret-sil-max-steps takes a positive Int64.
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/limit.swift -module-name M -interpret-sil-max-steps=9223372036854775807 2>&1 | %FileCheck %s --check-prefix=LARGEST
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -interpret-sil-max-steps=0 2>&1 | %FileCheck %s --check-prefix=ZERO

@@ -3353,15 +3353,22 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
 
   if (const Arg *A = Args.getLastArg(OPT_interpret_sil_stop_json_EQ)) {
     // Only -interpret-sil runs the interpreter, which writes the record (and
-    // performFrontend removes an earlier record only for it). performFrontend
-    // checks the path: "-" would mean stdout, which the program's output
-    // takes, and a file another argument names would be replaced.
+    // performFrontend removes an earlier record only for it). The path must
+    // name a file: "-" would mean stdout, which the program's output takes.
+    // (performFrontend refuses a file another argument names, which the
+    // record would replace.)
     if (FEOpts.RequestedAction != FrontendOptions::ActionType::InterpretSIL) {
       Diags.diagnose(SourceLoc(), diag::error_option_missing_required_argument,
                      A->getAsString(Args), "-interpret-sil");
       return true;
     }
-    Opts.InterpreterStopJSONPath = A->getValue();
+    StringRef path = A->getValue();
+    if (path.empty() || path == "-") {
+      Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                     A->getAsString(Args), A->getValue());
+      return true;
+    }
+    Opts.InterpreterStopJSONPath = path.str();
   }
 
   if (const Arg *A = Args.getLastArg(OPT_sil_inline_threshold)) {
