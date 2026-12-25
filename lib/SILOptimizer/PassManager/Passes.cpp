@@ -66,17 +66,20 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   SmallString<128> absolutePath = absolute(path);
   llvm::sys::fs::file_status pathStatus;
   bool pathExists = !llvm::sys::fs::status(path, pathStatus);
-  bool madeForTheQuestion = false;
+  bool made = false, known = pathExists;
   if (!pathExists) {
-    auto made = llvm::sys::fs::openNativeFileForWrite(
+    auto file = llvm::sys::fs::openNativeFileForWrite(
         path, llvm::sys::fs::CD_CreateNew, llvm::sys::fs::OF_None);
-    if (made) {
-      llvm::sys::fs::closeFile(*made);
-      madeForTheQuestion = !llvm::sys::fs::status(path, pathStatus);
+    if (file) {
+      // The status of the file made, which no other process can take away
+      // from under the question first.
+      made = true;
+      known = !llvm::sys::fs::status(*file, pathStatus);
+      llvm::sys::fs::closeFile(*file);
     } else {
       // Its directory cannot take it, or another process made it since.
-      llvm::consumeError(made.takeError());
-      pathExists = !llvm::sys::fs::status(path, pathStatus);
+      llvm::consumeError(file.takeError());
+      known = pathExists = !llvm::sys::fs::status(path, pathStatus);
     }
   }
   bool named = false;
@@ -85,14 +88,13 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
       continue;
     llvm::sys::fs::file_status status;
     if (absolute(file) == absolutePath ||
-        ((pathExists || madeForTheQuestion) &&
-         !llvm::sys::fs::status(file, status) &&
+        (known && !llvm::sys::fs::status(file, status) &&
          llvm::sys::fs::equivalent(status, pathStatus))) {
       named = true;
       break;
     }
   }
-  if (madeForTheQuestion)
+  if (made)
     llvm::sys::fs::remove(path);
   if (named)
     return false;
