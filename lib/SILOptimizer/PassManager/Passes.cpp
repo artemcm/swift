@@ -48,8 +48,10 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   // The frontend parses its arguments in the IO sandbox.
   auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
   // A file names the record's file if the two names are the same once made
-  // absolute against the working directory, or if both name one existing
-  // file.
+  // absolute against the working directory, if both name one existing file,
+  // or if both name one entry of one existing directory: a file the run
+  // writes need not exist yet, and a name's ".." cannot be taken away without
+  // the file system, as what precedes it can be a symbolic link.
   SmallString<128> workingDirectory;
   bool knowsWorkingDirectory = !llvm::sys::fs::current_path(workingDirectory);
   auto absolute = [&](StringRef file) {
@@ -59,16 +61,26 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     llvm::sys::path::remove_dots(result);
     return result;
   };
+  auto directoryStatus = [](StringRef file,
+                            llvm::sys::fs::file_status &status) {
+    StringRef directory = llvm::sys::path::parent_path(file);
+    return !llvm::sys::fs::status(directory.empty() ? "." : directory, status);
+  };
   SmallString<128> absolutePath = absolute(path);
-  llvm::sys::fs::file_status pathStatus;
+  llvm::sys::fs::file_status pathStatus, pathDirectoryStatus;
   bool pathExists = !llvm::sys::fs::status(path, pathStatus);
+  bool pathDirectoryExists = directoryStatus(path, pathDirectoryStatus);
+  StringRef pathName = llvm::sys::path::filename(path);
   for (StringRef file : files) {
     if (file.empty() || file == "-")
       continue;
-    llvm::sys::fs::file_status status;
+    llvm::sys::fs::file_status status, directory;
     if (absolute(file) == absolutePath ||
         (pathExists && !llvm::sys::fs::status(file, status) &&
-         llvm::sys::fs::equivalent(status, pathStatus)))
+         llvm::sys::fs::equivalent(status, pathStatus)) ||
+        (pathDirectoryExists && llvm::sys::path::filename(file) == pathName &&
+         directoryStatus(file, directory) &&
+         llvm::sys::fs::equivalent(directory, pathDirectoryStatus)))
       return false;
   }
   // The interpreter's pass writes one JSON object, whose first field is the

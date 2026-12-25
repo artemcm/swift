@@ -25,9 +25,19 @@
 // RUN: cp %s %t/input.sil
 // RUN: not %target-sil-opt -sil-interpreter %t/input.sil -interpret-sil-stop-json=%t/input.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INPUT
 // RUN: not %target-sil-opt -sil-interpreter %t/input.sil -interpret-sil-max-steps=1000 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INPUT-RUNS
-// Nor the output, by another name for it.
+// Nor the output, by another name for it, which need not exist yet: here
+// through a directory and "..", which only the file system can take away.
 // RUN: not %target-sil-opt -sil-interpreter %s -o %t/output.sil -interpret-sil-stop-json=%t/./output.sil 2>&1 | %FileCheck %s --check-prefix=OUTPUT
+// RUN: mkdir -p %t/sub
+// RUN: not %target-sil-opt -sil-interpreter %s -o %t/output.sil -interpret-sil-stop-json=%t/sub/../output.sil 2>&1 | %FileCheck %s --check-prefix=OUTPUT
+// RUN: test ! -e %t/output.sil
 // OUTPUT: error: invalid value '{{.*}}output.sil' for -interpret-sil-stop-json
+// Nor a VFS overlay, which sil-opt reads as a file.
+// RUN: echo '{"version": 0, "roots": []}' > %t/overlay.json
+// RUN: cp %t/overlay.json %t/overlay-copy.json
+// RUN: not %target-sil-opt -sil-interpreter %s -vfsoverlay %t/overlay.json -interpret-sil-stop-json=%t/overlay.json -o /dev/null 2>&1 | %FileCheck %s --check-prefix=OVERLAY
+// RUN: cmp %t/overlay.json %t/overlay-copy.json
+// OVERLAY: error: invalid value '{{.*}}overlay.json' for -interpret-sil-stop-json
 // A run that ends at an option the command line parser refuses, unknown
 // or with a value of the wrong type, removes an earlier record too.
 // RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1000 -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null

@@ -704,11 +704,13 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
     // A file ("-" would mean stdout, which the program's output takes), and
     // not one sil-opt reads or writes, which the record would replace.
     StringRef path = options.InterpreterStopJSON;
-    if (!prepareInterpreterStopRecord(
-            path, {StringRef(options.InputFilename),
-                   StringRef(options.OutputFilename),
-                   StringRef(options.RemarksFilename),
-                   StringRef(options.ExplicitSwiftModuleMapPath)})) {
+    SmallVector<StringRef, 8> files = {
+        StringRef(options.InputFilename), StringRef(options.OutputFilename),
+        StringRef(options.RemarksFilename),
+        StringRef(options.ExplicitSwiftModuleMapPath)};
+    for (const std::string &overlay : options.VFSOverlays)
+      files.push_back(overlay);
+    if (!prepareInterpreterStopRecord(path, files)) {
       llvm::errs() << "error: invalid value '" << path
                    << "' for -interpret-sil-stop-json\n";
       exit(-1);
