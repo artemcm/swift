@@ -9,6 +9,8 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/same_metatype.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SAME-METATYPE
 // RUN: not %target-sil-opt -sil-interpreter %t/bswap_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BSWAP-OPERAND
 // RUN: not %target-sil-opt -sil-interpreter %t/ctpop_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CTPOP-OPERAND
+// RUN: not %target-sil-opt -sil-interpreter %t/once.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ONCE
+// RUN: not %target-sil-opt -sil-interpreter %t/once_context.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ONCE-CONTEXT
 
 // The SIL parser and verifier accept a builtin with any number of operands,
 // and a function with the name of one the interpreter shims but another
@@ -22,6 +24,8 @@
 // INTTOPTR:  error: cannot interpret program: builtin with 0 operands, which takes 1: `%0 = builtin "inttoptr_Word"() : $Builtin.RawPointer`
 // ENUM-TAG:  error: cannot interpret program: builtin with 0 operands, which takes 1: `%0 = builtin "getEnumTag"() : $Builtin.Int32`
 // SAME-METATYPE: error: cannot interpret program: builtin with 1 operand, which takes 2: `%1 = builtin "is_same_metatype"(%0 : $@thick Builtin.Int64.Type) : $Builtin.Int1`
+// ONCE:      error: cannot interpret program: builtin with 1 operand, which takes 2: `%2 = builtin "once"(%1 : $Builtin.RawPointer) : $Builtin.SILToken`
+// ONCE-CONTEXT: error: cannot interpret program: builtin with 2 operands, which takes 3: `%3 = builtin "onceWithContext"(%1 : $Builtin.RawPointer, %2 : $@convention(c) (Builtin.RawPointer) -> ()) : $()`
 
 //--- integer.sil
 sil_stage canonical
@@ -134,4 +138,37 @@ bb0:
   // CTPOP-OPERAND: error: cannot interpret program: int_ctpop_Int16 of a $Builtin.Int12 operand for a $Builtin.Int16 result
   %1 = builtin "int_ctpop_Int16"(%0 : $Builtin.Int12) : $Builtin.Int16
   return %1
+}
+
+//--- once.sil
+sil_stage canonical
+import Builtin
+
+sil_global @token : $Builtin.Word
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 : $*Builtin.Word to $Builtin.RawPointer
+  %2 = builtin "once"(%1 : $Builtin.RawPointer) : $Builtin.SILToken
+  %3 = integer_literal $Builtin.Int64, 0
+  return %3
+}
+
+//--- once_context.sil
+sil_stage canonical
+import Builtin
+
+sil_global @token : $Builtin.Word
+
+sil @initialize : $@convention(c) (Builtin.RawPointer) -> ()
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 : $*Builtin.Word to $Builtin.RawPointer
+  %2 = function_ref @initialize : $@convention(c) (Builtin.RawPointer) -> ()
+  %3 = builtin "onceWithContext"(%1 : $Builtin.RawPointer, %2 : $@convention(c) (Builtin.RawPointer) -> ()) : $()
+  %4 = integer_literal $Builtin.Int64, 0
+  return %4
 }

@@ -3351,11 +3351,17 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
                          ClangImporterOptions &ClangOpts) {
   using namespace options;
 
-  // The interpreter's stop record first, so that whatever argument is
-  // refused after it, performFrontend removes an earlier run's record.
   if (const Arg *A = Args.getLastArg(OPT_interpret_sil_stop_json_EQ)) {
-    // A file: "-" would mean stdout, which the program's output takes.
-    // (performFrontend refuses an input, which the record would replace.)
+    // Only -interpret-sil runs the interpreter, which writes the record (and
+    // performFrontend removes an earlier record only for it). The path must
+    // name a file: "-" would mean stdout, which the program's output takes.
+    // (performFrontend refuses a file another argument names, which the
+    // record would replace.)
+    if (FEOpts.RequestedAction != FrontendOptions::ActionType::InterpretSIL) {
+      Diags.diagnose(SourceLoc(), diag::error_option_missing_required_argument,
+                     A->getAsString(Args), "-interpret-sil");
+      return true;
+    }
     StringRef path = A->getValue();
     if (path.empty() || path == "-") {
       Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,

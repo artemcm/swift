@@ -117,18 +117,21 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
     }
     trapped = stop.kind.isProgramFailure
     diagnose(stop, context)
+    // The default diagnostic style holds diagnostics back, to group them by
+    // file. They are flushed here, whatever the trace, so that they come
+    // before the report of recent events, and the record's location is taken
+    // after they print (a macro expansion's file is the copy that printing
+    // writes, if it writes one).
+    context.diagnosticEngine.flush()
     // A stop with no frame is one in pushing the entry point's own frame
     // (its body cannot be decoded, say), so it is the entry point's.
     let frame = stop.backtrace.first
     record = StopRecord(kind: stop.kind.rawValue, category: stop.category.rawValue, instruction: frame?.instruction,
                         function: frame?.function.name.string ?? entryPoint, message: stop.message,
                         status: status, steps: engine.stepCount)
-    // How the run got there, unless a trace of calls already shows it. The
-    // default diagnostic style holds diagnostics back to group them by file,
-    // so they are flushed first, to come before the report.
+    // How the run got there, unless a trace of calls already shows it.
     let recent = engine.recentEvents()
     if trace.level < .calls && !recent.isEmpty {
-      context.diagnosticEngine.flush()
       debugLog(prefix: false, "recent interpreter events, oldest first:")
       for line in recent {
         debugLog(prefix: false, line)
@@ -158,9 +161,10 @@ private struct StopRecord {
   /// One JSON object on a line, with the fields in this order: `kind`,
   /// `category`, `instruction` (its SIL name, such as `alloc_ref`),
   /// `builtin` (the builtin's name, if the instruction is one), `function`,
-  /// `location` (`file`, `line` and `column`, as the stop's diagnostic
-  /// shows them), `message`, `status` and `steps`. A field that does not
-  /// apply is null.
+  /// `location` (`file`, `line` and `column`, as the stop's LLVM-style
+  /// diagnostic shows them: the default style shows a macro expansion's file
+  /// as `macro expansion #<name>`), `message`, `status` and `steps`. A field
+  /// that does not apply is null.
   func json(_ diags: DiagnosticEngine) -> String {
     let location = instruction.flatMap { position(of: $0, diags) }.map { loc in
       let (file, line, column) = diags.position(of: loc)

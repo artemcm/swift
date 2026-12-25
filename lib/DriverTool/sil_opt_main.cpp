@@ -692,25 +692,31 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
 
   SILOptOptions options;
 
-  llvm::cl::ParseCommandLineOptions(argv.size(), argv.data(), "Swift SIL optimizer\n");
+  // An option llvm::cl refuses is reported here and ends the run below, after
+  // an earlier stop record is removed.
+  bool optionsParsed = llvm::cl::ParseCommandLineOptions(
+      argv.size(), argv.data(), "Swift SIL optimizer\n", &llvm::errs());
 
   // The interpreter's stop record first: an earlier run's record must not
   // pass for this run's, which can end before the pass writes one, at an
-  // option refused below or SIL that does not parse, say.
+  // option refused above or below or SIL that does not parse, say.
   if (options.InterpreterStopJSON.getNumOccurrences()) {
-    // A file, and not the input, which the record would replace: "-" would
-    // mean stdout, which the program's output takes.
+    // A file, and not one sil-opt reads or writes, which the record would
+    // replace: "-" would mean stdout, which the program's output takes.
     StringRef path = options.InterpreterStopJSON;
-    StringRef input = options.InputFilename;
     if (path.empty() || path == "-" ||
-        (input != "-" &&
-         (path == input || llvm::sys::fs::equivalent(path, input)))) {
+        !prepareInterpreterStopRecord(
+            path, {StringRef(options.InputFilename),
+                   StringRef(options.OutputFilename),
+                   StringRef(options.RemarksFilename),
+                   StringRef(options.ExplicitSwiftModuleMapPath)})) {
       llvm::errs() << "error: invalid value '" << path
                    << "' for -interpret-sil-stop-json\n";
       exit(-1);
     }
-    removeInterpreterStopRecord(path);
   }
+  if (!optionsParsed)
+    exit(1);
 
   if (options.PrintStats)
     llvm::EnableStatistics();

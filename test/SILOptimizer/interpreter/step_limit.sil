@@ -25,6 +25,20 @@
 // RUN: cp %s %t/input.sil
 // RUN: not %target-sil-opt -sil-interpreter %t/input.sil -interpret-sil-stop-json=%t/input.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INPUT
 // RUN: not %target-sil-opt -sil-interpreter %t/input.sil -interpret-sil-max-steps=1000 -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INPUT-RUNS
+// Nor the output, by another name for it.
+// RUN: not %target-sil-opt -sil-interpreter %s -o %t/output.sil -interpret-sil-stop-json=%t/./output.sil 2>&1 | %FileCheck %s --check-prefix=OUTPUT
+// OUTPUT: error: invalid value '{{.*}}output.sil' for -interpret-sil-stop-json
+// A run that ends at an option the command line parser refuses, unknown
+// or with a value of the wrong type, removes an earlier record too.
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1000 -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
+// RUN: test -s %t/reused.json
+// RUN: not %target-sil-opt -sil-interpreter %s -no-such-option -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNKNOWN
+// RUN: test ! -e %t/reused.json
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-max-steps=1000 -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>/dev/null
+// RUN: not %target-sil-opt -sil-interpreter %s -interpret-sil-recent=abc -interpret-sil-stop-json=%t/reused.json -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NOT-A-NUMBER
+// RUN: test ! -e %t/reused.json
+// UNKNOWN: Unknown command line argument '-no-such-option'
+// NOT-A-NUMBER: 'abc' value invalid for uint argument
 
 // A loop that never ends stops at the step limit, which counts terminators
 // and calls: the only limit on a run that does not recurse. The loop has an

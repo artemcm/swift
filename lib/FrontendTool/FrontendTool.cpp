@@ -3147,31 +3147,45 @@ collectSupplementaryOutputPaths(ArrayRef<const char *> Args,
   return paths;
 }
 
-/// Prepares the path of -interpret-sil-stop-json, if the arguments, even
-/// ones refused, set it: refuses an input, which the record would replace,
-/// and removes an earlier run's record, so that a run that ends before the
-/// interpreter writes its own (at an argument refused after the option, a
+/// Prepares the path of an -interpret-sil run's stop record
+/// (-interpret-sil-stop-json), reading the arguments themselves, so that it
+/// does even when parsing them stopped before the SIL options: refuses a path
+/// that names a file another argument names (an input, a file list, an
+/// output), or an input that a file list names, if parsing read it, which the
+/// record would replace; and removes an earlier run's record, so that a run
+/// that ends before the interpreter writes its own (at a refused argument, a
 /// missing input, or a compile error, say) leaves none. Returns true if it
 /// refuses the path.
-static bool prepareInterpreterStopRecord(const CompilerInvocation &invocation,
-                                         llvm::vfs::FileSystem &fs,
-                                         DiagnosticEngine &diags) {
-  StringRef path = invocation.getSILOptions().InterpreterStopJSONPath;
-  if (path.empty())
+static bool prepareStopRecord(ArrayRef<const char *> args,
+                              const CompilerInvocation &invocation,
+                              DiagnosticEngine &diags) {
+  using namespace options;
+  unsigned missingIndex, missingCount;
+  std::unique_ptr<llvm::opt::OptTable> table = createSwiftOptTable();
+  llvm::opt::InputArgList parsed =
+      table->ParseArgs(args, missingIndex, missingCount, FrontendOption);
+  const llvm::opt::Arg *option =
+      parsed.getLastArg(OPT_interpret_sil_stop_json_EQ);
+  const llvm::opt::Arg *mode = parsed.getLastArg(OPT_modes_Group);
+  // parseArgs refuses the option for another action, and "-" and an empty
+  // path.
+  if (!option || !mode || !mode->getOption().matches(OPT_interpret_sil))
     return false;
-  auto record = fs.status(path);
+  StringRef path = option->getValue();
+  if (path.empty() || path == "-")
+    return false;
+  SmallVector<StringRef, 32> files;
+  for (const llvm::opt::Arg *arg : parsed)
+    if (!arg->getOption().matches(OPT_interpret_sil_stop_json_EQ))
+      files.append(arg->getValues().begin(), arg->getValues().end());
   for (const InputFile &input :
-       invocation.getFrontendOptions().InputsAndOutputs.getAllInputs()) {
-    auto status = fs.status(input.getFileName());
-    if (input.getFileName() == path ||
-        (record && status && record->equivalent(*status))) {
-      diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
-                     "-interpret-sil-stop-json=" + path.str(), path);
-      return true;
-    }
-  }
-  removeInterpreterStopRecord(path);
-  return false;
+       invocation.getFrontendOptions().InputsAndOutputs.getAllInputs())
+    files.push_back(input.getFileName());
+  if (prepareInterpreterStopRecord(path, files))
+    return false;
+  diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
+                 option->getAsString(parsed), path);
+  return true;
 }
 
 int swift::performFrontend(ArrayRef<const char *> Args,
@@ -3251,7 +3265,7 @@ int swift::performFrontend(ArrayRef<const char *> Args,
       Invocation.parseArgs(Args, Instance->getDiags(),
                            &configurationFileBuffers, workingDirectory,
                            MainExecutablePath, RealFS);
-  if (prepareInterpreterStopRecord(Invocation, *RealFS, Instance->getDiags()))
+  if (prepareStopRecord(Args, Invocation, Instance->getDiags()))
     argumentsFailed = true;
   if (argumentsFailed) {
     return finishDiagProcessing(1, /*verifierEnabled*/ false);

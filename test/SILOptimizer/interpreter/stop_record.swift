@@ -42,6 +42,40 @@
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/input.swift -module-name M -interpret-sil-stop-json=%t/input.swift 2>&1 | %FileCheck %s --check-prefix=INPUT
 // RUN: %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/input.swift -module-name M
 // INPUT: error: invalid value '{{.*}}input.swift' in '-interpret-sil-stop-json={{.*}}input.swift'
+// Nor a file another argument names, as a file list does, or an input a
+// file list names.
+// RUN: echo %t/exit.swift > %t/files.txt
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm -filelist %t/files.txt -module-name M -interpret-sil-stop-json=%t/files.txt 2>&1 | %FileCheck %s --check-prefix=FILE-LIST
+// RUN: %FileCheck %s --check-prefix=FILE-LIST-KEPT < %t/files.txt
+// RUN: cp %t/exit.swift %t/listed.swift
+// RUN: echo %t/listed.swift > %t/listed.txt
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm -filelist %t/listed.txt -module-name M -interpret-sil-stop-json=%t/listed.swift 2>&1 | %FileCheck %s --check-prefix=LISTED
+// RUN: %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/listed.swift -module-name M
+// FILE-LIST: error: invalid value '{{.*}}files.txt' in '-interpret-sil-stop-json={{.*}}files.txt'
+// FILE-LIST-KEPT: exit.swift
+// LISTED: error: invalid value '{{.*}}listed.swift' in '-interpret-sil-stop-json={{.*}}listed.swift'
+// A run that ends at an argument refused before the SIL options are read
+// removes an earlier record too: one the frontend does not know, and one
+// -interpret-sil does not allow.
+// RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/reused.json -no-such-option 2>&1 | %FileCheck %s --check-prefix=UNKNOWN
+// RUN: test ! -e %t/reused.json
+// RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/reused.json -enable-deterministic-check 2>&1 | %FileCheck %s --check-prefix=NOT-ALLOWED
+// RUN: test ! -e %t/reused.json
+// UNKNOWN: error: unknown argument: '-no-such-option'
+// NOT-ALLOWED: error: argument '-enable-deterministic-check' is not allowed with '-interpret-sil'
+// Only a record is removed: a file the path names by mistake stays.
+// RUN: echo 'notes, not a record' > %t/notes.txt
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/notes.txt -interpret-sil-max-steps=0 2>/dev/null
+// RUN: %FileCheck %s --check-prefix=NOTES < %t/notes.txt
+// NOTES: notes, not a record
+// The record is -interpret-sil's: another action refuses the option, and
+// leaves the file at the path.
+// RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: not %target-swift-frontend -typecheck -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/reused.json 2>&1 | %FileCheck %s --check-prefix=ACTION
+// RUN: test -s %t/reused.json
+// ACTION: error: option '-interpret-sil-stop-json={{.*}}reused.json' is missing a required argument (-interpret-sil)
 // RUN: echo 'a record an earlier run wrote,' > %t/stale.json
 // RUN: echo 'and a line after it that is longer than the record this run writes, which a write that did not truncate the file would leave behind it' >> %t/stale.json
 // RUN: %{python} %S/Inputs/stop_record.py %t/stale.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT

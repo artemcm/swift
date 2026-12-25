@@ -320,7 +320,10 @@ struct BridgedPassContext {
   /// Writes \p bytes to stdout unchanged and flushes it.
   void writeToStdout(BridgedStringRef bytes) const;
   /// Writes \p bytes to the file at \p path, replacing it. Returns why that
-  /// failed, or an empty string.
+  /// failed, or an empty string. It writes outside the virtual file system
+  /// and the output backend, so only for an action that is neither sandboxed
+  /// nor cached, as -interpret-sil is (it is how the interpreter writes its
+  /// stop record).
   BridgedOwnedString writeFile(BridgedStringRef path,
                                BridgedStringRef bytes) const;
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap

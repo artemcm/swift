@@ -33,16 +33,48 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
 
 using namespace swift;
 
-void swift::removeInterpreterStopRecord(StringRef path) {
-  // The virtual file system cannot remove a file.
+/// Whether `a` and `b` name one file: by name, made absolute against the
+/// working directory, or as one existing file.
+static bool namesSameFile(StringRef a, StringRef b) {
+  if (a == b)
+    return true;
+  SmallString<128> absoluteA(a), absoluteB(b);
+  if (!llvm::sys::fs::make_absolute(absoluteA) &&
+      !llvm::sys::fs::make_absolute(absoluteB)) {
+    llvm::sys::path::remove_dots(absoluteA);
+    llvm::sys::path::remove_dots(absoluteB);
+    if (absoluteA == absoluteB)
+      return true;
+  }
+  return llvm::sys::fs::equivalent(a, b);
+}
+
+bool swift::prepareInterpreterStopRecord(StringRef path,
+                                         ArrayRef<StringRef> files) {
+  // The frontend parses its arguments in the IO sandbox.
   auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
-  if (!path.empty() && llvm::sys::fs::is_regular_file(path))
-    llvm::sys::fs::remove(path);
+  if (llvm::any_of(files, [&](StringRef file) {
+        return !file.empty() && file != "-" && namesSameFile(file, path);
+      }))
+    return false;
+  // The interpreter's pass writes one JSON object, whose first field is the
+  // kind (StopRecord in SILInterpreterPass.swift).
+  StringRef recordStart = "{\"kind\": \"";
+  if (llvm::sys::fs::is_regular_file(path)) {
+    auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
+    if (start && (*start)->getBuffer() == recordStart)
+      llvm::sys::fs::remove(path);
+  }
+  return true;
 }
 
 void swift::runSILGenPasses(SILModule &Module, bool VerifySILGen) {
