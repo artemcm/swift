@@ -255,10 +255,13 @@ enum InterpValue: CustomStringConvertible {
   case witness(Function, Conformance)
   case metatype(CanonicalType)
   case address(Address)
-  case rawPointer(Pointer)
+  /// A pointer. Boxed, as is `pointerWord`'s: the type a pointer keeps makes
+  /// `Pointer` the largest payload, which would make every value 40 bytes
+  /// instead of 24.
+  indirect case rawPointer(Pointer)
   /// A `Builtin.Word` made from a pointer by `ptrtoint_Word`. It keeps its
   /// pointer, so `inttoptr_Word` restores it; using it as a number traps.
-  case pointerWord(Pointer)
+  indirect case pointerWord(Pointer)
   /// A leaf of raw bytes, such as a string literal's contents.
   case bytes([UInt8])
   case coroutine(Coroutine)

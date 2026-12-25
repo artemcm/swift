@@ -710,7 +710,11 @@ public struct Engine<Host: InterpreterHost> {
             try enter(block: normal, argument: value, in: callerFrame())
           case .once(let resultSlot, let token):
             let caller = try callerFrame()
-            try setOnceToken(token, to: OnceToken.done, width: try onceState(at: token).width, in: caller)
+            // The token is read again, as the initializer can write it (its
+            // own `global_addr` of the token's global reaches the token): one
+            // it left holding no state stops, as at the `once`.
+            let state = try onceState(at: token)
+            try setOnceToken(token, to: OnceToken.done, width: state.width, in: caller)
             caller.slots[resultSlot] = .aggregate([])
             caller.index += 1
           case .coroutineStart, .coroutineAborted:
@@ -1104,10 +1108,6 @@ public struct Engine<Host: InterpreterHost> {
       function = f
       calleeSubstitutions = targetSubstitutions
     case .witness(let f, let conformance):
-      // The witness's substitutions come from the apply that calls it.
-      guard targetSite is any ApplySite else {
-        throw limitation("call of witness method \(Tracer.name(of: f)) by \(targetSite.kindName), which is not an apply")
-      }
       function = f
       resolution.witness = conformance
       let key = WitnessSubstitutionsKey(site: ObjectIdentifier(targetSite), witness: f, conformance: conformance,
@@ -1115,6 +1115,11 @@ public struct Engine<Host: InterpreterHost> {
       if let known = witnessSubstitutions[key] {
         calleeSubstitutions = known
       } else {
+        // The witness's substitutions come from the apply that calls it. (A
+        // site the cache holds passed this check.)
+        guard targetSite is any ApplySite else {
+          throw limitation("call of witness method \(Tracer.name(of: f)) by \(targetSite.kindName), which is not an apply")
+        }
         calleeSubstitutions = host.witnessSubstitutions(
           applySite: targetSite, witness: f, conformance: conformance, original: targetSubstitutions)
         witnessSubstitutions[key] = calleeSubstitutions
