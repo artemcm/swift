@@ -931,15 +931,13 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   SILOpts.InterpreterRecentEvents = options.InterpreterRecentEvents;
   SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
   if (options.InterpreterMaxSteps.getNumOccurrences()) {
-    // A positive Int64, as the interpreter counts steps in an Int.
-    int64_t steps;
-    if (StringRef(options.InterpreterMaxSteps).getAsInteger(10, steps) ||
-        steps <= 0) {
+    auto steps = SILOptions::parseInterpreterMaxSteps(options.InterpreterMaxSteps);
+    if (!steps) {
       llvm::errs() << "error: invalid value '" << options.InterpreterMaxSteps
                    << "' for -interpret-sil-max-steps\n";
       exit(-1);
     }
-    SILOpts.InterpreterMaxSteps = steps;
+    SILOpts.InterpreterMaxSteps = *steps;
   }
   SILOpts.VerifyNone = options.SILVerifyNone;
   SILOpts.RemoveRuntimeAsserts = options.RemoveRuntimeAsserts;

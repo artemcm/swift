@@ -229,6 +229,15 @@ enum BuiltinOp {
     case .assertConfiguration: return 0
     }
   }
+
+  /// Whether the builtin gives a value of its operand's type, which the SIL
+  /// verifier does not check is the result's.
+  var givesOperandType: Bool {
+    switch self {
+    case .bitCount, .byteSwap, .assumeNonNegative: return true
+    default: return false
+    }
+  }
 }
 
 extension Op {
@@ -603,22 +612,15 @@ struct Decoder {
       guard let op = builtinOp(i) else {
         return .unsupported("builtin not implemented", category: .builtin)
       }
-      switch op {
-      case .bitCount, .byteSwap, .assumeNonNegative:
-        if case .byteSwap = op {
-          let width = i.type.canonicalType.builtinIntegerWidth
-          if width % 16 != 0 {
-            return .unsupported("int_bswap of \(width) bits, which LLVM allows only for a multiple of 16")
-          }
+      if case .byteSwap = op {
+        let width = i.type.canonicalType.builtinIntegerWidth
+        if width % 16 != 0 {
+          return .unsupported("int_bswap of \(width) bits, which LLVM allows only for a multiple of 16")
         }
-        try Decoder.checkOperandCount(of: i, op.operandCount)
-        // Each gives a value of its operand's type, which the SIL verifier
-        // does not check is the result's.
-        if i.arguments[0].type != i.type {
-          return .unsupported("\(i.name.string) of a \(i.arguments[0].type) operand for a \(i.type) result")
-        }
-      default:
-        try Decoder.checkOperandCount(of: i, op.operandCount)
+      }
+      try Decoder.checkOperandCount(of: i, op.operandCount)
+      if op.givesOperandType && i.arguments[0].type != i.type {
+        return .unsupported("\(i.name.string) of a \(i.arguments[0].type) operand for a \(i.type) result")
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:

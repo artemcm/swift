@@ -3711,14 +3711,13 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
     Opts.InterpreterRecentEvents = count;
   }
   if (const Arg *A = Args.getLastArg(OPT_interpret_sil_max_steps_EQ)) {
-    // A positive Int64, as the interpreter counts steps in an Int.
-    int64_t steps;
-    if (StringRef(A->getValue()).getAsInteger(10, steps) || steps <= 0) {
+    auto steps = SILOptions::parseInterpreterMaxSteps(A->getValue());
+    if (!steps) {
       Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
                      A->getAsString(Args), A->getValue());
       return true;
     }
-    Opts.InterpreterMaxSteps = steps;
+    Opts.InterpreterMaxSteps = *steps;
   }
   if (const Arg *A = Args.getLastArg(OPT_external_pass_pipeline_filename))
     Opts.ExternalPassPipelineFilename = A->getValue();

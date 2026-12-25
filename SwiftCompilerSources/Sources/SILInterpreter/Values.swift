@@ -97,8 +97,7 @@ final class BlockReleaser {
   /// Takes `value`, leaving `.uninitialized`, so that the block it was in
   /// releases nothing when it goes, and releases it.
   func release(_ value: inout InterpValue) {
-    pending.append(.uninitialized)
-    swap(&pending[pending.count - 1], &value)
+    pending.append(exchange(&value, with: .uninitialized))
     if releasing { return }
     releasing = true
     // Dropping a value can free blocks, which add their values.

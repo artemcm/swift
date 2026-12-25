@@ -21,6 +21,9 @@ private enum OnceToken {
   static let notRun: Int64 = 0
   static let running: Int64 = 1
   static let done: Int64 = -1
+
+  /// Whether `value` is one of the states.
+  static func isState(_ value: Int64) -> Bool { value == notRun || value == running || value == done }
 }
 
 /// One activation of an interpreted function. Frames live on the engine's
@@ -77,17 +80,6 @@ final class Frame {
   /// `type`, which may mention the function's archetypes, in this activation.
   func substitute(_ type: CanonicalType) -> CanonicalType {
     substitutions.isEmpty ? type : type.subst(with: substitutions)
-  }
-
-  /// `type`, the type of a SIL value, in this activation, as a lowered type.
-  /// A substitution's replacement is a formal type (`Int.Type`, not
-  /// `@thick Int.Type`), so the result is lowered again, as memory of an
-  /// archetype's type holds it (maximally abstracted); lowering leaves a
-  /// lowered type as it is.
-  func substituteLowered(_ type: CanonicalType) -> CanonicalType {
-    substitutions.isEmpty
-      ? type
-      : type.subst(with: substitutions).loweredType(in: code.function, maximallyAbstracted: true).canonicalType
   }
 
   /// `map`, whose replacements may mention the function's archetypes, in
@@ -259,6 +251,9 @@ public struct Engine<Host: InterpreterHost> {
   /// The C++ values that allocations would hold, per function, type and
   /// substitutions (`checkCxxValues`).
   private var cxxValues: [FrameTypeKey: CxxValue?] = [:]
+  /// The lowered types of SIL values in generic activations
+  /// (`substituteLowered`), per function, type and substitutions.
+  private var loweredTypes: [FrameTypeKey: CanonicalType] = [:]
   /// Whether a shim answers for a function the module does not define.
   private var shims: [Function: Shim?] = [:]
   /// Bytes the program wrote through `putchar` that the host does not have
@@ -412,9 +407,8 @@ public struct Engine<Host: InterpreterHost> {
           frame.slots[dst] = frame.slots[source]
         case .addressToPointer(let dst, let address, let type):
           let a = try toAddress(frame.slots[address])
-          frame.slots[dst] = .rawPointer(Pointer(address: a, byteOffset: 0, type: frame.substituteLowered(type)))
+          frame.slots[dst] = .rawPointer(Pointer(address: a, byteOffset: 0, type: substituteLowered(type, in: frame)))
         case .pointerToAddress(let dst, let pointer, let type):
-          let concrete = frame.substituteLowered(type)
           guard case .rawPointer(let p) = frame.slots[pointer] else {
             throw limitation("pointer_to_address of \(frame.slots[pointer])")
           }
@@ -422,6 +416,7 @@ public struct Engine<Host: InterpreterHost> {
             throw limitation("pointer_to_address of pointer \(p), which address_to_pointer did not make",
                              category: .memory)
           }
+          let concrete = substituteLowered(type, in: frame)
           guard kept == concrete else {
             throw limitation("pointer_to_address as \(concrete.printedName) of a pointer to \(kept.printedName) "
                              + "reinterprets memory, which the interpreter does not model yet", category: .memory)
@@ -498,9 +493,8 @@ public struct Engine<Host: InterpreterHost> {
           let to = try toAddress(frame.slots[destination])
           try checkDeinits(destroyed, destroying: try Memory.read(to), in: frame)
           let value = try Memory.read(from)
-          try Memory.write(to, value)
           traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
-          traceMemory("write \(Tracer.format(to)) = \(Tracer.format(value))", in: frame)
+          try writeMemory(value, to: to, in: frame)
           if take {
             try Memory.write(from, .uninitialized)
             traceMemory("take \(Tracer.format(from))", in: frame)
@@ -549,14 +543,14 @@ public struct Engine<Host: InterpreterHost> {
             }
             // A shim ran the initializer.
             try setOnceToken(address, to: OnceToken.done, width: state.width, in: frame)
-            frame.slots[dst] = .aggregate([])
           case OnceToken.running:
             // Natively `swift_once`, which is `dispatch_once` on Darwin,
             // traps on a token used again while its initializer runs.
             throw programTrap("builtin \"once\" of a token whose initializer is running")
           default:
-            frame.slots[dst] = .aggregate([])
+            break
           }
+          frame.slots[dst] = .aggregate([])
         case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
           if let result = try call(slots: callee, arguments, site: site, substitutions, frame,
                                    continuation: .tryCall(normal: normal, error: error)) {
@@ -853,18 +847,30 @@ public struct Engine<Host: InterpreterHost> {
     }
   }
 
-  /// What `compute` makes of `type` in the frame's generic context, lowered,
-  /// from `cache` if it holds the answer for the frame's function, type, and
-  /// substitutions.
+  /// What `compute` makes of `type` in the frame's generic context, lowered
+  /// (maximally abstracted, if so asked), from `cache` if it holds the answer
+  /// for the frame's function, type, and substitutions.
   private static func frameType<T>(_ type: CanonicalType, in frame: Frame, cache: inout [FrameTypeKey: T],
-                                   _ compute: (SIL.`Type`) -> T) -> T {
+                                   maximallyAbstracted: Bool = false, _ compute: (SIL.`Type`) -> T) -> T {
     let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
     if let known = cache[key] {
       return known
     }
-    let answer = compute(frame.substitute(type).loweredType(in: frame.code.function))
+    let answer = compute(frame.substitute(type).loweredType(in: frame.code.function,
+                                                            maximallyAbstracted: maximallyAbstracted))
     cache[key] = answer
     return answer
+  }
+
+  /// `type`, the type of a SIL value, in the frame's activation, as a lowered
+  /// type. A substitution's replacement is a formal type (`Int.Type`, not
+  /// `@thick Int.Type`), so the result is lowered again, as memory of an
+  /// archetype's type holds it (maximally abstracted); lowering leaves a
+  /// lowered type as it is.
+  private mutating func substituteLowered(_ type: CanonicalType, in frame: Frame) -> CanonicalType {
+    frame.substitutions.isEmpty
+      ? type
+      : Self.frameType(type, in: frame, cache: &loweredTypes, maximallyAbstracted: true) { $0.canonicalType }
   }
 
   /// Stops the run if destroying the value that `value` reads, of the type
@@ -1281,7 +1287,7 @@ public struct Engine<Host: InterpreterHost> {
   /// static initializer on first access. A lazy global's once token
   /// (`onceToken`, which the decoder decides), which nothing allocates,
   /// starts as zero, as native memory does.
-  private mutating func storage(of global: GlobalVariable, onceToken: Bool = false) throws -> MemoryBlock {
+  private mutating func storage(of global: GlobalVariable, onceToken: Bool) throws -> MemoryBlock {
     if let block = globals[global] { return block }
     let value: InterpValue
     if let initializer = Decoder.decodeInitializer(of: global, assertConfiguration: assertConfiguration) {
@@ -1328,8 +1334,7 @@ public struct Engine<Host: InterpreterHost> {
   /// The value of the once token at `address`, one of `OnceToken`'s.
   private func onceState(at address: Address) throws -> IntValue {
     let value = try Memory.read(address)
-    guard case .int(let state) = value,
-          [OnceToken.notRun, OnceToken.running, OnceToken.done].contains(state.signed) else {
+    guard case .int(let state) = value, OnceToken.isState(state.signed) else {
       throw limitation("builtin \"once\" of a token that holds \(value), which no once wrote")
     }
     return state

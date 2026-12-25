@@ -214,6 +214,15 @@ public:
   /// INT64_MAX; 0 for the interpreter's own default.
   uint64_t InterpreterMaxSteps = 0;
 
+  /// The step limit \p text gives, if it is a positive Int64, as the
+  /// interpreter counts steps in an Int.
+  static std::optional<uint64_t> parseInterpreterMaxSteps(llvm::StringRef text) {
+    int64_t steps;
+    if (text.getAsInteger(10, steps) || steps <= 0)
+      return std::nullopt;
+    return steps;
+  }
+
   /// The trace level named \p name, if it names one.
   static std::optional<unsigned> parseInterpreterTraceLevel(llvm::StringRef name) {
     return llvm::StringSwitch<std::optional<unsigned>>(name)

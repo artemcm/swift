@@ -778,6 +778,12 @@ bool BridgedASTType::isBuiltinFixedWidthInteger(SwiftInt width) const {
   return false;
 }
 
+bool BridgedASTType::isBuiltinWord() const {
+  if (auto *intTy = unbridged()->getAs<swift::BuiltinIntegerType>())
+    return intTy->getWidth().isPointerWidth();
+  return false;
+}
+
 bool BridgedASTType::isOptional() const {
   return unbridged()->getCanonicalType()->isOptional();
 }
