@@ -48,12 +48,12 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   // The frontend parses its arguments in the IO sandbox.
   auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
   // A file names the record's file if the two names are the same once made
-  // absolute against the working directory, if both name one existing file,
-  // or if both name one entry of one existing directory: a file the run
-  // writes need not exist yet, and a name's ".." cannot be taken away without
-  // the file system, as what precedes it can be a symbolic link. One entry's
-  // names can differ in case where the directory ignores case, as macOS's
-  // default file system does.
+  // absolute against the working directory, or if the file system takes them
+  // for one file: only it knows where a name's ".." and symbolic links lead,
+  // and which names it takes for one entry (in another case, or another
+  // Unicode normalization). A file the run writes need not exist yet, so if
+  // the record's file does not, it is made for the question, and taken away
+  // after it.
   SmallString<128> workingDirectory;
   bool knowsWorkingDirectory = !llvm::sys::fs::current_path(workingDirectory);
   auto absolute = [&](StringRef file) {
@@ -63,42 +63,39 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     llvm::sys::path::remove_dots(result);
     return result;
   };
-  auto directoryOf = [](StringRef file) {
-    StringRef directory = llvm::sys::path::parent_path(file);
-    return directory.empty() ? StringRef(".") : directory;
-  };
-  auto directoryStatus = [&](StringRef file,
-                             llvm::sys::fs::file_status &status) {
-    return !llvm::sys::fs::status(directoryOf(file), status);
-  };
-  // As FileCollector asks: a directory ignores case if its name in upper
-  // case finds it too.
-  auto ignoresCase = [&](StringRef file) {
-    SmallString<128> real;
-    if (llvm::sys::fs::real_path(directoryOf(file), real))
-      return false;
-    std::string upper = real.str().upper();
-    return upper != real.str() && llvm::sys::fs::equivalent(upper, real);
-  };
   SmallString<128> absolutePath = absolute(path);
-  llvm::sys::fs::file_status pathStatus, pathDirectoryStatus;
+  llvm::sys::fs::file_status pathStatus;
   bool pathExists = !llvm::sys::fs::status(path, pathStatus);
-  bool pathDirectoryExists = directoryStatus(path, pathDirectoryStatus);
-  StringRef pathName = llvm::sys::path::filename(path);
+  bool madeForTheQuestion = false;
+  if (!pathExists) {
+    auto made = llvm::sys::fs::openNativeFileForWrite(
+        path, llvm::sys::fs::CD_CreateNew, llvm::sys::fs::OF_None);
+    if (made) {
+      llvm::sys::fs::closeFile(*made);
+      madeForTheQuestion = !llvm::sys::fs::status(path, pathStatus);
+    } else {
+      // Its directory cannot take it, or another process made it since.
+      llvm::consumeError(made.takeError());
+      pathExists = !llvm::sys::fs::status(path, pathStatus);
+    }
+  }
+  bool named = false;
   for (StringRef file : files) {
     if (file.empty() || file == "-")
       continue;
-    llvm::sys::fs::file_status status, directory;
-    StringRef name = llvm::sys::path::filename(file);
+    llvm::sys::fs::file_status status;
     if (absolute(file) == absolutePath ||
-        (pathExists && !llvm::sys::fs::status(file, status) &&
-         llvm::sys::fs::equivalent(status, pathStatus)) ||
-        (pathDirectoryExists && name.equals_insensitive(pathName) &&
-         directoryStatus(file, directory) &&
-         llvm::sys::fs::equivalent(directory, pathDirectoryStatus) &&
-         (name == pathName || ignoresCase(path))))
-      return false;
+        ((pathExists || madeForTheQuestion) &&
+         !llvm::sys::fs::status(file, status) &&
+         llvm::sys::fs::equivalent(status, pathStatus))) {
+      named = true;
+      break;
+    }
   }
+  if (madeForTheQuestion)
+    llvm::sys::fs::remove(path);
+  if (named)
+    return false;
   // The interpreter's pass writes one JSON object, whose first field is the
   // kind (StopRecord in SILInterpreterPass.swift).
   StringRef recordStart = "{\"kind\": \"";

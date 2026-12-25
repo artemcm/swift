@@ -2,11 +2,15 @@
 // RUN: %empty-directory(%t)
 // RUN: not %target-sil-opt -sil-interpreter %s -o %t/Output.sil -interpret-sil-stop-json=%t/output.sil 2>&1 | %FileCheck %s
 // RUN: test ! -e %t/output.sil
+// RUN: not %target-sil-opt -sil-interpreter %s -o %t/RÉSUMÉ.sil -interpret-sil-stop-json=%t/résumé.sil 2>&1 | %FileCheck %s --check-prefix=ACCENTED
+// RUN: test ! -e %t/résumé.sil
 // CHECK: error: invalid value '{{.*}}output.sil' for -interpret-sil-stop-json
+// ACCENTED: error: invalid value '{{.*}}.sil' for -interpret-sil-stop-json
 
 // A file system that ignores case, as macOS's default does, takes names that
-// differ only in case for one file, so the stop record's path cannot name
-// sil-opt's output that way, though neither file exists yet.
+// differ only in case for one file, letters beyond ASCII's included, so the
+// stop record's path cannot name sil-opt's output that way, though neither
+// file exists yet.
 
 sil_stage canonical
 
