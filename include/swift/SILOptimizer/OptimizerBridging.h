@@ -326,6 +326,8 @@ struct BridgedPassContext {
   /// stop record).
   BridgedOwnedString writeFile(BridgedStringRef path,
                                BridgedStringRef bytes) const;
+  /// `text` as a JSON string, quoted and escaped as llvm::json writes it.
+  static BridgedOwnedString jsonQuoted(BridgedStringRef text);
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap
   getWitnessMethodSubstitutions(BridgedInstruction applySite, BridgedFunction witness,
                                 BridgedConformance conformance,

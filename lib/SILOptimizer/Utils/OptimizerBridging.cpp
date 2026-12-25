@@ -41,6 +41,7 @@
 #include "swift/SILOptimizer/Utils/StackNesting.h"
 #include "swift/SILOptimizer/Utils/VariableNameUtils.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace swift;
@@ -295,6 +296,13 @@ BridgedOwnedString BridgedPassContext::writeFile(BridgedStringRef path,
     }
   }
   return BridgedOwnedString(error ? error.message() : std::string());
+}
+
+BridgedOwnedString BridgedPassContext::jsonQuoted(BridgedStringRef text) {
+  std::string quoted;
+  llvm::raw_string_ostream out(quoted);
+  out << llvm::json::Value(text.unbridged());
+  return BridgedOwnedString(quoted);
 }
 
 SwiftInt BridgedPassContext::getStaticSize(BridgedType type) const {

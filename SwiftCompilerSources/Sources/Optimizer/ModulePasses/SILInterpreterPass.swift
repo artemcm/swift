@@ -192,25 +192,9 @@ private struct StopRecord {
   }
 }
 
-/// `text` as a JSON string, escaped by hand: `SwiftCompilerSources` has no
-/// Foundation.
+/// `text` as a JSON string, quoted and escaped as llvm::json writes it.
 private func jsonString(_ text: String) -> String {
-  var escaped = "\""
-  for scalar in text.unicodeScalars {
-    switch scalar {
-    case "\"": escaped += "\\\""
-    case "\\": escaped += "\\\\"
-    case "\n": escaped += "\\n"
-    case "\r": escaped += "\\r"
-    case "\t": escaped += "\\t"
-    case _ where scalar.value < 0x20:
-      let hex = String(scalar.value, radix: 16)
-      escaped += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
-    default:
-      escaped.unicodeScalars.append(scalar)
-    }
-  }
-  return escaped + "\""
+  text._withBridgedStringRef { String(taking: BridgedPassContext.jsonQuoted($0)) }
 }
 
 /// Writes `record` to the -interpret-sil-stop-json file, replacing it, or
