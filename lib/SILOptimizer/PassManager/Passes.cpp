@@ -33,7 +33,6 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Debug.h"
-#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
@@ -48,8 +47,9 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     return false;
   // The frontend parses its arguments in the IO sandbox.
   auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
-  // A file names the record's file by name, made absolute against the
-  // working directory, or as one existing file.
+  // A file names the record's file if the two names are the same once made
+  // absolute against the working directory, or if both name one existing
+  // file.
   SmallString<128> workingDirectory;
   bool knowsWorkingDirectory = !llvm::sys::fs::current_path(workingDirectory);
   auto absolute = [&](StringRef file) {
@@ -66,7 +66,7 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     if (file.empty() || file == "-")
       continue;
     llvm::sys::fs::file_status status;
-    if (file == path || absolute(file) == absolutePath ||
+    if (absolute(file) == absolutePath ||
         (pathExists && !llvm::sys::fs::status(file, status) &&
          llvm::sys::fs::equivalent(status, pathStatus)))
       return false;
@@ -74,7 +74,7 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   // The interpreter's pass writes one JSON object, whose first field is the
   // kind (StopRecord in SILInterpreterPass.swift).
   StringRef recordStart = "{\"kind\": \"";
-  if (llvm::sys::fs::is_regular_file(path)) {
+  if (pathExists && llvm::sys::fs::is_regular_file(pathStatus)) {
     auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
     if (start && (*start)->getBuffer() == recordStart)
       llvm::sys::fs::remove(path);

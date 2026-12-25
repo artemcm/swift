@@ -36,11 +36,9 @@ def field(value, nibbles):
 
 def line(w, x):
     out = field(w, 2) + field(x, w // 4) + field(ctpop(x), 2)
-    out += field(ctlz(x, w), 2) + field(cttz(x, w), 2)
-    if x == 0:
-        out += "- - "
-    else:
-        out += field(ctlz(x, w), 2) + field(cttz(x, w), 2)
+    # The counts, then the counts where zero is poison, which zero has not.
+    counts = field(ctlz(x, w), 2) + field(cttz(x, w), 2)
+    out += counts + ("- - " if x == 0 else counts)
     if w >= 16:
         out += field(bswap(x, w), w // 4)
     return out + "\n"
