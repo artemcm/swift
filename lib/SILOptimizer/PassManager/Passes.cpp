@@ -42,30 +42,35 @@
 
 using namespace swift;
 
-/// Whether `a` and `b` name one file: by name, made absolute against the
-/// working directory, or as one existing file.
-static bool namesSameFile(StringRef a, StringRef b) {
-  if (a == b)
-    return true;
-  SmallString<128> absoluteA(a), absoluteB(b);
-  if (!llvm::sys::fs::make_absolute(absoluteA) &&
-      !llvm::sys::fs::make_absolute(absoluteB)) {
-    llvm::sys::path::remove_dots(absoluteA);
-    llvm::sys::path::remove_dots(absoluteB);
-    if (absoluteA == absoluteB)
-      return true;
-  }
-  return llvm::sys::fs::equivalent(a, b);
-}
-
 bool swift::prepareInterpreterStopRecord(StringRef path,
                                          ArrayRef<StringRef> files) {
+  if (path.empty() || path == "-")
+    return false;
   // The frontend parses its arguments in the IO sandbox.
   auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
-  if (llvm::any_of(files, [&](StringRef file) {
-        return !file.empty() && file != "-" && namesSameFile(file, path);
-      }))
-    return false;
+  // A file names the record's file by name, made absolute against the
+  // working directory, or as one existing file.
+  SmallString<128> workingDirectory;
+  bool knowsWorkingDirectory = !llvm::sys::fs::current_path(workingDirectory);
+  auto absolute = [&](StringRef file) {
+    SmallString<128> result(file);
+    if (knowsWorkingDirectory)
+      llvm::sys::path::make_absolute(workingDirectory, result);
+    llvm::sys::path::remove_dots(result);
+    return result;
+  };
+  SmallString<128> absolutePath = absolute(path);
+  llvm::sys::fs::file_status pathStatus;
+  bool pathExists = !llvm::sys::fs::status(path, pathStatus);
+  for (StringRef file : files) {
+    if (file.empty() || file == "-")
+      continue;
+    llvm::sys::fs::file_status status;
+    if (file == path || absolute(file) == absolutePath ||
+        (pathExists && !llvm::sys::fs::status(file, status) &&
+         llvm::sys::fs::equivalent(status, pathStatus)))
+      return false;
+  }
   // The interpreter's pass writes one JSON object, whose first field is the
   // kind (StopRecord in SILInterpreterPass.swift).
   StringRef recordStart = "{\"kind\": \"";

@@ -458,10 +458,10 @@ struct Decoder {
 
   /// The result of each case of a `select_enum` or `select_enum_addr`, by
   /// the case's index in its enum.
-  private func selectCases(_ count: Int, caseIndex: (Int) -> Int, result: (Int) -> any Value) throws -> [Int: Slot] {
+  private func selectCases(_ i: SelectEnumInstBase) throws -> [Int: Slot] {
     var cases: [Int: Slot] = [:]
-    for index in 0 ..< count {
-      cases[caseIndex(index)] = try slot(result(index))
+    for index in 0 ..< i.numCases {
+      cases[i.caseIndex(of: index)] = try slot(i.result(of: index))
     }
     return cases
   }
@@ -527,12 +527,10 @@ struct Decoder {
       return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
     case let i as SelectEnumInst:
       return .selectEnum(dst: try slot(i), source: try slot(i.enumOperand.value),
-                         cases: try selectCases(i.numCases, caseIndex: i.caseIndex(of:), result: i.result(of:)),
-                         defaultResult: try i.defaultResult.map { try slot($0) })
+                         cases: try selectCases(i), defaultResult: try i.defaultResult.map { try slot($0) })
     case let i as SelectEnumAddrInst:
       return .selectEnumAddr(dst: try slot(i), address: try slot(i.enumAddress.value),
-                             cases: try selectCases(i.numCases, caseIndex: i.caseIndex(of:), result: i.result(of:)),
-                             defaultResult: try i.defaultResult.map { try slot($0) })
+                             cases: try selectCases(i), defaultResult: try i.defaultResult.map { try slot($0) })
     case let i as MetatypeInst:
       return .metatype(dst: try slot(i), type: i.type.canonicalType)
     case let i as WitnessMethodInst:
@@ -605,22 +603,22 @@ struct Decoder {
       guard let op = builtinOp(i) else {
         return .unsupported("builtin not implemented", category: .builtin)
       }
-      if case .byteSwap = op {
-        let width = i.type.canonicalType.builtinIntegerWidth
-        if width % 16 != 0 {
-          return .unsupported("int_bswap of \(width) bits, which LLVM allows only for a multiple of 16")
-        }
-      }
-      try Decoder.checkOperandCount(of: i, op.operandCount)
       switch op {
       case .bitCount, .byteSwap, .assumeNonNegative:
+        if case .byteSwap = op {
+          let width = i.type.canonicalType.builtinIntegerWidth
+          if width % 16 != 0 {
+            return .unsupported("int_bswap of \(width) bits, which LLVM allows only for a multiple of 16")
+          }
+        }
+        try Decoder.checkOperandCount(of: i, op.operandCount)
         // Each gives a value of its operand's type, which the SIL verifier
         // does not check is the result's.
         if i.arguments[0].type != i.type {
           return .unsupported("\(i.name.string) of a \(i.arguments[0].type) operand for a \(i.type) result")
         }
       default:
-        break
+        try Decoder.checkOperandCount(of: i, op.operandCount)
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:

@@ -49,16 +49,15 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   let entryPoint = String(taking: context.bridgedPassContext.getEntryPointFunctionName())
   guard let main = context.lookupFunction(name: entryPoint) else {
     context.diagnosticEngine.diagnose(.sil_interpreter_no_main, entryPoint, at: nil)
-    write(StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue, function: nil,
-                     message: "no '\(entryPoint)' function to interpret in the module"), context)
+    write(.limitation(function: nil, message: "no '\(entryPoint)' function to interpret in the module"), context)
     return
   }
   guard main.isDefinition else {
     context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
                                       "@\(entryPoint) is declared in this module but defined elsewhere",
                                       at: nil)
-    write(StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue, function: entryPoint,
-                     message: "@\(entryPoint) is declared in this module but defined elsewhere"), context)
+    write(.limitation(function: entryPoint, message: "@\(entryPoint) is declared in this module but defined elsewhere"),
+          context)
     return
   }
   let config = context.options.assertConfiguration
@@ -89,9 +88,8 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
       // argc returned as is.
       context.diagnosticEngine.diagnose(.sil_interpreter_unsupported,
                                         "main returned \(description), which is not an integer", at: nil)
-      record = StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue,
-                          function: entryPoint, message: "main returned \(description), which is not an integer",
-                          steps: engine.stepCount)
+      record = .limitation(function: entryPoint, message: "main returned \(description), which is not an integer",
+                           steps: engine.stepCount)
     } else {
       let shown = integer.map { String($0) } ?? description
       // The status a POSIX parent sees: the return value's low 8 bits. Only
@@ -157,6 +155,15 @@ private struct StopRecord {
   let message: String
   var status: Int? = nil
   var steps = 0
+
+  /// The record of a limitation the pass itself stops at, rather than the
+  /// engine. (Each message repeats its diagnostic's, which the stop-coverage
+  /// check reads only as a literal at the `diagnose` call;
+  /// `Inputs/stop_record.py` checks that the two agree.)
+  static func limitation(function: String?, message: String, steps: Int = 0) -> StopRecord {
+    StopRecord(kind: StopKind.limitation.rawValue, category: StopCategory.run.rawValue, function: function,
+               message: message, steps: steps)
+  }
 
   /// One JSON object on a line, with the fields in this order: `kind`,
   /// `category`, `instruction` (its SIL name, such as `alloc_ref`),

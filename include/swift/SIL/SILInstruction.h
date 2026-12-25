@@ -7879,6 +7879,12 @@ public:
                           getAllOperands()[i+1].get());
   }
 
+  /// The index of case `i`'s element among its enum's elements, also for an
+  /// instruction without a function (one of a global's static initializer).
+  unsigned getCaseIndex(unsigned i) {
+    return this->getCachedCaseIndex(getCase(i).first);
+  }
+
   std::pair<EnumElementDecl *, Operand *> getCaseOperand(unsigned i) const {
     auto *self = const_cast<SelectEnumInstBase *>(this);
     return std::make_pair(getEnumElementDeclStorage()[i],

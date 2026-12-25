@@ -23,12 +23,6 @@ private enum OnceToken {
   static let done: Int64 = -1
 }
 
-extension TypeProperties {
-  /// Whether the type is `Builtin.Word`, the builtin integer whose width is
-  /// the target's pointer width rather than fixed.
-  var isBuiltinWord: Bool { isBuiltinInteger && !isBuiltinInteger(withFixedWidth: builtinIntegerWidth) }
-}
-
 /// One activation of an interpreted function. Frames live on the engine's
 /// own stack, so interpreted recursion never grows the host stack.
 final class Frame {
@@ -494,12 +488,10 @@ public struct Engine<Host: InterpreterHost> {
         case .store(let source, let address, let destroyed):
           let a = try toAddress(frame.slots[address])
           try checkDeinits(destroyed, destroying: try Memory.read(a), in: frame)
-          try Memory.write(a, frame.slots[source])
-          traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
+          try writeMemory(frame.slots[source], to: a, in: frame)
         case .storeBorrow(let dst, let source, let address):
           let a = try toAddress(frame.slots[address])
-          try Memory.write(a, frame.slots[source])
-          traceMemory("write \(Tracer.format(a)) = \(Tracer.format(frame.slots[source]))", in: frame)
+          try writeMemory(frame.slots[source], to: a, in: frame)
           frame.slots[dst] = frame.slots[address]
         case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
@@ -536,8 +528,8 @@ public struct Engine<Host: InterpreterHost> {
             throw programTrap(message.isEmpty ? "cond_fail" : message)
           }
         case .apply(let dst, let callee, let arguments, let site, let substitutions):
-          if let result = try call(frame.slots[callee], arguments.map { frame.slots[$0] }, site: site, substitutions,
-                                   frame, continuation: .call(resultSlot: dst)) {
+          if let result = try call(slots: callee, arguments, site: site, substitutions, frame,
+                                   continuation: .call(resultSlot: dst)) {
             frame.slots[dst] = result
           } else {
             continue  // The callee's frame runs; the caller resumes after it returns.
@@ -566,8 +558,8 @@ public struct Engine<Host: InterpreterHost> {
             frame.slots[dst] = .aggregate([])
           }
         case .tryApply(let callee, let arguments, let site, let substitutions, let normal, let error):
-          if let result = try call(frame.slots[callee], arguments.map { frame.slots[$0] }, site: site, substitutions,
-                                   frame, continuation: .tryCall(normal: normal, error: error)) {
+          if let result = try call(slots: callee, arguments, site: site, substitutions, frame,
+                                   continuation: .tryCall(normal: normal, error: error)) {
             enter(block: normal, argument: result, in: frame)
           }
           continue
@@ -612,7 +604,7 @@ public struct Engine<Host: InterpreterHost> {
             callee: frame.slots[callee], captured: captured, substitutions: frame.substitute(substitutions),
             site: site, depth: depth, pendingRelease: pendingRelease))
         case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
-          if try call(frame.slots[callee], arguments.map { frame.slots[$0] }, site: site, substitutions, frame,
+          if try call(slots: callee, arguments, site: site, substitutions, frame,
                       continuation: .coroutineStart(yieldSlots: yields, tokenSlot: token)) != nil {
             throw limitation("a shim cannot be a coroutine")
           }
@@ -1066,6 +1058,14 @@ public struct Engine<Host: InterpreterHost> {
 
   // MARK: - Calls
 
+  /// `call` of the values in the caller's slots `callee` and `arguments`.
+  private mutating func call(slots callee: Slot, _ arguments: [Slot], site: Instruction,
+                             _ siteSubstitutions: SubstitutionMap, _ caller: Frame,
+                             continuation: Frame.Continuation) throws -> InterpValue? {
+    try call(caller.slots[callee], arguments.map { caller.slots[$0] }, site: site, siteSubstitutions, caller,
+             continuation: continuation)
+  }
+
   /// Counts a step and calls `callee` with `arguments`, for the instruction
   /// `site` in `caller` (`builtin "once"` passes values of its own, not
   /// read from slots). Returns the result if a shim answered the call;
@@ -1337,7 +1337,11 @@ public struct Engine<Host: InterpreterHost> {
 
   /// Writes `state`, one of `OnceToken`'s, to the once token at `address`.
   private mutating func setOnceToken(_ address: Address, to state: Int64, width: Int, in frame: Frame) throws {
-    let value = InterpValue.int(IntValue(signed: state, width: width))
+    try writeMemory(.int(IntValue(signed: state, width: width)), to: address, in: frame)
+  }
+
+  /// Writes `value` at `address`, and traces the write.
+  private mutating func writeMemory(_ value: InterpValue, to address: Address, in frame: Frame) throws {
     try Memory.write(address, value)
     traceMemory("write \(Tracer.format(address)) = \(Tracer.format(value))", in: frame)
   }

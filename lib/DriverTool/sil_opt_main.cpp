@@ -701,11 +701,10 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   // pass for this run's, which can end before the pass writes one, at an
   // option refused above or below or SIL that does not parse, say.
   if (options.InterpreterStopJSON.getNumOccurrences()) {
-    // A file, and not one sil-opt reads or writes, which the record would
-    // replace: "-" would mean stdout, which the program's output takes.
+    // A file ("-" would mean stdout, which the program's output takes), and
+    // not one sil-opt reads or writes, which the record would replace.
     StringRef path = options.InterpreterStopJSON;
-    if (path.empty() || path == "-" ||
-        !prepareInterpreterStopRecord(
+    if (!prepareInterpreterStopRecord(
             path, {StringRef(options.InputFilename),
                    StringRef(options.OutputFilename),
                    StringRef(options.RemarksFilename),

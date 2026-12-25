@@ -3150,6 +3150,7 @@ collectSupplementaryOutputPaths(ArrayRef<const char *> Args,
 /// Prepares the path of an -interpret-sil run's stop record
 /// (-interpret-sil-stop-json), reading the arguments themselves, so that it
 /// does even when parsing them stopped before the SIL options: refuses a path
+/// that is not a file's ("-", which would mean stdout, or an empty one), or
 /// that names a file another argument names (an input, a file list, an
 /// output), or an input that a file list names, if parsing read it, which the
 /// record would replace; and removes an earlier run's record, so that a run
@@ -3160,6 +3161,12 @@ static bool prepareStopRecord(ArrayRef<const char *> args,
                               const CompilerInvocation &invocation,
                               DiagnosticEngine &diags) {
   using namespace options;
+  // Most runs name no record. The option is joined, so its spelling starts
+  // its argument (the driver expands response files before this).
+  if (llvm::none_of(args, [](const char *arg) {
+        return StringRef(arg).starts_with("-interpret-sil-stop-json=");
+      }))
+    return false;
   unsigned missingIndex, missingCount;
   std::unique_ptr<llvm::opt::OptTable> table = createSwiftOptTable();
   llvm::opt::InputArgList parsed =
@@ -3167,13 +3174,10 @@ static bool prepareStopRecord(ArrayRef<const char *> args,
   const llvm::opt::Arg *option =
       parsed.getLastArg(OPT_interpret_sil_stop_json_EQ);
   const llvm::opt::Arg *mode = parsed.getLastArg(OPT_modes_Group);
-  // parseArgs refuses the option for another action, and "-" and an empty
-  // path.
+  // parseArgs refuses the option for another action.
   if (!option || !mode || !mode->getOption().matches(OPT_interpret_sil))
     return false;
   StringRef path = option->getValue();
-  if (path.empty() || path == "-")
-    return false;
   SmallVector<StringRef, 32> files;
   for (const llvm::opt::Arg *arg : parsed)
     if (!arg->getOption().matches(OPT_interpret_sil_stop_json_EQ))

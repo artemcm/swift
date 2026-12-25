@@ -69,8 +69,10 @@ namespace swift {
 
   /// Prepares `path`, where the SIL interpreter writes its stop record
   /// (-interpret-sil-stop-json), for a run: returns false, and does nothing,
-  /// if it names one of `files`, which the run reads or writes and the record
-  /// would replace (by name, made absolute, or as the same file); else
+  /// if it is not a file's path (it is empty, or "-", which would mean stdout,
+  /// where the program's output goes), or names one of `files`, which the run
+  /// reads or writes and the record would replace (by name, made absolute, or
+  /// as the same file); else
   /// removes an earlier run's record there, so that a run that ends before the
   /// interpreter writes its own leaves none, and returns true. It removes only
   /// a regular file that starts as a record does, so a file the path names by

@@ -2025,13 +2025,7 @@ SwiftInt BridgedInstruction::SelectEnumInst_getNumCases() const {
 }
 
 SwiftInt BridgedInstruction::SelectEnumInst_getCaseIndex(SwiftInt idx) const {
-  auto *seInst = getAs<swift::SelectEnumInst>();
-  swift::EnumElementDecl *element = seInst->getCase(idx).first;
-  // A select_enum of a global's static initializer has no function, and so
-  // no module.
-  if (!seInst->getFunction())
-    return swift::SILModule::computeCaseIndex(element);
-  return seInst->getModule().getCaseIndex(element);
+  return getAs<swift::SelectEnumInst>()->getCaseIndex(idx);
 }
 
 bool BridgedInstruction::SelectEnumInst_hasDefault() const {
@@ -2043,8 +2037,7 @@ SwiftInt BridgedInstruction::SelectEnumAddrInst_getNumCases() const {
 }
 
 SwiftInt BridgedInstruction::SelectEnumAddrInst_getCaseIndex(SwiftInt idx) const {
-  auto *seInst = getAs<swift::SelectEnumAddrInst>();
-  return seInst->getModule().getCaseIndex(seInst->getCase(idx).first);
+  return getAs<swift::SelectEnumAddrInst>()->getCaseIndex(idx);
 }
 
 bool BridgedInstruction::SelectEnumAddrInst_hasDefault() const {

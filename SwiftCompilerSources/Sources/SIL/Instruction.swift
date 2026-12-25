@@ -1488,21 +1488,33 @@ final public class UncheckedBorrowEnumDataAddrInst : UncheckedEnumDataAddrInstBa
   public var scratch: Value { operands[1].value }
 }
 
-final public class SelectEnumInst : SingleValueInstruction {
-  public var enumOperand: Operand { operands[0] }
-
-  public var numCases: Int { bridged.SelectEnumInst_getNumCases() }
+/// `select_enum` and `select_enum_addr`: the enum operand, then a result for
+/// each case listed, then the result for the others, if any.
+public class SelectEnumInstBase : SingleValueInstruction {
+  public var numCases: Int { fatalError("numCases must be implemented by derived class") }
 
   /// The enum case index of case `index` of the instruction.
-  public func caseIndex(of index: Int) -> Int { bridged.SelectEnumInst_getCaseIndex(index) }
+  public func caseIndex(of index: Int) -> Int {
+    fatalError("caseIndex(of:) must be implemented by derived class")
+  }
+
+  var hasDefault: Bool { fatalError("hasDefault must be implemented by derived class") }
 
   /// The result for case `index` of the instruction.
-  public func result(of index: Int) -> Value { operands[1 + index].value }
+  final public func result(of index: Int) -> Value { operands[1 + index].value }
 
   /// The result for cases not listed, if any.
-  public var defaultResult: Value? {
-    bridged.SelectEnumInst_hasDefault() ? operands[operands.count - 1].value : nil
-  }
+  final public var defaultResult: Value? { hasDefault ? operands[operands.count - 1].value : nil }
+}
+
+final public class SelectEnumInst : SelectEnumInstBase {
+  public var enumOperand: Operand { operands[0] }
+
+  public override var numCases: Int { bridged.SelectEnumInst_getNumCases() }
+
+  public override func caseIndex(of index: Int) -> Int { bridged.SelectEnumInst_getCaseIndex(index) }
+
+  override var hasDefault: Bool { bridged.SelectEnumInst_hasDefault() }
 }
 
 final public class RefElementAddrInst : SingleValueInstruction, UnaryInstruction, VarDeclInstruction {
@@ -2887,21 +2899,14 @@ final public class SwitchEnumAddrInst : SwitchEnumInstBase {
   }
 }
 
-final public class SelectEnumAddrInst : SingleValueInstruction {
+final public class SelectEnumAddrInst : SelectEnumInstBase {
   public var enumAddress: Operand { operands[0] }
 
-  public var numCases: Int { bridged.SelectEnumAddrInst_getNumCases() }
+  public override var numCases: Int { bridged.SelectEnumAddrInst_getNumCases() }
 
-  /// The enum case index of case `index` of the instruction.
-  public func caseIndex(of index: Int) -> Int { bridged.SelectEnumAddrInst_getCaseIndex(index) }
+  public override func caseIndex(of index: Int) -> Int { bridged.SelectEnumAddrInst_getCaseIndex(index) }
 
-  /// The result for case `index` of the instruction.
-  public func result(of index: Int) -> Value { operands[1 + index].value }
-
-  /// The result for cases not listed, if any.
-  public var defaultResult: Value? {
-    bridged.SelectEnumAddrInst_hasDefault() ? operands[operands.count - 1].value : nil
-  }
+  override var hasDefault: Bool { bridged.SelectEnumAddrInst_hasDefault() }
 }
 
 final public class DynamicMethodBranchInst : TermInst {
