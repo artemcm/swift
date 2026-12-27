@@ -3,12 +3,14 @@
 // RUN: not %target-sil-opt -sil-interpreter -interpret-sil-trace=insts %t/divide.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DIVIDE
 // RUN: not %target-sil-opt -sil-interpreter %t/count.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=COUNT
 // RUN: not %target-sil-opt -sil-interpreter %t/variant.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=VARIANT
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter -interpret-sil-trace=insts %t/metatype.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=METATYPE
 
 // The instruction trace shows the instruction a run stopped at, and keeps a
 // string literal's ` //` as text. A StaticString with an impossible count
 // stops the run instead of crashing the compiler, and an OS version query
 // that does not apply to the target (a variant query without a
-// -target-variant) is a limitation, not an answer.
+// -target-variant) is a limitation, not an answer. A metatype value
+// prints as its metatype type.
 
 //--- divide.sil
 sil_stage canonical
@@ -67,4 +69,19 @@ bb0:
   %2 = builtin "targetVariantOSVersionAtLeast"(%0, %1, %1) : $Builtin.Int32
   %3 = struct $Int32 (%2)
   return %3
+}
+
+//--- metatype.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// METATYPE: %0 = metatype $@thick Int.Type  // @thick Int.Type{{$}}
+// METATYPE: error: cannot interpret program: is_same_metatype of @thick Int.Type and 0
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = metatype $@thick Int.Type
+  %1 = integer_literal $Builtin.Int64, 0
+  %2 = builtin "is_same_metatype"(%0 : $@thick Int.Type, %1 : $Builtin.Int64) : $Builtin.Int1
+  return %1
 }

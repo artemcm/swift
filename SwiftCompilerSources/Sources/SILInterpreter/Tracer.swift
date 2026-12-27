@@ -197,11 +197,13 @@ struct Tracer {
     case .function(let f):
       return "@\(f.name)"
     case .closure(let c):
+      if depth >= maxDepth { return "closure of ... capturing \(c.captured.count)" }
       return "closure of \(format(c.callee, depth: depth + 1)) capturing \(c.captured.count)"
     case .witness(let f, _):
       return "witness @\(f.name)"
     case .metatype(let t):
-      return "\(t.printedName).Type"
+      // The type is the metatype's own, such as `@thick Int.Type`.
+      return t.printedName
     case .address(let a):
       return format(a)
     case .rawPointer(let p):

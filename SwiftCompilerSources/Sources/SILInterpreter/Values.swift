@@ -227,7 +227,9 @@ struct InterpClosure {
   let substitutions: SubstitutionMap
   /// The `partial_apply`, for computing a witness's substitutions.
   let site: Instruction
-  /// 1 plus the depth of the deepest closure among the captured values.
+  /// 1 plus the depth of the deepest closure among the callee and the
+  /// captured values. A closure's release recurses on the host stack
+  /// through both, so both count toward the limit.
   let depth: Int
   /// For an on-stack closure called at most once, what releasing its
   /// context destroys that runs a deinit; nil if nothing does.
@@ -293,12 +295,19 @@ enum InterpValue: CustomStringConvertible {
     switch self {
     case .int(let i): return i.description
     case .float(let f): return f.description
-    case .closure(let c): return "closure of \(c.callee) capturing \(c.captured.count)"
+    case .closure(let c):
+      // A closure of a closure leaves out its callee's text, so that a chain
+      // of them gives a short message.
+      if case .closure = c.callee {
+        return "closure of a closure capturing \(c.captured.count)"
+      }
+      return "closure of \(c.callee) capturing \(c.captured.count)"
     case .aggregate(let fields): return "(" + fields.map { $0.description }.joined(separator: ", ") + ")"
     case .enumCase(let c, let p): return "case \(c)" + (p.map { "(\($0))" } ?? "")
     case .function(let f): return "@\(f.name)"
     case .witness(let f, _): return "witness @\(f.name)"
-    case .metatype(let t): return "\(t.printedName).Type"
+    // The type is the metatype's own, such as `@thick Int.Type`.
+    case .metatype(let t): return t.printedName
     case .address(let a): return "address \(a)"
     case .rawPointer(let p): return "pointer \(p)"
     case .pointerWord(let p): return "word from pointer \(p)"

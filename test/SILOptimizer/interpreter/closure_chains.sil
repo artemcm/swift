@@ -1,0 +1,92 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/depth.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DEPTH
+// RUN: not %target-sil-opt -sil-interpreter %t/call.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CALL
+// RUN: not %target-sil-opt -sil-interpreter -interpret-sil-trace=insts %t/call.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TRACE
+
+// A partial_apply of a closure makes a closure whose callee is a closure.
+// Releasing a chain of them recurses on the compiler's stack, as a chain of
+// captured closures does, so the callee counts toward the closure depth: a
+// chain deeper than the limit stops instead of crashing the compiler. A call
+// of such a closure stops (the interpreter does not unwrap one closure from
+// another yet), and its message, like the trace's text for the closure, stays
+// short however long the chain.
+
+// DEPTH: error: cannot interpret program: closures nested more than 10000 deep
+
+// CALL: error: cannot interpret program: call of a callee that is not a function: closure of a closure capturing 0{{$}}
+
+// TRACE: = partial_apply [callee_guaranteed] %{{[0-9]+}}() : $@callee_guaranteed () -> Builtin.Int64  // closure of closure of closure of closure of ... capturing 1 capturing 0 capturing 0 capturing 0{{$}}
+
+//--- depth.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @zero : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  return %0
+}
+
+// Each time around the loop, the closure is partially applied again: the
+// new closure's callee is the closure before it.
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = function_ref @zero : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %c = integer_literal $Builtin.Int64, 0
+  %k0 = partial_apply [callee_guaranteed] %z(%c) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %n0 = integer_literal $Builtin.Int64, 20000
+  br bb1(%k0 : $@callee_guaranteed () -> Builtin.Int64, %n0 : $Builtin.Int64)
+bb1(%k : @owned $@callee_guaranteed () -> Builtin.Int64, %n : $Builtin.Int64):
+  %k2 = partial_apply [callee_guaranteed] %k() : $@callee_guaranteed () -> Builtin.Int64
+  %one = integer_literal $Builtin.Int64, 1
+  %f = integer_literal $Builtin.Int1, 0
+  %s = builtin "ssub_with_overflow_Int64"(%n, %one, %f) : $(Builtin.Int64, Builtin.Int1)
+  %n2 = tuple_extract %s : $(Builtin.Int64, Builtin.Int1), 0
+  %zz = integer_literal $Builtin.Int64, 0
+  %done = builtin "cmp_eq_Int64"(%n2, %zz) : $Builtin.Int1
+  cond_br %done, bb2, bb3
+bb3:
+  br bb1(%k2 : $@callee_guaranteed () -> Builtin.Int64, %n2 : $Builtin.Int64)
+bb2:
+  destroy_value %k2 : $@callee_guaranteed () -> Builtin.Int64
+  %r = integer_literal $Builtin.Int32, 0
+  return %r : $Builtin.Int32
+}
+
+//--- call.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @zero : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  return %0
+}
+
+// Each time around the loop, the closure is partially applied again: the
+// new closure's callee is the closure before it.
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = function_ref @zero : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %c = integer_literal $Builtin.Int64, 0
+  %k0 = partial_apply [callee_guaranteed] %z(%c) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %n0 = integer_literal $Builtin.Int64, 3
+  br bb1(%k0 : $@callee_guaranteed () -> Builtin.Int64, %n0 : $Builtin.Int64)
+bb1(%k : @owned $@callee_guaranteed () -> Builtin.Int64, %n : $Builtin.Int64):
+  %k2 = partial_apply [callee_guaranteed] %k() : $@callee_guaranteed () -> Builtin.Int64
+  %one = integer_literal $Builtin.Int64, 1
+  %f = integer_literal $Builtin.Int1, 0
+  %s = builtin "ssub_with_overflow_Int64"(%n, %one, %f) : $(Builtin.Int64, Builtin.Int1)
+  %n2 = tuple_extract %s : $(Builtin.Int64, Builtin.Int1), 0
+  %zz = integer_literal $Builtin.Int64, 0
+  %done = builtin "cmp_eq_Int64"(%n2, %zz) : $Builtin.Int1
+  cond_br %done, bb2, bb3
+bb3:
+  br bb1(%k2 : $@callee_guaranteed () -> Builtin.Int64, %n2 : $Builtin.Int64)
+bb2:
+  %call = apply %k2() : $@callee_guaranteed () -> Builtin.Int64
+  destroy_value %k2 : $@callee_guaranteed () -> Builtin.Int64
+  %r = integer_literal $Builtin.Int32, 0
+  return %r : $Builtin.Int32
+}

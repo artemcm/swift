@@ -596,7 +596,7 @@ public struct Engine<Host: InterpreterHost> {
             traceMemory("take \(Tracer.format(source)) into context #\(context.id)", in: frame)
             captured[index] = .address(Address(context))
           }
-          let depth = 1 + captured.reduce(0) { max($0, $1.closureDepth) }
+          let depth = 1 + captured.reduce(frame.slots[callee].closureDepth) { max($0, $1.closureDepth) }
           if depth > limits.closureDepth {
             throw limitation("closures nested more than \(limits.closureDepth) deep", category: .limit)
           }
