@@ -44,6 +44,7 @@
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 #include <limits>
 
@@ -367,16 +368,24 @@ BridgedOwnedString BridgedPassContext::writeFile(BridgedStringRef path,
   // Opened by name, since raw_fd_ostream would take "-" for stdout.
   int fd;
   std::error_code error = llvm::sys::fs::openFileForWrite(path.unbridged(), fd);
-  if (!error) {
-    llvm::raw_fd_ostream out(fd, /*shouldClose=*/true);
+  if (error)
+    return BridgedOwnedString(error.message());
+  {
+    // The stream leaves the descriptor open, as it leaves one of 0 to 2
+    // even when asked to close it: the file gets one of those when the
+    // compiler's stdin, stdout, or stderr is closed.
+    llvm::raw_fd_ostream out(fd, /*shouldClose=*/false);
     out << bytes.unbridged();
-    out.close();
+    out.flush();
     if (out.has_error()) {
       error = out.error();
       // A stream destroyed with an error it was not asked about is fatal.
       out.clear_error();
     }
   }
+  std::error_code closed = llvm::sys::Process::SafelyCloseFileDescriptor(fd);
+  if (!error)
+    error = closed;
   return BridgedOwnedString(error ? error.message() : std::string());
 }
 

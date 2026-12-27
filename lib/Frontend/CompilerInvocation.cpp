@@ -3710,7 +3710,8 @@ static bool ParseSILArgs(SILOptions &Opts, ArgList &Args,
     Opts.InterpreterTraceFunctions.push_back(A->getValue());
   if (const Arg *A = Args.getLastArg(OPT_interpret_sil_recent_EQ)) {
     unsigned count;
-    if (StringRef(A->getValue()).getAsInteger(10, count)) {
+    if (StringRef(A->getValue()).getAsInteger(10, count) ||
+        count > SILOptions::MaxInterpreterRecentEvents) {
       Diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
                      A->getAsString(Args), A->getValue());
       return true;

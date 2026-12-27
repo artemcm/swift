@@ -5,6 +5,9 @@
 // RUN: %FileCheck %s --strict-whitespace < %t/default.txt
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -interpret-sil-recent=3 2> %t/three.txt
 // RUN: %FileCheck %s --check-prefix=THREE --strict-whitespace < %t/three.txt
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -interpret-sil-recent=100000 2> %t/most.txt
+// RUN: %FileCheck %s --check-prefix=ERROR < %t/most.txt
+// RUN: not %target-swift-frontend -interpret-sil %s -module-name M -interpret-sil-recent=100001 2>&1 | %FileCheck %s --check-prefix=TOO-MANY
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -interpret-sil-recent=0 2> %t/none.txt
 // RUN: %FileCheck %s --check-prefix=NONE < %t/none.txt
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -interpret-sil-trace=calls 2> %t/traced.txt
@@ -40,3 +43,6 @@ _ = run(0)
 // THREE-NOT:  {{^#}}
 
 // NONE-NOT: recent interpreter events
+
+// The events are kept as the program runs, so their count is limited.
+// TOO-MANY: error: invalid value '100001' in '-interpret-sil-recent=100001'

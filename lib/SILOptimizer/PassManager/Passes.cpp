@@ -67,6 +67,10 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   SmallString<128> absolutePath = absolute(path);
   llvm::sys::fs::file_status pathStatus;
   bool pathExists = !llvm::sys::fs::status(path, pathStatus);
+  // A symbolic link to nothing leads to a file that a later write, such as
+  // the run's own output, could make: which one cannot be known now.
+  if (!pathExists && llvm::sys::fs::is_symlink_file(path))
+    return false;
   // The interpreter's pass writes one JSON object, whose first field is the
   // kind (StopRecord in SILInterpreterPass.swift).
   auto isEarlierRecord = [&] {

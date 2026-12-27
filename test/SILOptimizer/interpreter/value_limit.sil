@@ -1,6 +1,8 @@
 // RUN: not %target-sil-opt -sil-interpreter %s -o /dev/null 2>&1 | %FileCheck %s
 // RUN: %empty-directory(%t)
 // RUN: %{python} %S/Inputs/stop_record.py %t/record.json %target-sil-opt -sil-interpreter -interpret-sil-recent=0 %s -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RECORD
+// RUN: not %target-sil-opt -sil-interpreter -interpret-sil-recent=100001 %s -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TOO-MANY
+// TOO-MANY: error: invalid value '100001' for -interpret-sil-recent
 
 // Frames have a slot for every value of their function, so deep recursion in
 // a function with many values takes memory long before the frame limit. The

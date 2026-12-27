@@ -54,6 +54,12 @@
 // FILE-LIST: error: invalid value '{{.*}}files.txt' in '-interpret-sil-stop-json={{.*}}files.txt'
 // FILE-LIST-KEPT: exit.swift
 // LISTED: error: invalid value '{{.*}}listed.swift' in '-interpret-sil-stop-json={{.*}}listed.swift'
+// Nor a symbolic link to nothing, which leads to a file a write could make,
+// such as the SIL output.
+// RUN: ln -s %t/linked_output.sil %t/dangling.json
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -sil-output-path %t/linked_output.sil -interpret-sil-stop-json=%t/dangling.json 2>&1 | %FileCheck %s --check-prefix=DANGLING
+// RUN: test ! -e %t/linked_output.sil
+// DANGLING: error: invalid value '{{.*}}dangling.json' in '-interpret-sil-stop-json={{.*}}dangling.json'
 // But the value of an option that names no file, such as -module-name's,
 // may be the record's path, and the record replaces an earlier one there.
 // RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec > %t/rec.out 2>&1
@@ -88,6 +94,9 @@
 // RUN: echo 'a record an earlier run wrote,' > %t/stale.json
 // RUN: echo 'and a line after it that is longer than the record this run writes, which a write that did not truncate the file would leave behind it' >> %t/stale.json
 // RUN: %{python} %S/Inputs/stop_record.py %t/stale.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT
+// The record is written, and the program's output once, when the compiler's
+// stdin is closed, so that the record's file takes descriptor 0.
+// RUN: %{python} %S/Inputs/stop_record.py --close-stdin %t/no_stdin.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT
 
 // A path the record cannot be written to is diagnosed, and the frontend
 // fails, though the program returned 0.

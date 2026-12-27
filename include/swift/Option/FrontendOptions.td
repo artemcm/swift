@@ -1260,7 +1260,7 @@ def interpret_sil_trace_function_EQ : Joined<["-"], "interpret-sil-trace-functio
   MetaVarName<"<name>">;
 def interpret_sil_recent_EQ : Joined<["-"], "interpret-sil-recent=">,
   HelpText<"Interpreter events to report after the program stops early "
-           "(default 32; 0 for none)">,
+           "(default 32, at most 100000; 0 for none)">,
   MetaVarName<"<n>">;
 def interpret_sil_stop_json_EQ : Joined<["-"], "interpret-sil-stop-json=">,
   HelpText<"Write a JSON record of how the interpreted run ended to <file>">,

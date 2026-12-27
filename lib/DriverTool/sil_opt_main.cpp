@@ -420,7 +420,8 @@ struct SILOptOptions {
 
   llvm::cl::opt<unsigned> InterpreterRecentEvents = llvm::cl::opt<unsigned>(
       "interpret-sil-recent", llvm::cl::init(32),
-      llvm::cl::desc("Interpreter events reported after a stop."));
+      llvm::cl::desc("Interpreter events reported after a stop (at most "
+                     "100000)."));
 
   llvm::cl::opt<std::string> InterpreterStopJSON = llvm::cl::opt<std::string>(
       "interpret-sil-stop-json",
@@ -931,6 +932,9 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   SILOpts.InterpreterTraceFunctions.assign(
       options.InterpreterTraceFunctions.begin(),
       options.InterpreterTraceFunctions.end());
+  if (options.InterpreterRecentEvents > SILOptions::MaxInterpreterRecentEvents)
+    refuseOptionValue(std::to_string(options.InterpreterRecentEvents),
+                      "-interpret-sil-recent");
   SILOpts.InterpreterRecentEvents = options.InterpreterRecentEvents;
   SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
   if (options.InterpreterMaxSteps.getNumOccurrences()) {

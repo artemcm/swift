@@ -203,8 +203,13 @@ public:
   std::vector<std::string> InterpreterTraceFunctions;
 
   /// Interpreter events reported after a program stops early
-  /// (-interpret-sil-recent).
+  /// (-interpret-sil-recent), at most MaxInterpreterRecentEvents.
   unsigned InterpreterRecentEvents = 32;
+
+  /// The most events -interpret-sil-recent keeps. The interpreter holds them
+  /// as the program runs, so a larger count would let them take memory in
+  /// step with the run; a full trace is -interpret-sil-trace.
+  static constexpr unsigned MaxInterpreterRecentEvents = 100000;
 
   /// Where the SIL interpreter writes a JSON record of how the run ended
   /// (-interpret-sil-stop-json); empty for none.

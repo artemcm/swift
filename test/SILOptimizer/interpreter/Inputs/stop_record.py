@@ -19,7 +19,10 @@
 # its message, and a line of stderr that starts with its location as
 # `file:line:column: ` (LLVM-style diagnostics show that).
 #
-# Usage: stop_record.py RECORD COMMAND [ARGS...]
+# With --close-stdin, both runs have their stdin closed, so the first file
+# COMMAND opens, such as the record's, takes descriptor 0.
+#
+# Usage: stop_record.py [--close-stdin] RECORD COMMAND [ARGS...]
 
 import json
 import os
@@ -29,10 +32,22 @@ import sys
 FIELDS = ["kind", "category", "instruction", "builtin", "function",
           "location", "message", "status", "steps"]
 
-record_path, command = sys.argv[1], sys.argv[2:]
-with_record = subprocess.run(command + ["-interpret-sil-stop-json=" + record_path],
-                             capture_output=True)
-without = subprocess.run(command, capture_output=True)
+arguments = sys.argv[1:]
+close_stdin = arguments[0] == "--close-stdin"
+if close_stdin:
+    arguments = arguments[1:]
+record_path, command = arguments[0], arguments[1:]
+closing = (lambda: os.close(0)) if close_stdin else None
+
+
+def run(arguments):
+    # Not capture_output, which the Python 3.6 the build accepts lacks.
+    return subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          preexec_fn=closing)
+
+
+with_record = run(command + ["-interpret-sil-stop-json=" + record_path])
+without = run(command)
 sys.stdout.buffer.write(with_record.stdout)
 sys.stderr.buffer.write(with_record.stderr)
 sys.stdout.flush()
