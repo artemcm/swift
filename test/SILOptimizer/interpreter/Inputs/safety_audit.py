@@ -74,6 +74,10 @@ FORBIDDEN = [
     (r"@_silgen_name\b", "`@_silgen_name`"),
     (r"@_cdecl\b", "`@_cdecl`"),
     (r"@_extern\b", "`@_extern`"),
+    # SE-0495's spelling of `@_cdecl`, and a claim about a function's effects
+    # that the optimizer trusts and the compiler does not check.
+    (r"@c\b", "`@c`"),
+    (r"@_effects\b", "`@_effects`"),
     # A postfix `!`: after a name, a call, a subscript, a trailing closure, a
     # generic type, a backticked name, or an optional chain.
     (r"[\w)\]}>`?](?<!\btry)(?<!\bas)!(?!=)", "a force unwrap"),
@@ -152,10 +156,14 @@ def code_only(text):
         literal = literal_start.match(text, i) if in_code and c in '#"' else None
         if c == "\n":
             out.append("\n")
-            # A single-line literal ends on its line, and so does all in it.
-            for k, entry in enumerate(stack):
-                if entry[0] == "string" and not entry[2]:
-                    del stack[k:]
+            # A single-line literal ends on its line, and so does all in it,
+            # unless the newline is in a multi-line literal inside it (in an
+            # interpolation), which the lexer allows: the innermost literal
+            # decides.
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][0] == "string":
+                    if not stack[k][2]:
+                        del stack[k:]
                     break
             i += 1
         elif comments:
@@ -249,19 +257,24 @@ def bare_regex_end(text, i):
 
 
 # 1 and 2: the sources.
+# An import starts a line or follows a `;`, and may span lines.
+IMPORT = re.compile(r"(?:^|;)\s*(?:(?:public|package|internal|private|fileprivate)\s+)?"
+                    r"(?:@\w+(?:\([^)]*\))?\s+)*import\s+"
+                    r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)", re.M)
+
 for path in sorted(module.glob("*.swift")):
-    for number, line in enumerate(code_only(path.read_text()), start=1):
+    lines = code_only(path.read_text())
+    for number, line in enumerate(lines, start=1):
         where = f"{path.name}:{number}"
         for pattern, what in FORBIDDEN:
             if re.search(pattern, line):
                 violations.append(f"{where}: {what}")
-        m = re.match(r"\s*(?:(?:public|package|internal|private|fileprivate)\s+)?"
-                     r"(?:@\w+\s+)*import\s+(?:\w+\s+)?(\w+)", line)
-        if m:
-            name = m.group(1)
-            allowed = ALLOWED_IMPORTS | BRIDGING_IMPORTS.get(path.name, set())
-            if name not in allowed:
-                violations.append(f"{where}: import of {name}")
+    code = "\n".join(lines)
+    allowed = ALLOWED_IMPORTS | BRIDGING_IMPORTS.get(path.name, set())
+    for m in IMPORT.finditer(code):
+        if m.group(1) not in allowed:
+            number = code.count("\n", 0, m.start(1)) + 1
+            violations.append(f"{path.name}:{number}: import of {m.group(1)}")
 
 # 3: the two builds' settings.
 def cmake_arguments():

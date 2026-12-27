@@ -17,8 +17,10 @@
 // note is not next to it, one that only a -NOT check names, one whose word
 // a check has only inside a longer word, a note that names a test that
 // does not exist, a stop whose arguments hold comments with a quote and
-// a bracket in them, and an untested site of each kind the module's
-// sources can make. (The printf writes the RUN line of Negative.test, which
+// a bracket in them, an untested site of each kind the module's sources
+// can make, a stop after a `//` in a string, one called through `self`,
+// and one whose word a check has only as a stop record's field or in
+// another stop's message. (The printf writes the RUN line of Negative.test, which
 // this file must not have as a line of its own; lit would run it, and it
 // stops a test from naming FileCheck without its `%`.)
 
@@ -31,7 +33,7 @@
 // RUN: cp -R %S %t/test/SILOptimizer/
 // RUN: rm %t/test/SILOptimizer/interpreter/stop_coverage.test
 // RUN: cp %t/fixture/Untested.swift %t/SwiftCompilerSources/Sources/SILInterpreter/
-// RUN: printf '// R\125N: F\151leCheck --check-prefix=NEG\n// NEG-NOT: a stop that only a NOT check names\n// NEG: zapped\n' > %t/test/SILOptimizer/interpreter/Negative.test
+// RUN: printf '// R\125N: F\151leCheck --check-prefix=NEG\n// NEG-NOT: a stop that only a NOT check names\n// NEG: zapped\n// NEG: kind: "zip"\n// NEG: cannot interpret program: a zip in another message\n' > %t/test/SILOptimizer/interpreter/Negative.test
 // RUN: not %{python} %S/Inputs/stop_coverage.py --missing %t | %FileCheck %s --check-prefix=UNTESTED
 
 // UNTESTED:      Untested.swift:1  limitation  "a stop that no test checks"  NOT COVERED
@@ -49,9 +51,12 @@
 // UNTESTED-NEXT: Untested.swift:21  trap  "a trap op that no test checks"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:22  fatalError  "a fatal error that no test checks"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:23  typeQuery  "a type query that no test checks"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:24  limitation  "a stop after a slash pair in a string"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:25  limitation  "a stop called through self"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:26  programTrap  "zip"  NOT COVERED
 // UNTESTED-NEXT: - Untested.swift:9: the note names missing_test.sil, which is not a test in test/SILOptimizer/interpreter
 // UNTESTED-NEXT: stop_coverage: kinds: {{.*}}
-// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 15 with neither
+// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 18 with neither
 
 //--- Untested.swift
 func f() throws { throw limitation("a stop that no test checks") }
@@ -77,3 +82,6 @@ let r = Op.unsupported("an op that no test checks")
 let s = Op.trap("a trap op that no test checks")
 let t = Shim.fatalError("a fatal error that no test checks")
 let u = typeQuery(0, else: "a type query that no test checks")
+func v() throws { let url = "a//b"; throw engine.limitation("a stop after a slash pair in a string") }
+func w() throws { throw self.limitation("a stop called through self") }
+func x() throws { throw programTrap("zip") }

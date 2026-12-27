@@ -19,7 +19,14 @@ A site is covered by a test when a test under test/SILOptimizer/interpreter/
 has a check line (a directive of one of the FileCheck prefixes its RUN lines
 use, other than -NOT) containing the literal fragments of the site's
 message, in order; where the message begins or ends with a word, the check
-must too, so `trap` is not found in `trapped`. A site no test reaches, or one whose message has no
+must too, so `trap` is not found in `trapped`. An engine stop's message is
+looked for where a stop's message is shown: after `cannot interpret
+program: ` or `interpreted program trapped: ` (and after a static
+initializer's `static initializer of @<global>: `), or in a stop record's
+`message: "` field, and right there if the message begins with its text,
+so a word of it in another message or another record field does not count
+(a diagnostic of the pass's own has its own text, and is looked for
+anywhere in the line). A site no test reaches, or one whose message has no
 literal words because it passes on a message made elsewhere, carries a code
 note instead, on its line or in the comment lines just above it:
 
@@ -55,6 +62,10 @@ TESTS = "test/SILOptimizer/interpreter"
 DIAGNOSTICS = "include/swift/AST/DiagnosticsSIL.def"
 
 NOTE = re.compile(r"//\s*stop-coverage:\s*(.*\S)")
+# Where an engine stop's message starts in a check line; a static
+# initializer's stop puts its global before the message.
+MESSAGE_START = re.compile(r'cannot interpret program: |interpreted program trapped: |message: "|'
+                           r'static initializer of @\S+?: ')
 NOTE_TEST = re.compile(r"\b([\w-]+\.(?:sil|swift|test))\b")
 UNDEFINED_OPERAND = "operand defined outside the function"
 
@@ -88,6 +99,20 @@ class Site:
         if ends and re.search(r"\w$", fragments[-1]):
             body += r"\b"
         return re.compile(body)
+
+    def found_in(self, check):
+        """Whether the check line shows the site's message."""
+        pattern = self.pattern()
+        if pattern is None:
+            return False
+        if self.kind == "diagnostic":
+            return pattern.search(check) is not None
+        fragments = self.fragments
+        starts = self.tokens[0][0] == "text" and self.tokens[0][1].strip() == fragments[0]
+        for m in MESSAGE_START.finditer(check):
+            if (pattern.match(check, m.end()) if starts else pattern.search(check, m.end())):
+                return True
+        return False
 
     @property
     def shape(self):
@@ -263,7 +288,7 @@ def message_constants(texts):
     return constants
 
 
-CALL = re.compile(r"(?<![\w.])(?:engine\.)?(limitation|programTrap|programAbort)\(|"
+CALL = re.compile(r"(?<![\w.])(?:\w+\.)?(limitation|programTrap|programAbort)\(|"
                   r"\b(MemoryError|BuiltinError|OperandError|DecodeError)\(|"
                   r"\b(UndefinedOperand)\(\)|"
                   r"\.(unsupported|trap|fatalError)\(|"
@@ -281,7 +306,8 @@ def find_sites(path, text, formats, constants):
         line += text.count("\n", counted, start)
         counted = start
         before = text[text.rfind("\n", 0, start) + 1:start]
-        if "//" in before or re.search(r"\bfunc\s*$", before):
+        # A comment, unless the `//` is in a string literal.
+        if "//" in re.sub(r'"(?:\\.|[^"\\])*"', '""', before) or re.search(r"\bfunc\s*$", before):
             continue  # a comment, or the function's own declaration
         if kind == "UndefinedOperand":
             sites.append(Site(path, line, kind, [("text", UNDEFINED_OPERAND)]))
@@ -405,10 +431,9 @@ def main():
 
     problems = []
     for site in sites:
-        pattern = site.pattern()
-        if pattern:
+        if site.fragments:
             for name, checks in tests.items():
-                found = next((c for c in checks if pattern.search(c)), None)
+                found = next((c for c in checks if site.found_in(c)), None)
                 if found is not None:
                     site.tests.append(name)
                     if site.check is None:
