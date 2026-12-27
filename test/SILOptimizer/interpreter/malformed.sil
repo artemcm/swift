@@ -6,13 +6,26 @@
 // RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/select_addr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SELECT-ADDR
 // RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/default_payload.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DEFAULT-PAYLOAD
 // RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/arguments.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ARGUMENTS
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/no_terminator.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NO-TERMINATOR
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/branch_count.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BRANCH-COUNT
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/branch_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BRANCH-TYPE
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/struct_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STRUCT-TYPE
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/enum_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ENUM-TYPE
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/switch_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SWITCH-TYPE
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/default_type.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DEFAULT-TYPE
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/dealloc_twice.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DEALLOC-TWICE
 
 // SIL the verifier rejects stops the run where it breaks a rule the
 // interpreter relies on, instead of crashing the compiler: a switch_enum,
 // switch_enum_addr, select_enum, or select_enum_addr with no destination or
 // result for the case at hand; a default destination that takes a payload
 // for a case that has none; and an entry block whose arguments do not match
-// the call.
+// the call. A block that does not end in a terminator, and a value whose type
+// is not the one the instruction or block that takes it declares, stop the
+// run too: without the verifier's type checks, a loop could wrap a value in
+// one more tuple each time around and grow it until releasing it overflowed
+// the compiler's stack. A second dealloc_stack of a block stops as any other
+// access to deallocated memory does.
 
 //--- switch.sil
 sil_stage canonical
@@ -111,4 +124,132 @@ bb0:
   %3 = select_enum_addr %0, case #Optional.some!enumelt: %2 : $Builtin.Int64
   dealloc_stack %0
   return %3
+}
+
+//--- no_terminator.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// NO-TERMINATOR: error: cannot interpret program: bb0 of @main does not end in a terminator
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 7
+}
+
+//--- branch_count.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 7
+  // BRANCH-COUNT: branch_count.sil:[[@LINE+1]]:3: error: cannot interpret program: branch passes ($Builtin.Int64) to a block that takes ($Builtin.Int64, $Builtin.Int64)
+  br bb1(%0)
+bb1(%1 : $Builtin.Int64, %2 : $Builtin.Int64):
+  return %1
+}
+
+//--- branch_type.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// Each time around the loop, the value is wrapped in one more tuple.
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 0
+  %1 = integer_literal $Builtin.Int64, 300000
+  br bb1(%0, %1)
+bb1(%x : $Builtin.Int64, %i : $Builtin.Int64):
+  %z = integer_literal $Builtin.Int64, 0
+  %c = builtin "cmp_eq_Int64"(%i, %z) : $Builtin.Int1
+  cond_br %c, bb3, bb2
+bb2:
+  %t = tuple (%x)
+  %one = integer_literal $Builtin.Int64, 1
+  %j = builtin "sub_Int64"(%i, %one) : $Builtin.Int64
+  // BRANCH-TYPE: branch_type.sil:[[@LINE+1]]:3: error: cannot interpret program: branch passes ($(_: Builtin.Int64), $Builtin.Int64) to a block that takes ($Builtin.Int64, $Builtin.Int64)
+  br bb1(%t, %j)
+bb3:
+  return %z
+}
+
+//--- struct_type.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(thin) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 7
+  // STRUCT-TYPE: struct_type.sil:[[@LINE+1]]:8: error: cannot interpret program: struct $Int32 of ($Builtin.Int64), which are not its fields' types
+  %1 = struct $Int32 (%0)
+  return %1
+}
+
+//--- enum_type.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 7
+  // ENUM-TYPE: enum_type.sil:[[@LINE+1]]:8: error: cannot interpret program: enum case 1 of $Optional<Builtin.Int32> with a $Builtin.Int64 payload, which is not its payload
+  %1 = enum $Optional<Builtin.Int32>, #Optional.some!enumelt, %0
+  return %0
+}
+
+//--- switch_type.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = enum $Optional<Builtin.Int32>, #Optional.some!enumelt, %0
+  // SWITCH-TYPE: switch_type.sil:[[@LINE+1]]:3: error: cannot interpret program: switch_enum destination for case 1 takes ($Builtin.Int64), not its payload
+  switch_enum %1, case #Optional.some!enumelt: bb1, case #Optional.none!enumelt: bb2
+bb1(%3 : $Builtin.Int64):
+  return %3
+bb2:
+  %5 = integer_literal $Builtin.Int64, 0
+  return %5
+}
+
+//--- default_type.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = enum $Optional<Builtin.Int32>, #Optional.some!enumelt, %0
+  // DEFAULT-TYPE: default_type.sil:[[@LINE+1]]:3: error: cannot interpret program: switch_enum default destination takes ($Builtin.Int64), not the enum or the remaining case's payload
+  switch_enum %1, case #Optional.none!enumelt: bb1, default bb2
+bb1:
+  %3 = integer_literal $Builtin.Int64, 0
+  return %3
+bb2(%5 : $Builtin.Int64):
+  return %5
+}
+
+//--- dealloc_twice.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = integer_literal $Builtin.Int64, 1
+  store %1 to [trivial] %0
+  dealloc_stack %0
+  // DEALLOC-TWICE: dealloc_twice.sil:[[@LINE+1]]:3: error: cannot interpret program: access to deallocated stack allocation
+  dealloc_stack %0
+  return %1
 }

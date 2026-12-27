@@ -9,8 +9,14 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/same_metatype.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SAME-METATYPE
 // RUN: not %target-sil-opt -sil-interpreter %t/bswap_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BSWAP-OPERAND
 // RUN: not %target-sil-opt -sil-interpreter %t/ctpop_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=CTPOP-OPERAND
+// RUN: not %target-sil-opt -sil-interpreter %t/add_operands.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ADD-OPERANDS
+// RUN: not %target-sil-opt -sil-interpreter %t/expect_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=EXPECT-OPERAND
+// RUN: not %target-sil-opt -sil-interpreter %t/overflow_operand.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=OVERFLOW-OPERAND
 // RUN: not %target-sil-opt -sil-interpreter %t/once.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ONCE
 // RUN: not %target-sil-opt -sil-interpreter %t/once_context.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ONCE-CONTEXT
+// RUN: not %target-sil-opt -sil-interpreter %t/int_trap.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INT-TRAP
+// RUN: not %target-sil-opt -sil-interpreter %t/error_in_main.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ERROR-IN-MAIN
+// RUN: not %target-sil-opt -sil-interpreter %t/unexpected_error.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNEXPECTED-ERROR
 
 // The SIL parser and verifier accept a builtin with any number of operands,
 // and a function with the name of one the interpreter shims but another
@@ -26,6 +32,10 @@
 // SAME-METATYPE: error: cannot interpret program: builtin with 1 operand, which takes 2: `%1 = builtin "is_same_metatype"(%0 : $@thick Builtin.Int64.Type) : $Builtin.Int1`
 // ONCE:      error: cannot interpret program: builtin with 1 operand, which takes 2: `%2 = builtin "once"(%1 : $Builtin.RawPointer) : $Builtin.SILToken`
 // ONCE-CONTEXT: error: cannot interpret program: builtin with 2 operands, which takes 3: `%3 = builtin "onceWithContext"(%1 : $Builtin.RawPointer, %2 : $@convention(c) (Builtin.RawPointer) -> ()) : $()`
+// The builtins that end the program are counted too, rather than trap.
+// INT-TRAP:  error: cannot interpret program: builtin with 1 operand, which takes 0: `%1 = builtin "int_trap"(%0 : $Builtin.Int64) : $Never`
+// ERROR-IN-MAIN: error: cannot interpret program: builtin with 0 operands, which takes 1: `%0 = builtin "errorInMain"() : $()`
+// UNEXPECTED-ERROR: error: cannot interpret program: builtin with 0 operands, which takes 1: `%0 = builtin "unexpectedError"() : $Never`
 
 //--- integer.sil
 sil_stage canonical
@@ -140,6 +150,48 @@ bb0:
   return %1
 }
 
+//--- add_operands.sil
+sil_stage canonical
+import Builtin
+
+// An integer builtin computes at its first operand's width, so its operands'
+// types must match each other and the value it gives, which the verifier
+// does not check either.
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  %1 = integer_literal $Builtin.Int8, 1
+  // ADD-OPERANDS: error: cannot interpret program: add_Int64 of $Builtin.Int64 and $Builtin.Int8 operands
+  %2 = builtin "add_Int64"(%0 : $Builtin.Int64, %1 : $Builtin.Int8) : $Builtin.Int64
+  return %2
+}
+
+//--- expect_operand.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int8, -1
+  // EXPECT-OPERAND: error: cannot interpret program: int_expect_Int64 of a $Builtin.Int8 operand for a $Builtin.Int64 result
+  %1 = builtin "int_expect_Int64"(%0 : $Builtin.Int8, %0 : $Builtin.Int8) : $Builtin.Int64
+  return %1
+}
+
+//--- overflow_operand.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int8, 100
+  %1 = integer_literal $Builtin.Int1, -1
+  // OVERFLOW-OPERAND: error: cannot interpret program: sadd_with_overflow_Int64 of a $Builtin.Int8 operand for a $Builtin.Int64 result
+  %2 = builtin "sadd_with_overflow_Int64"(%0 : $Builtin.Int8, %0 : $Builtin.Int8, %1 : $Builtin.Int1) : $(Builtin.Int64, Builtin.Int1)
+  %3 = tuple_extract %2, 0
+  return %3
+}
+
 //--- once.sil
 sil_stage canonical
 import Builtin
@@ -171,4 +223,38 @@ bb0:
   %3 = builtin "onceWithContext"(%1 : $Builtin.RawPointer, %2 : $@convention(c) (Builtin.RawPointer) -> ()) : $()
   %4 = integer_literal $Builtin.Int64, 0
   return %4
+}
+
+//--- int_trap.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 1
+  %1 = builtin "int_trap"(%0 : $Builtin.Int64) : $Never
+  unreachable
+}
+
+//--- error_in_main.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = builtin "errorInMain"() : $()
+  %1 = integer_literal $Builtin.Int64, 0
+  return %1
+}
+
+//--- unexpected_error.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = builtin "unexpectedError"() : $Never
+  unreachable
 }

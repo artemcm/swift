@@ -396,28 +396,35 @@ bb0:
 }
 
 //--- case_index.sil
-// Passes a case of a six-case enum where a two-case enum is expected, which
-// valid SIL does not do; -sil-verify-none keeps a verifier from rejecting
-// it first.
+// Gives @take a case of a six-case enum where its entry block takes a
+// two-case enum, which valid SIL does not do; -sil-verify-none keeps a
+// verifier from rejecting it first. (A branch's arguments are checked
+// against its block's, so the mismatch is in the entry block.)
 sil_stage canonical
 import Builtin
 import Swift
 
-enum Big { case a, b, c, d, e, f }
+enum Big: ~Copyable { case a, b, c, d, e, f }
 
 enum E: ~Copyable {
   case x
   case y
 }
 
+sil [ossa] @take : $@convention(thin) (@owned Big) -> () {
+bb0(%0 : @owned $E):
+  destroy_value %0
+  %2 = tuple ()
+  return %2
+}
+
 sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
 bb0:
   %0 = enum $Big, #Big.f!enumelt
-  br bb1(%0 : $Big)
-bb1(%2 : @owned $E):
-  destroy_value %2
-  %4 = integer_literal $Builtin.Int32, 0
-  return %4
+  %1 = function_ref @take : $@convention(thin) (@owned Big) -> ()
+  %2 = apply %1(%0) : $@convention(thin) (@owned Big) -> ()
+  %3 = integer_literal $Builtin.Int32, 0
+  return %3
 }
 
 //--- no_payload.sil

@@ -348,7 +348,7 @@ enum Memory {
     try set(&root, address.path[...], value, address)
   }
 
-  private static func checkLive(_ address: Address) throws {
+  static func checkLive(_ address: Address) throws {
     guard address.block.isLive else {
       throw MemoryError(message: "access to deallocated \(address.block.kind)")
     }

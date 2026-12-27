@@ -234,12 +234,27 @@ enum BuiltinOp {
     }
   }
 
-  /// Whether the builtin gives a value of its operand's type, which the SIL
-  /// verifier does not check is the result's.
-  var givesOperandType: Bool {
+  /// Whether the builtin's first two operands have one type, which the SIL
+  /// verifier does not check. (The interpreter computes at the first's.)
+  var takesOperandsOfOneType: Bool {
     switch self {
-    case .bitCount, .byteSwap, .assumeNonNegative: return true
+    case .binary, .overflow, .compare, .expect: return true
     default: return false
+    }
+  }
+
+  /// The type of the value the builtin gives at its operand's type, which
+  /// the SIL verifier does not check: its result's, or for an overflow
+  /// builtin its result's first element's; nil if the result has a type of
+  /// its own.
+  func operandTypedResult(of type: SIL.`Type`) -> SIL.`Type`? {
+    switch self {
+    case .binary, .expect, .bitCount, .byteSwap, .assumeNonNegative:
+      return type
+    case .overflow:
+      return type.isTuple && type.tupleElements.count == 2 ? type.tupleElements[0] : nil
+    default:
+      return nil
     }
   }
 }
@@ -415,6 +430,11 @@ struct Decoder {
     var instructions: [[Instruction]] = []
     var results: [[[Slot]]] = []
     for (index, block) in function.blocks.enumerated() {
+      // The verifier requires a terminator at the end of each block; without
+      // one (-sil-verify-none) the run would go on past the block's end.
+      guard block.instructions.last is TermInst else {
+        throw DecodeError(message: "bb\(index) of @\(function.name) does not end in a terminator")
+      }
       blockIndices[ObjectIdentifier(block)] = index
       blockArguments.append(block.arguments.map { number($0) })
       var blockInstructions: [Instruction] = []
@@ -467,7 +487,16 @@ struct Decoder {
   }
 
   private func edge(_ block: BasicBlock, _ operands: some Sequence<any Value>) throws -> Edge {
-    let arguments = try slots(operands)
+    // The verifier checks what a branch passes; without it (-sil-verify-none)
+    // a value of another type could grow without bound around a loop.
+    let values = Array(operands)
+    guard values.count == block.arguments.count,
+          zip(values, block.arguments).allSatisfy({ $0.type == $1.type }) else {
+      let passed = values.map { "\($0.type)" }.joined(separator: ", ")
+      let taken = block.arguments.map { "\($0.type)" }.joined(separator: ", ")
+      throw DecodeError(message: "branch passes (\(passed)) to a block that takes (\(taken))")
+    }
+    let arguments = try slots(values)
     let targets = try block.arguments.map { try slot($0) }
     return Edge(block: index(of: block), arguments: arguments,
                 overlapsTarget: arguments.contains { targets.contains($0) })
@@ -521,6 +550,13 @@ struct Decoder {
     case let i as FunctionRefInst:
       return .functionRef(dst: try slot(i), function: i.referencedFunction)
     case let i as StructInst:
+      // The verifier checks the operands' types (a static initializer's
+      // values, which have no function, are checked by it alone).
+      if let function, let fields = i.type.getNominalFields(in: function),
+         fields.count != i.operands.count || !zip(i.operands.values, fields).allSatisfy({ $0.type == $1 }) {
+        let given = i.operands.values.map { "\($0.type)" }.joined(separator: ", ")
+        throw DecodeError(message: "struct \(i.type) of (\(given)), which are not its fields' types")
+      }
       return .aggregate(dst: try slot(i), fields: try slots(i.operands.values))
     case let i as TupleInst:
       return .aggregate(dst: try slot(i), fields: try slots(i.operands.values))
@@ -539,6 +575,10 @@ struct Decoder {
     case let i as DestructureTupleInst:
       return .destructure(results: try slots(i.results), source: try slot(i.tuple))
     case let i as EnumInst:
+      if let function, i.payload?.type != i.type.getEnumCasePayload(of: i.caseIndex, in: function) {
+        let given = i.payload.map { "a \($0.type) payload" } ?? "no payload"
+        throw DecodeError(message: "enum case \(i.caseIndex) of \(i.type) with \(given), which is not its payload")
+      }
       return .enumValue(dst: try slot(i), caseIndex: i.caseIndex, payload: try i.payload.map { try slot($0) })
     case let i as UncheckedEnumDataInst:
       return .uncheckedEnumData(dst: try slot(i), source: try slot(i.operand.value), caseIndex: i.caseIndex)
@@ -603,14 +643,17 @@ struct Decoder {
         return .once(dst: try slot(i), token: try slot(i.arguments[0]), initializer: try slot(i.arguments[1]),
                      context: withContext ? try slot(i.arguments[2]) : nil, site: i)
       case .ErrorInMain:
+        try Decoder.checkOperandCount(of: i, 1)
         return .trap(Shim.errorInMainMessage)
       case .UnexpectedError:
+        try Decoder.checkOperandCount(of: i, 1)
         return .trap(Shim.unexpectedErrorMessage)
       default:
         break
       }
       // An LLVM intrinsic, so it has no builtin kind.
       if i.name.string == "int_trap" {
+        try Decoder.checkOperandCount(of: i, 0)
         return .trap("trap")
       }
       if let op = floatBuiltinOp(i) {
@@ -627,8 +670,12 @@ struct Decoder {
         }
       }
       try Decoder.checkOperandCount(of: i, op.operandCount)
-      if op.givesOperandType && i.arguments[0].type != i.type {
-        return .unsupported("\(i.name.string) of a \(i.arguments[0].type) operand for a \(i.type) result")
+      let operandTypes = i.arguments.map { $0.type }
+      if op.takesOperandsOfOneType && operandTypes[1] != operandTypes[0] {
+        return .unsupported("\(i.name.string) of \(operandTypes[0]) and \(operandTypes[1]) operands")
+      }
+      if let result = op.operandTypedResult(of: i.type), operandTypes[0] != result {
+        return .unsupported("\(i.name.string) of a \(operandTypes[0]) operand for a \(result) result")
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:
@@ -760,12 +807,31 @@ struct Decoder {
       if i is SwitchEnumAddrInst {
         return .switchEnumAddr(address: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock)
       }
+      // The verifier checks the types the destinations take; without it
+      // (-sil-verify-none) a payload could reach an argument of another type.
+      if let function {
+        for (caseIndex, block) in i.cases where !block.arguments.isEmpty {
+          let payload = i.enumOp.type.getEnumCasePayload(of: caseIndex, in: function)
+          if block.arguments.count != 1 || block.arguments[0].type != payload {
+            let taken = block.arguments.map { "\($0.type)" }.joined(separator: ", ")
+            throw DecodeError(message: "switch_enum destination for case \(caseIndex) takes (\(taken)), not its payload")
+          }
+        }
+      }
       var defaultTakesPayload = false
-      if let block = defaultSuccessor, block.arguments.count == 1 {
+      if let block = defaultSuccessor, !block.arguments.isEmpty {
         // The verifier allows the enum itself, or the unique remaining
-        // case's payload.
-        defaultTakesPayload = i.getUniqueCaseForDefault() != nil
-                              && block.arguments[0].type != i.enumOp.type
+        // case's payload. (A remaining case without a payload stops where
+        // the run takes it.)
+        let argument = block.arguments[0].type
+        let unique = i.getUniqueCaseForDefault()
+        let payload = unique.flatMap { caseIndex in function.flatMap { i.enumOp.type.getEnumCasePayload(of: caseIndex, in: $0) } }
+        guard block.arguments.count == 1,
+              argument == i.enumOp.type || (unique != nil && (payload == nil || payload == argument)) else {
+          let taken = block.arguments.map { "\($0.type)" }.joined(separator: ", ")
+          throw DecodeError(message: "switch_enum default destination takes (\(taken)), not the enum or the remaining case's payload")
+        }
+        defaultTakesPayload = argument != i.enumOp.type
       }
       return .switchEnum(source: try slot(i.enumOp), cases: cases, defaultBlock: defaultBlock,
                          defaultTakesPayload: defaultTakesPayload)

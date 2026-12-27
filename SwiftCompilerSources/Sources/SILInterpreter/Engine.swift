@@ -446,6 +446,9 @@ public struct Engine<Host: InterpreterHost> {
           // An on-stack closure (partial_apply [on_stack]) is deallocated too;
           // it holds no interpreter memory.
           if case .address(let a) = frame.slots[address] {
+            // A second dealloc_stack of the block (-sil-verify-none) stops,
+            // as any other access to it does.
+            try Memory.checkLive(a)
             a.block.deallocate()
             traceMemory("dealloc #\(a.block.id)", in: frame)
           }
