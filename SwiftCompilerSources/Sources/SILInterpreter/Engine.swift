@@ -234,13 +234,23 @@ public struct Engine<Host: InterpreterHost> {
   private let releaser = BlockReleaser()
   /// The open dynamic accesses that are tracked, innermost last.
   private var openAccesses: [OpenAccess] = []
-  /// `witness_method` results, per instruction and concrete conformance.
-  private var witnesses: [WitnessKey: InterpValue] = [:]
+  /// `witness_method` results, per instruction and generic arguments of the
+  /// activation, so that a known one substitutes nothing.
+  private var witnesses: [SiteKey: InterpValue] = [:]
+  /// The substitutions of calls and closures in generic activations, per
+  /// instruction and generic arguments of the activation.
+  private var substitutedMaps: [SiteKey: SubstitutionMap] = [:]
   /// The substitutions of calls through a witness.
   private var witnessSubstitutions: [WitnessSubstitutionsKey: SubstitutionMap] = [:]
   /// `sizeof`, `strideof` and `alignof` results and runtime enum tags, per
-  /// instruction and concrete type (and case, for a tag).
+  /// instruction and generic arguments of the activation (and case, for a
+  /// tag).
   private var typeQueries: [TypeQueryKey: Int] = [:]
+  /// The answers to OS version queries, per query and version.
+  private var osVersionAnswers: [OSVersionKey: Bool] = [:]
+  /// The operands of the integer builtin being evaluated, in an array kept
+  /// for them, so that evaluating one allocates none.
+  private var integerOperands: [IntValue] = []
   /// The generic types destroys check for deinits, lowered in an
   /// activation, per function, type and substitutions; nil where the type
   /// is copyable, which runs no deinit. Cached since a generic
@@ -385,12 +395,12 @@ public struct Engine<Host: InterpreterHost> {
         case .enumTag(let dst, let source, let type):
           frame.slots[dst] = try enumTag(of: frame.slots[source], type: type, frame)
         case .layout(let dst, let query, let type, let width):
-          let concrete = frame.substitute(type)
-          let value = try typeQuery(TypeQueryKey(site: ObjectIdentifier(frame.currentInstruction), type: concrete),
-                                    else: "the layout of \(concrete.printedName) is not known statically") { host in
+          let key = TypeQueryKey(site: ObjectIdentifier(frame.currentInstruction), substitutions: frame.substitutions)
+          let value = try typeQuery(key,
+                                    else: "the layout of \(frame.substitute(type).printedName) is not known statically") { host in
             // Lowered maximally abstracted, as IRGen and SimplifyBuiltin lower
             // the type of the `sizeof` builtins.
-            host.layout(query, of: concrete.loweredType(in: frame.code.function, maximallyAbstracted: true))
+            host.layout(query, of: frame.substitute(type).loweredType(in: frame.code.function, maximallyAbstracted: true))
           }
           frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: width))
         case .osVersionAtLeast(let dst, let arguments, let query):
@@ -460,11 +470,9 @@ public struct Engine<Host: InterpreterHost> {
           frame.slots[dst] = .address(try toAddress(frame.slots[base]).appending(component))
         case .load(let dst, let address, let take):
           let a = try toAddress(frame.slots[address])
-          frame.slots[dst] = try Memory.read(a)
-          traceMemory("read \(Tracer.format(a)) = \(Tracer.format(frame.slots[dst]))", in: frame)
+          frame.slots[dst] = try readMemory(a, in: frame)
           if take {
-            try Memory.write(a, .uninitialized)
-            traceMemory("take \(Tracer.format(a))", in: frame)
+            try takeMemory(a, in: frame)
           }
         case .selectEnumAddr(let dst, let address, let cases, let defaultResult):
           // Read as switch_enum_addr reads, with the checks of any read.
@@ -488,12 +496,10 @@ public struct Engine<Host: InterpreterHost> {
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
           try checkDeinits(destroyed, destroying: try Memory.read(to), in: frame)
-          let value = try Memory.read(from)
-          traceMemory("read \(Tracer.format(from)) = \(Tracer.format(value))", in: frame)
+          let value = try readMemory(from, in: frame)
           try writeMemory(value, to: to, in: frame)
           if take {
-            try Memory.write(from, .uninitialized)
-            traceMemory("take \(Tracer.format(from))", in: frame)
+            try takeMemory(from, in: frame)
           }
         case .destroyAddr(let address, let destroyed):
           let a = try toAddress(frame.slots[address])
@@ -595,7 +601,7 @@ public struct Engine<Host: InterpreterHost> {
             throw limitation("closures nested more than \(limits.closureDepth) deep", category: .limit)
           }
           frame.slots[dst] = .closure(InterpClosure(
-            callee: frame.slots[callee], captured: captured, substitutions: frame.substitute(substitutions),
+            callee: frame.slots[callee], captured: captured, substitutions: substitute(substitutions, at: site, in: frame),
             site: site, depth: depth, pendingRelease: pendingRelease))
         case .beginApply(let yields, let token, let callee, let arguments, let site, let substitutions):
           if try call(slots: callee, arguments, site: site, substitutions, frame,
@@ -605,11 +611,11 @@ public struct Engine<Host: InterpreterHost> {
           continue
         case .endApply(let dst, let token):
           try countStep()
-          try resume(frame.slots[token], .coroutineResumed(resultSlot: dst), unwinding: false)
+          try resume(frame.slots[token], .coroutineResumed(resultSlot: dst))
           continue
         case .abortApply(let token):
           try countStep()
-          try resume(frame.slots[token], .coroutineAborted, unwinding: true)
+          try resume(frame.slots[token], .coroutineAborted)
           continue
         case .yield(let values, let resume, let unwind):
           try countStep()
@@ -808,9 +814,14 @@ public struct Engine<Host: InterpreterHost> {
       }
       slots[dst] = slots[result]
     case .builtin(let dst, let builtin, let arguments):
-      slots[dst] = try Builtins.evaluate(builtin, try arguments.map { try integer(slots[$0]) })
+      integerOperands.removeAll(keepingCapacity: true)
+      for argument in arguments {
+        let operand = try integer(slots[argument])
+        integerOperands.append(operand)
+      }
+      slots[dst] = try Builtins.evaluate(builtin, integerOperands)
     case .floatBuiltin(let dst, let builtin, let arguments):
-      slots[dst] = try Floats.evaluate(builtin, arguments.map { slots[$0] })
+      slots[dst] = try Floats.evaluate(builtin, slots, arguments)
     case .pointerToWord(let dst, let source):
       guard case .rawPointer(let p) = slots[source] else {
         throw limitation("ptrtoint of \(slots[source])")
@@ -1000,10 +1011,11 @@ public struct Engine<Host: InterpreterHost> {
     guard case .enumCase(let caseIndex, _) = value else {
       throw limitation("getEnumTag of \(value)")
     }
-    let concrete = frame.substitute(type)
-    let key = TypeQueryKey(site: ObjectIdentifier(frame.currentInstruction), type: concrete, caseIndex: caseIndex)
-    let tag = try typeQuery(key, else: "the runtime tag of case \(caseIndex) of \(concrete.printedName) is not known") { host in
-      host.enumTag(ofCase: caseIndex, in: concrete.loweredType(in: frame.code.function))
+    let key = TypeQueryKey(site: ObjectIdentifier(frame.currentInstruction), substitutions: frame.substitutions,
+                           caseIndex: caseIndex)
+    let tag = try typeQuery(key,
+                            else: "the runtime tag of case \(caseIndex) of \(frame.substitute(type).printedName) is not known") { host in
+      host.enumTag(ofCase: caseIndex, in: frame.substitute(type).loweredType(in: frame.code.function))
     }
     return .int(IntValue(bits: UInt64(tag), width: 32))
   }
@@ -1051,11 +1063,19 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   /// Takes a branch. Block arguments are a parallel copy: every source slot is
-  /// read before any target slot is written.
+  /// read before any target slot is written, through a copy of the values
+  /// where a source is a target.
   private mutating func enter(_ edge: Edge, in frame: Frame) {
-    let values = edge.arguments.map { frame.slots[$0] }
-    for (slot, value) in zip(frame.code.blockArguments[edge.block], values) {
-      frame.slots[slot] = value
+    let targets = frame.code.blockArguments[edge.block]
+    if edge.overlapsTarget {
+      let values = edge.arguments.map { frame.slots[$0] }
+      for (slot, value) in zip(targets, values) {
+        frame.slots[slot] = value
+      }
+    } else {
+      for (slot, source) in zip(targets, edge.arguments) {
+        frame.slots[slot] = frame.slots[source]
+      }
     }
     jump(to: edge.block, in: frame)
   }
@@ -1085,7 +1105,7 @@ public struct Engine<Host: InterpreterHost> {
                              _ siteSubstitutions: SubstitutionMap, _ caller: Frame,
                              continuation: Frame.Continuation) throws -> InterpValue? {
     try countStep()
-    let substitutions = caller.substitute(siteSubstitutions)
+    let substitutions = substitute(siteSubstitutions, at: site, in: caller)
     var arguments = arguments
     var target = callee
     var targetSite = site
@@ -1155,8 +1175,7 @@ public struct Engine<Host: InterpreterHost> {
     return nil
   }
 
-  private mutating func resume(_ token: InterpValue, _ continuation: Frame.Continuation,
-                               unwinding: Bool) throws {
+  private mutating func resume(_ token: InterpValue, _ continuation: Frame.Continuation) throws {
     guard case .coroutine(let coroutine) = token else {
       throw limitation("end of a coroutine whose token is \(token)")
     }
@@ -1166,13 +1185,12 @@ public struct Engine<Host: InterpreterHost> {
     // At the limit, the token still holds the frame, for `releaseFrames`.
     try checkFrameLimit()
     coroutine.frame = nil
-    frame.block = unwinding ? coroutine.unwindBlock : coroutine.resumeBlock
-    frame.index = 0
+    let unwinding = if case .coroutineAborted = continuation { true } else { false }
     frame.continuation = continuation
     traceEvent(unwinding ? .unwound : .resumed, of: frame,
                (unwinding ? "abort " : "resume ") + Tracer.name(of: frame.code.function), depth: frames.count - 1)
     frames.append(frame)
-    traceBlockEntry(frame)
+    jump(to: unwinding ? coroutine.unwindBlock : coroutine.resumeBlock, in: frame)
   }
 
   private mutating func push(_ function: Function, arguments: [InterpValue],
@@ -1259,14 +1277,28 @@ public struct Engine<Host: InterpreterHost> {
   /// The witness for `member` in `conformance`, after substituting the
   /// conformance with the frame's generic arguments.
   private mutating func witness(of member: DeclRef, in conformance: Conformance, _ frame: Frame) throws -> InterpValue {
-    let concrete = frame.substitute(conformance)
-    let key = WitnessKey(site: ObjectIdentifier(frame.currentInstruction), conformance: concrete)
+    let key = SiteKey(site: ObjectIdentifier(frame.currentInstruction), substitutions: frame.substitutions)
     if let known = witnesses[key] {
       return known
     }
-    let found = try lookUpWitness(of: member, in: concrete)
+    let found = try lookUpWitness(of: member, in: frame.substitute(conformance))
     witnesses[key] = found
     return found
+  }
+
+  /// `map`, of the call or closure at `site`, with `frame`'s generic
+  /// arguments substituted; cached, since substituting asks the AST.
+  private mutating func substitute(_ map: SubstitutionMap, at site: Instruction, in frame: Frame) -> SubstitutionMap {
+    if frame.substitutions.isEmpty || map.isEmpty {
+      return map
+    }
+    let key = SiteKey(site: ObjectIdentifier(site), substitutions: frame.substitutions)
+    if let known = substitutedMaps[key] {
+      return known
+    }
+    let substituted = frame.substitute(map)
+    substitutedMaps[key] = substituted
+    return substituted
   }
 
   private func lookUpWitness(of member: DeclRef, in concrete: Conformance) throws -> InterpValue {
@@ -1358,6 +1390,20 @@ public struct Engine<Host: InterpreterHost> {
     traceMemory("write \(Tracer.format(address)) = \(Tracer.format(value))", in: frame)
   }
 
+  /// Reads the value at `address`, and traces the read.
+  private mutating func readMemory(_ address: Address, in frame: Frame) throws -> InterpValue {
+    let value = try Memory.read(address)
+    traceMemory("read \(Tracer.format(address)) = \(Tracer.format(value))", in: frame)
+    return value
+  }
+
+  /// Leaves the memory at `address` uninitialized after a take of its
+  /// value, and traces the take.
+  private mutating func takeMemory(_ address: Address, in frame: Frame) throws {
+    try Memory.write(address, .uninitialized)
+    traceMemory("take \(Tracer.format(address))", in: frame)
+  }
+
   // MARK: - Helpers
 
   private func integer(_ value: InterpValue) throws -> IntValue {
@@ -1389,11 +1435,15 @@ public struct Engine<Host: InterpreterHost> {
 
   /// The answer to an OS version query for its version arguments, from
   /// `InterpreterHost.isAvailable(_:versions:)`.
-  func osVersionAtLeast(_ query: OSVersionQuery, _ arguments: some Collection<InterpValue>) throws -> Bool {
+  mutating func osVersionAtLeast(_ query: OSVersionQuery, _ arguments: some Collection<InterpValue>) throws -> Bool {
     guard arguments.count == query.argumentCount else {
       throw limitation("OS version query with \(arguments.count) arguments")
     }
     let versions = try arguments.map { Int(try integer($0).signed) }
+    let key = OSVersionKey(query: query, versions: versions)
+    if let known = osVersionAnswers[key] {
+      return known
+    }
     // A part too large for a packed comparison has no one answer.
     if host.comparesPackedOSVersions,
        versions.indices.contains(where: { versions[$0] > ($0 % 3 == 0 ? 0xFFFF : 0xFF) }) {
@@ -1405,6 +1455,7 @@ public struct Engine<Host: InterpreterHost> {
     guard let atLeast = host.isAvailable(query, versions: versions) else {
       throw limitation("OS version query that does not apply to the target")
     }
+    osVersionAnswers[key] = atLeast
     return atLeast
   }
 
@@ -1547,17 +1598,24 @@ private struct DeinitSubject {
   }
 }
 
-/// A layout or enum-tag query at one instruction, for one concrete type (and
-/// for an enum tag, one case).
+/// A layout or enum-tag query at one instruction, in one activation's generic
+/// arguments (and for an enum tag, of one case).
 private struct TypeQueryKey: Hashable {
   let site: ObjectIdentifier
-  let type: CanonicalType
+  let substitutions: SubstitutionMap
   var caseIndex = 0
 }
 
-private struct WitnessKey: Hashable {
+/// An instruction in one activation's generic arguments, which decide what
+/// substituting at the instruction gives.
+private struct SiteKey: Hashable {
   let site: ObjectIdentifier
-  let conformance: Conformance
+  let substitutions: SubstitutionMap
+}
+
+private struct OSVersionKey: Hashable {
+  let query: OSVersionQuery
+  let versions: [Int]
 }
 
 private struct WitnessSubstitutionsKey: Hashable {

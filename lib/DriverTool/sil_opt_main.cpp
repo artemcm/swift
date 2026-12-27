@@ -686,6 +686,13 @@ getASTOverrideKind(const SILOptOptions &options) {
   return std::nullopt;
 }
 
+/// Refuses `value` as the value of `option`, as the frontend's parser would.
+[[noreturn]] static void refuseOptionValue(StringRef value, StringRef option) {
+  llvm::errs() << "error: invalid value '" << value << "' for " << option
+               << "\n";
+  exit(-1);
+}
+
 int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   INITIALIZE_LLVM();
   llvm::EnablePrettyStackTraceOnSigInfoForThisThread();
@@ -710,11 +717,8 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
         StringRef(options.ExplicitSwiftModuleMapPath)};
     for (const std::string &overlay : options.VFSOverlays)
       files.push_back(overlay);
-    if (!prepareInterpreterStopRecord(path, files)) {
-      llvm::errs() << "error: invalid value '" << path
-                   << "' for -interpret-sil-stop-json\n";
-      exit(-1);
-    }
+    if (!prepareInterpreterStopRecord(path, files))
+      refuseOptionValue(path, "-interpret-sil-stop-json");
   }
   if (!optionsParsed)
     exit(1);
@@ -920,13 +924,10 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   SILOptions &SILOpts = Invocation.getSILOptions();
   SILOpts.InlineThreshold = options.SILInlineThreshold;
   SILOpts.VerifyAll = options.SILVerifyAll || options.EnableSILVerifyAll;
-  if (auto level = SILOptions::parseInterpreterTraceLevel(options.InterpreterTrace)) {
+  if (auto level = SILOptions::parseInterpreterTraceLevel(options.InterpreterTrace))
     SILOpts.InterpreterTraceLevel = *level;
-  } else {
-    llvm::errs() << "error: invalid value '" << options.InterpreterTrace
-                 << "' for -interpret-sil-trace\n";
-    exit(-1);
-  }
+  else
+    refuseOptionValue(options.InterpreterTrace, "-interpret-sil-trace");
   SILOpts.InterpreterTraceFunctions.assign(
       options.InterpreterTraceFunctions.begin(),
       options.InterpreterTraceFunctions.end());
@@ -934,11 +935,8 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
   SILOpts.InterpreterStopJSONPath = options.InterpreterStopJSON;
   if (options.InterpreterMaxSteps.getNumOccurrences()) {
     auto steps = SILOptions::parseInterpreterMaxSteps(options.InterpreterMaxSteps);
-    if (!steps) {
-      llvm::errs() << "error: invalid value '" << options.InterpreterMaxSteps
-                   << "' for -interpret-sil-max-steps\n";
-      exit(-1);
-    }
+    if (!steps)
+      refuseOptionValue(options.InterpreterMaxSteps, "-interpret-sil-max-steps");
     SILOpts.InterpreterMaxSteps = *steps;
   }
   SILOpts.VerifyNone = options.SILVerifyNone;

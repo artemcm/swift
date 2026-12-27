@@ -91,16 +91,18 @@ enum Floats {
     var category: StopCategory { .run }
   }
 
-  static func evaluate(_ op: FloatBuiltinOp, _ args: [InterpValue]) throws -> InterpValue {
+  /// The builtin `op` of the values in `slots` at `arguments`, read by
+  /// index, without an array of them.
+  static func evaluate(_ op: FloatBuiltinOp, _ slots: [InterpValue], _ arguments: [Slot]) throws -> InterpValue {
     func float(_ i: Int) throws -> FloatValue {
-      guard case .float(let f) = args[i] else {
-        throw OperandError(message: "floating-point builtin applied to \(args[i])")
+      guard case .float(let f) = slots[arguments[i]] else {
+        throw OperandError(message: "floating-point builtin applied to \(slots[arguments[i]])")
       }
       return f
     }
     func integer(_ i: Int) throws -> IntValue {
-      guard case .int(let n) = args[i] else {
-        throw OperandError(message: "integer operand expected, found \(args[i])")
+      guard case .int(let n) = slots[arguments[i]] else {
+        throw OperandError(message: "integer operand expected, found \(slots[arguments[i]])")
       }
       return n
     }

@@ -312,12 +312,11 @@ bool ArgsToFrontendOptionsConverter::convert(
   }
   // The interpreter runs a whole program; with primary files each primary
   // would get a module of its own that holds only that file's bodies.
-  if (Opts.RequestedAction == FrontendOptions::ActionType::InterpretSIL &&
-      Opts.InputsAndOutputs.hasPrimaryInputs()) {
-    Diags.diagnose(SourceLoc(), diag::error_interpret_sil_primary_file);
-    return true;
-  }
   if (Opts.RequestedAction == FrontendOptions::ActionType::InterpretSIL) {
+    if (Opts.InputsAndOutputs.hasPrimaryInputs()) {
+      Diags.diagnose(SourceLoc(), diag::error_interpret_sil_primary_file);
+      return true;
+    }
     // The interpreter needs OSSA, which -disable-diagnostic-passes lowers
     // right after SILGen, as -sil-debug-serialization's replacement for the
     // mandatory pipeline does, and an external pass pipeline may; and the

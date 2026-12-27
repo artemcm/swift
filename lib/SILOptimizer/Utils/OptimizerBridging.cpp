@@ -262,10 +262,8 @@ SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
   irgen::IRGenModule *IGM = invocation->getIRGenModule();
   swift::SILType type = enumType.unbridged();
   auto *decl = type.getEnumDecl();
-  if (!IGM || !decl || caseIndex < 0)
-    return -1;
-  auto elements = decl->getAllElements();
-  if (caseIndex >= (SwiftInt)std::distance(elements.begin(), elements.end()))
+  if (!IGM || !decl || caseIndex < 0 ||
+      caseIndex >= SwiftInt(decl->getNumElements()))
     return -1;
   swift::EnumElementDecl *element = type.getEnumElement(caseIndex);
   // Compiled code has no consistent getEnumTag for a C-compatible enum

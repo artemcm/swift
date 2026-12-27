@@ -100,6 +100,8 @@ struct Tracer {
   private var next = 0
   /// Memory events of the current instruction, printed after its line.
   var pendingMemory: [String] = []
+  /// `isNamed`'s answers.
+  private var named: [Function: Bool] = [:]
 
   init(_ options: TraceOptions) {
     self.level = options.level
@@ -109,12 +111,18 @@ struct Tracer {
 
   var hasFilter: Bool { !functions.isEmpty }
 
-  func isNamed(_ function: Function) -> Bool {
-    if functions.contains(function.name.string) { return true }
-    if let decl = function.location.decl as? ValueDecl {
-      return functions.contains(decl.userFacingName.string)
+  /// Whether the trace names `function`, by its SIL name or its source
+  /// name; worked out once per function.
+  mutating func isNamed(_ function: Function) -> Bool {
+    if let known = named[function] {
+      return known
     }
-    return false
+    var answer = functions.contains(function.name.string)
+    if !answer, let decl = function.location.decl as? ValueDecl {
+      answer = functions.contains(decl.userFacingName.string)
+    }
+    named[function] = answer
+    return answer
   }
 
   /// One trace line: the step, then the event indented by call depth.

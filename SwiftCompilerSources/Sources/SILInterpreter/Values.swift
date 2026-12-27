@@ -148,7 +148,9 @@ struct Address: CustomStringConvertible, Equatable {
   }
 
   func appending(_ component: PathComponent) -> Address {
-    Address(block, path: path + [component])
+    var path = self.path
+    path.append(component)
+    return Address(block, path: path)
   }
 
   var description: String { "<\(block.kind)>" + path.map { $0.description }.joined() }
@@ -324,9 +326,7 @@ struct MemoryError: StopReason {
 /// Reading and writing value trees along a path.
 enum Memory {
   static func read(_ address: Address) throws -> InterpValue {
-    guard address.block.isLive else {
-      throw MemoryError(message: "access to deallocated \(address.block.kind)")
-    }
+    try checkLive(address)
     let value = try get(address.block.value, address.path[...], address)
     if case .uninitialized = value {
       throw MemoryError(message: "read of uninitialized memory at \(address)")
@@ -335,15 +335,19 @@ enum Memory {
   }
 
   static func write(_ address: Address, _ value: InterpValue) throws {
-    guard address.block.isLive else {
-      throw MemoryError(message: "access to deallocated \(address.block.kind)")
-    }
+    try checkLive(address)
     // Take the value out of the block while changing it, so that the arrays
     // along the path are uniquely referenced and change in place.
     var root = address.block.value
     address.block.value = .uninitialized
     defer { address.block.value = root }
     try set(&root, address.path[...], value, address)
+  }
+
+  private static func checkLive(_ address: Address) throws {
+    guard address.block.isLive else {
+      throw MemoryError(message: "access to deallocated \(address.block.kind)")
+    }
   }
 
   private static func get(_ value: InterpValue, _ path: ArraySlice<PathComponent>,
@@ -387,17 +391,16 @@ enum Memory {
     case .payload(let c):
       // Writing a payload (init_enum_data_addr) selects the case; a later
       // inject_enum_addr of the same case keeps it.
-      var payload = InterpValue.uninitialized
-      if case .enumCase(c, let existing?) = value { payload = existing }
-      let previous = value
-      value = .uninitialized
-      do {
+      guard case .enumCase(c, var payload?) = value else {
+        var payload = InterpValue.uninitialized
         try set(&payload, path.dropFirst(), new, address)
-      } catch {
-        value = previous
-        throw error
+        value = .enumCase(c, payload)
+        return
       }
-      value = .enumCase(c, payload)
+      // Take the payload out while changing it, as with the fields above.
+      value = .uninitialized
+      defer { value = .enumCase(c, payload) }
+      try set(&payload, path.dropFirst(), new, address)
     }
   }
 }

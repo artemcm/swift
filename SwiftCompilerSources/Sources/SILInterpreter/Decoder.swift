@@ -25,6 +25,10 @@ typealias Slot = Int
 struct Edge {
   let block: Int
   let arguments: [Slot]
+  /// Whether an argument is one of the target's own block arguments, as in
+  /// a swap, so that the copy must read every argument before it writes one
+  /// (`Engine.enter`).
+  var overlapsTarget = false
 }
 
 /// One decoded instruction. The decoder classifies each SIL instruction once,
@@ -471,7 +475,10 @@ struct Decoder {
   }
 
   private func edge(_ block: BasicBlock, _ operands: some Sequence<any Value>) throws -> Edge {
-    Edge(block: index(of: block), arguments: try slots(operands))
+    let arguments = try slots(operands)
+    let targets = try block.arguments.map { try slot($0) }
+    return Edge(block: index(of: block), arguments: arguments,
+                overlapsTarget: arguments.contains { targets.contains($0) })
   }
 
   /// The results of a `select_enum` or `select_enum_addr`: each case's, by
