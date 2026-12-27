@@ -404,7 +404,10 @@ public struct Engine<Host: InterpreterHost> {
           let atLeast = try osVersionAtLeast(query, arguments.lazy.map { frame.slots[$0] })
           frame.slots[dst] = .int(IntValue(bits: atLeast ? 1 : 0, width: 32))
         case .addressCast(let dst, let source, let from, let to):
-          let (concreteFrom, concreteTo) = (substitute(from, in: frame), substitute(to, in: frame))
+          // Compared as lowered types, as the pointer instructions compare
+          // theirs: substituting `Int.Type` for a `T` gives the formal
+          // `Int.Type`, where the cast's own type says `@thick Int.Type`.
+          let (concreteFrom, concreteTo) = (substituteLowered(from, in: frame), substituteLowered(to, in: frame))
           guard concreteFrom == concreteTo else {
             throw limitation("unchecked_addr_cast from \(concreteFrom.printedName) to \(concreteTo.printedName) "
                              + "reinterprets memory, which the interpreter does not model yet", category: .memory)
@@ -1448,7 +1451,10 @@ public struct Engine<Host: InterpreterHost> {
     guard arguments.count == query.argumentCount else {
       throw limitation("OS version query with \(arguments.count) arguments")
     }
-    let versions = try arguments.map { Int(try integer($0).signed) }
+    // Each part as the `Int32` that compiler-rt's check gets: the standard
+    // library truncates its `Builtin.Word` parts to `Int32`, and
+    // `targetOSVersionAtLeast` takes `Builtin.Int32` ones.
+    let versions = try arguments.map { Int(Int32(truncatingIfNeeded: try integer($0).bits)) }
     let key = OSVersionKey(query: query, versions: versions)
     if let known = osVersionAnswers[key] {
       return known

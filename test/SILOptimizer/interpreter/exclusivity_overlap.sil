@@ -4,14 +4,19 @@
 // RUN: %FileCheck %s --check-prefix=CONFLICT < %t/first.err
 // RUN: %FileCheck %s --check-prefix=ABORT < %t/first.out
 // RUN: %target-sil-opt -sil-interpreter %t/second_field.sil -o /dev/null | %FileCheck %s --check-prefix=NO-CONFLICT
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/empty.sil 2>&1 | %FileCheck %s --check-prefix=EMPTY
 
 // The runtime's exclusivity check compares start addresses: an access to a
 // struct's first field starts where the struct does and conflicts with an
 // access to the whole struct; one to a later field does not.
+// Compiled code checks no access to a type known to be empty, which IRGen
+// decides, so a .sil input to swift-frontend asks IRGen too.
 
 // CONFLICT: error: interpreted program trapped: Simultaneous accesses
 // ABORT: exit status: 134
 // NO-CONFLICT: sil-interpreter: main returned 0
+// EMPTY-NOT: error
+// EMPTY: exit status: 0
 
 //--- first_field.sil
 sil_stage canonical
@@ -67,4 +72,25 @@ bb0:
   %6 = integer_literal $Builtin.Int32, 0
   %7 = struct $Int32 (%6)
   return %7
+}
+
+//--- empty.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct E {}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = alloc_stack $E
+  %1 = struct $E ()
+  store %1 to [trivial] %0
+  %3 = begin_access [modify] [dynamic] %0 : $*E
+  %4 = begin_access [modify] [dynamic] %0 : $*E
+  end_access %4
+  end_access %3
+  dealloc_stack %0
+  %8 = integer_literal $Builtin.Int32, 0
+  return %8
 }

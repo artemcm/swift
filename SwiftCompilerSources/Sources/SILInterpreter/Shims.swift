@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+import AST
 import SIL
 
 /// Functions without a SIL body that the interpreter implements, keyed by
@@ -17,8 +18,9 @@ import SIL
 /// run. The list stays small on purpose: a shim is a claim about behaviour
 /// the interpreter cannot check.
 enum Shim {
-  /// int32_t putchar(int32_t c): the program's output.
-  case putchar
+  /// int32_t putchar(int32_t c): the program's output. Its result, the
+  /// byte written, takes the type the declaration gives it.
+  case putchar(PutcharResult)
   /// swift_willThrowTypedImpl(value, type, conformance): the runtime's hook
   /// for a typed throw, which reports it to a debugger or an installed error
   /// hook. Neither exists in the interpreter, so it does nothing.
@@ -63,7 +65,7 @@ enum Shim {
     // the mangled name of its foreign entry point; one declared with
     // @_silgen_name by its plain name.
     case "$sSo7putcharys5Int32VACFTo", "putchar":
-      self = .putchar
+      self = .putchar(PutcharResult(function))
     case "swift_willThrowTypedImpl":
       self = .willThrowTyped
     case "$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF":
@@ -85,19 +87,21 @@ enum Shim {
 
   func call<Host>(_ engine: inout Engine<Host>, _ args: [InterpValue]) throws -> InterpValue {
     switch self {
-    case .putchar:
+    case .putchar(let declared):
       guard args.count == 1, let c = args[0].unwrappedInt else {
         throw engine.limitation("putchar called with \(args)")
       }
+      if case .other(let type) = declared {
+        throw engine.limitation("putchar declared to return \(type), which C's int result does not give")
+      }
       let byte = UInt8(truncatingIfNeeded: c.bits)
       try engine.write(byte: byte)
-      // C's putchar returns the byte it wrote, as an unsigned char, in the
-      // shape of its argument (`Int32`, or a bare `Builtin.Int32` in SIL).
-      let result = InterpValue.int(IntValue(bits: UInt64(byte), width: c.width))
-      if case .aggregate = args[0] {
-        return .aggregate([result])
+      // C's putchar returns the byte it wrote, as an unsigned char.
+      guard case .integer(let width, let inStruct) = declared else {
+        return .aggregate([])
       }
-      return result
+      let result = InterpValue.int(IntValue(bits: UInt64(byte), width: width))
+      return inStruct ? .aggregate([result]) : result
     case .willThrowTyped:
       return .aggregate([])
     case .isOSVersionAtLeast(let query):
@@ -135,5 +139,37 @@ enum Shim {
     }
     let text = bytes[pointer.byteOffset ..< pointer.byteOffset + Int(count.unsigned)]
     return String(decoding: text, as: UTF8.self)
+  }
+}
+
+/// How a `putchar` declaration takes C's `int` result, the byte written. One
+/// made with @_silgen_name can give the result any type. A native call reads
+/// the low bits of the `int`, so an integer of 8 to 32 bits holds the byte as
+/// it does there: bare (`Builtin.Int32`) or as a struct of one (`Int32`,
+/// `UInt8`). The result can also be dropped (`()`). Any other type, one wider
+/// than the `int` or not an integer, stops the call.
+enum PutcharResult {
+  case nothing
+  case integer(width: Int, inStruct: Bool)
+  case other(SIL.`Type`)
+
+  init(_ function: Function) {
+    let type = function.resultType
+    if type.isVoid {
+      self = .nothing
+      return
+    }
+    var integer = type
+    var inStruct = false
+    if type.isStruct, let fields = type.getNominalFields(in: function), fields.count == 1 {
+      integer = fields[0]
+      inStruct = true
+    }
+    let ast = integer.canonicalType
+    guard ast.isBuiltinInteger, (8...32).contains(ast.builtinIntegerWidth) else {
+      self = .other(type)
+      return
+    }
+    self = .integer(width: ast.builtinIntegerWidth, inStruct: inStruct)
   }
 }

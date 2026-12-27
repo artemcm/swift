@@ -3,6 +3,8 @@
 // RUN: not %swift_frontend_plain -interpret-sil %t/truncated.sil -parse-stdlib -target arm64-apple-macosx13.5 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=TRUNCATED
 // RUN: not %swift_frontend_plain -interpret-sil %t/truncated_variant.sil -parse-stdlib -target arm64-apple-macosx13.5 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=TRUNCATED-VARIANT
 // RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/android.sil -parse-stdlib -target aarch64-unknown-linux-android30 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ANDROID
+// RUN: not %swift_frontend_plain -interpret-sil %t/negative.sil -parse-stdlib -target arm64-apple-macosx13.5 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=NEGATIVE
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/android_negative.sil -parse-stdlib -target aarch64-unknown-linux-android30 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ANDROID-NEGATIVE
 // REQUIRES: OS=macosx
 
 // On an Apple OS, compiler-rt compares a version's major in 16 bits, and
@@ -10,6 +12,8 @@
 // whole where it reads the OS's version from a file, so a query with a
 // larger part stops rather than give either answer. On Android it compares
 // the API level with the major alone, whatever the other parts are.
+// The check gets each part as an int32_t: a negative one is, packed, a
+// uint32_t too large for its field, and on Android below every API level.
 
 //--- truncated.sil
 sil_stage canonical
@@ -66,4 +70,34 @@ bb0:
   %s2 = builtin "add_Int32"(%s1, %c4) : $Builtin.Int32
   %s3 = builtin "add_Int32"(%s2, %eight) : $Builtin.Int32
   return %s3
+}
+
+//--- negative.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, -1
+  %1 = integer_literal $Builtin.Int32, 0
+  // NEGATIVE: negative.sil:[[@LINE+1]]:8: error: cannot interpret program: OS version query of -1.0.0, whose parts the runtime may truncate
+  %2 = builtin "targetOSVersionAtLeast"(%0, %1, %1) : $Builtin.Int32
+  return %2
+}
+
+//--- android_negative.sil
+// API level 30 is at least -1: 1 + 6.
+// ANDROID-NEGATIVE-NOT: error
+// ANDROID-NEGATIVE: exit status: 7
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, -1
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = builtin "targetOSVersionAtLeast"(%0, %1, %1) : $Builtin.Int32
+  %3 = integer_literal $Builtin.Int32, 6
+  %4 = builtin "add_Int32"(%2, %3) : $Builtin.Int32
+  return %4
 }

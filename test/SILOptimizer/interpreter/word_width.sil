@@ -6,9 +6,6 @@
 // On a 32-bit target, Builtin.Word is 32 bits, the sizeof builtins'
 // results included, so Word arithmetic on them overflows at 32 bits.
 
-// (sil-opt, because a .sil input to swift-frontend gets no IRGen options,
-// so layouts are not known there.)
-
 // CHECK: error: interpreted program trapped: arithmetic overflow
 // WIDE: sil-interpreter: main returned 0
 

@@ -225,11 +225,12 @@ BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
   // compiler-rt packs an Apple OS version, its major in 16 bits and its
   // minor and patch in 8, where the OS answers, though it compares them whole
   // where it reads the OS's version from a file: a part too large for its
-  // field has no one answer.
+  // field has no one answer. The parts are the int32_t values the check
+  // gets; packed, a negative one is a uint32_t too large for its field.
   if (target.isOSDarwin()) {
     auto parts = versions.unbridged<SwiftInt>();
     for (size_t i = 0; i < parts.size(); ++i)
-      if (parts[i] > (i % 3 == 0 ? 0xFFFF : 0xFF))
+      if (parts[i] < 0 || parts[i] > (i % 3 == 0 ? 0xFFFF : 0xFF))
         return -2;
   }
   // 3 is `builtin "targetOSVersionAtLeast"`, whose version IRGen checks as
@@ -242,11 +243,15 @@ BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
             : swift::OSVersionQueryKind::IsOSVersionAtLeast);
   llvm::SmallVector<unsigned, 6> components;
   for (SwiftInt c : versions.unbridged<SwiftInt>()) {
+    // On Android compiler-rt compares the API level with the major alone, as
+    // an int32_t: every API level is at least a negative one, as it is 0.
+    if (target.isAndroid()) {
+      components.push_back(components.size() % 3 != 0 || c < 0 ? 0 : c);
+      continue;
+    }
     if (c < 0 || c > SwiftInt(std::numeric_limits<unsigned>::max()))
       return -1;
-    // On Android compiler-rt compares the API level with the major alone.
-    bool ignored = target.isAndroid() && components.size() % 3 != 0;
-    components.push_back(ignored ? 0 : c);
+    components.push_back(c);
   }
   auto query = swift::AvailabilityQuery::forOSVersionQueryCall(
       swift::OSVersionQueryKind(queryKind), components, ctx);

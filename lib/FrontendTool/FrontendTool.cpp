@@ -64,6 +64,7 @@
 #include "swift/Frontend/ModuleInterfaceLoader.h"
 #include "swift/Frontend/ModuleInterfaceSupport.h"
 #include "swift/FrontendTool/Dependencies.h"
+#include "swift/IRGen/IRGenPublic.h"
 #include "swift/IRGen/TBDGen.h"
 #if SWIFT_BUILD_IMMEDIATE_MODE
 #include "swift/Immediate/Immediate.h"
@@ -2298,10 +2299,27 @@ static bool interpretSIL(SILModule &SM, CompilerInstance &Instance,
   SILPassPipelinePlan plan(SM.getOptions());
   plan.startPipeline("Interpret SIL");
   plan.addSILInterpreter();
+  // The interpreter asks IRGen for layouts, enum tags, and which accesses
+  // compiled code checks at run time. A module parsed from a .sil file has
+  // no IRGen options, so the pass manager makes no IRGenModule for it; one
+  // is made here, as sil-opt makes one, rather than leave those questions
+  // unanswered or guessed.
+  IRGenOptions irgenOpts = Instance.getInvocation().getIRGenOptions();
+  std::pair<irgen::IRGenerator *, irgen::IRGenModule *> irgenModule{nullptr,
+                                                                    nullptr};
+  if (!SM.getIRGenOptionsOrNull())
+    irgenModule = irgen::createIRGenModule(
+        &SM, Instance.getInvocation().getOutputFilenameForAtMostOnePrimary(),
+        Instance.getInvocation()
+            .getMainInputFilenameForDebugInfoForAtMostOnePrimary(),
+        "", irgenOpts);
   ErrorObserver errorsDuringRun;
   Instance.getDiags().addConsumer(errorsDuringRun);
-  executePassPipelinePlan(&SM, plan);
+  executePassPipelinePlan(&SM, plan, /*isMandatory=*/false,
+                          irgenModule.second);
   Instance.getDiags().removeConsumer(errorsDuringRun);
+  if (irgenModule.second)
+    irgen::deleteIRGenModule(irgenModule);
   std::optional<int> status = SM.getInterpretedProgramExitStatus();
   if (!status) {
     // The pass diagnoses every way a run ends without a status; without a
