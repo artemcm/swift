@@ -1,0 +1,69 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %swift_frontend_plain -interpret-sil %t/truncated.sil -parse-stdlib -target arm64-apple-macosx13.5 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=TRUNCATED
+// RUN: not %swift_frontend_plain -interpret-sil %t/truncated_variant.sil -parse-stdlib -target arm64-apple-macosx13.5 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=TRUNCATED-VARIANT
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/android.sil -parse-stdlib -target aarch64-unknown-linux-android30 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ANDROID
+// REQUIRES: OS=macosx
+
+// On an Apple OS, compiler-rt compares a version's major in 16 bits, and
+// its minor and patch in 8, where the OS answers (ConstructVersion), and
+// whole where it reads the OS's version from a file, so a query with a
+// larger part stops rather than give either answer. On Android it compares
+// the API level with the major alone, whatever the other parts are.
+
+//--- truncated.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 13
+  %1 = integer_literal $Builtin.Int32, 260
+  %2 = integer_literal $Builtin.Int32, 0
+  // TRUNCATED: truncated.sil:[[@LINE+1]]:8: error: cannot interpret program: OS version query of 13.260.0, whose parts the runtime may truncate
+  %3 = builtin "targetOSVersionAtLeast"(%0, %1, %2) : $Builtin.Int32
+  return %3
+}
+
+//--- truncated_variant.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 13
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = integer_literal $Builtin.Int32, 65536
+  // TRUNCATED-VARIANT: truncated_variant.sil:[[@LINE+1]]:8: error: cannot interpret program: OS version query of 13.0.0 or 65536.0.0, whose parts the runtime may truncate
+  %3 = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%0, %1, %1, %2, %1, %1) : $Builtin.Int32
+  return %3
+}
+
+//--- android.sil
+// At API level 30, 30.1 and 30.300 are available, since only the major
+// counts, and 31 is not: 1 + 4 + 8.
+// ANDROID-NOT: error
+// ANDROID: exit status: 13
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Int32, 0
+  %one = integer_literal $Builtin.Int32, 1
+  %v30 = integer_literal $Builtin.Int32, 30
+  %v31 = integer_literal $Builtin.Int32, 31
+  %a = builtin "targetOSVersionAtLeast"(%v30, %one, %z) : $Builtin.Int32
+  %b = builtin "targetOSVersionAtLeast"(%v31, %z, %z) : $Builtin.Int32
+  %v300 = integer_literal $Builtin.Int32, 300
+  %c = builtin "targetOSVersionAtLeast"(%v30, %v300, %z) : $Builtin.Int32
+  %two = integer_literal $Builtin.Int32, 2
+  %four = integer_literal $Builtin.Int32, 4
+  %eight = integer_literal $Builtin.Int32, 8
+  %b2 = builtin "mul_Int32"(%b, %two) : $Builtin.Int32
+  %c4 = builtin "mul_Int32"(%c, %four) : $Builtin.Int32
+  %s1 = builtin "add_Int32"(%a, %b2) : $Builtin.Int32
+  %s2 = builtin "add_Int32"(%s1, %c4) : $Builtin.Int32
+  %s3 = builtin "add_Int32"(%s2, %eight) : $Builtin.Int32
+  return %s3
+}

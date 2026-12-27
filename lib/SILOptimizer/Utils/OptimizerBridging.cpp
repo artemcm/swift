@@ -13,6 +13,7 @@
 #include "swift/SILOptimizer/OptimizerBridging.h"
 #include "../../IRGen/GenClass.h"
 #include "../../IRGen/GenEnum.h"
+#include "../../IRGen/GenExclusivity.h"
 #include "../../IRGen/IRGenModule.h"
 #include "swift/AST/AvailabilityQuery.h"
 #include "swift/AST/AvailabilityRange.h"
@@ -40,9 +41,16 @@
 #include "swift/SILOptimizer/Utils/SpecializationMangler.h"
 #include "swift/SILOptimizer/Utils/StackNesting.h"
 #include "swift/SILOptimizer/Utils/VariableNameUtils.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
+#include <limits>
+
+#if LLVM_ON_UNIX
+#include <pthread.h>
+#include <signal.h>
+#endif
 
 using namespace swift;
 
@@ -212,13 +220,23 @@ BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
   const llvm::Triple &target = ctx.LangOpts.Target;
   if (!target.isOSDarwin() && !target.isAndroid())
     return 0;
-  if (queryKind < 0 || queryKind > 2)
+  if (queryKind < 0 || queryKind > 3)
     return -1;
+  // 3 is `builtin "targetOSVersionAtLeast"`, whose version IRGen checks as
+  // the -target triple's platform: the macCatalyst one for a macCatalyst
+  // target, which a call to the standard library passes as the variant.
+  if (queryKind == 3)
+    queryKind = SwiftInt(
+        swift::tripleIsMacCatalystEnvironment(target)
+            ? swift::OSVersionQueryKind::IsVariantOSVersionAtLeast
+            : swift::OSVersionQueryKind::IsOSVersionAtLeast);
   llvm::SmallVector<unsigned, 6> components;
   for (SwiftInt c : versions.unbridged<SwiftInt>()) {
-    if (c < 0)
+    if (c < 0 || c > SwiftInt(std::numeric_limits<unsigned>::max()))
       return -1;
-    components.push_back(c);
+    // On Android compiler-rt compares the API level with the major alone.
+    bool ignored = target.isAndroid() && components.size() % 3 != 0;
+    components.push_back(ignored ? 0 : c);
   }
   auto query = swift::AvailabilityQuery::forOSVersionQueryCall(
       swift::OSVersionQueryKind(queryKind), components, ctx);
@@ -255,6 +273,10 @@ SwiftInt BridgedPassContext::getEnumTagIndex(BridgedType enumType,
   // call disagree, so there is nothing to match.
   if (decl->hasClangNode() || decl->isCCompatibleEnum())
     return -1;
+  // A resilient enum's tags are its own module's: compiled code asks its
+  // value witnesses, and this module's view of its cases need not match.
+  if (IGM->isResilient(decl, ResilienceExpansion::Maximal))
+    return -1;
   return irgen::getEnumImplStrategy(*IGM, type.getObjectType())
       .getTagIndex(element);
 }
@@ -275,9 +297,56 @@ SwiftInt BridgedPassContext::getNativeTrapExitStatus() const {
   return illegalInstruction ? 128 + 4 : 128 + 5;
 }
 
-void BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {
-  llvm::outs() << bytes.unbridged();
-  llvm::outs().flush();
+bool BridgedPassContext::checksAccessAtRunTime(
+    BridgedInstruction access) const {
+  auto *begin = access.getAs<swift::BeginAccessInst>();
+  irgen::IRGenModule *IGM = invocation->getIRGenModule();
+  if (!IGM)
+    return begin->getEnforcement() == swift::SILAccessEnforcement::Dynamic &&
+           begin->getModule().getOptions().EnforceExclusivityDynamic;
+  return irgen::getEffectiveEnforcement(*IGM, begin) ==
+         swift::SILAccessEnforcement::Dynamic;
+}
+
+bool BridgedPassContext::targetOSIsDarwin() const {
+  swift::SILModule *mod = invocation->getPassManager()->getModule();
+  return mod->getASTContext().LangOpts.Target.isOSDarwin();
+}
+
+BridgedOwnedString
+BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {
+  llvm::raw_fd_ostream &out = llvm::outs();
+  // An error of an earlier write is not this one's to report or clear.
+  bool hadError = out.has_error();
+#if LLVM_ON_UNIX
+  // A program that writes to a pipe whose reader has gone gets SIGPIPE,
+  // which ends it, but when depends on its buffering; the frontend's handler
+  // of it (InitLLVM's) would exit the compiler. Blocked, the signal makes the
+  // write fail instead, and one the write raised is taken back, so that the
+  // run stops as one the interpreter cannot finish.
+  sigset_t pipeSignal, previousMask;
+  sigemptyset(&pipeSignal);
+  sigaddset(&pipeSignal, SIGPIPE);
+  pthread_sigmask(SIG_BLOCK, &pipeSignal, &previousMask);
+#endif
+  out << bytes.unbridged();
+  out.flush();
+#if LLVM_ON_UNIX
+  sigset_t pending;
+  if (!sigismember(&previousMask, SIGPIPE) && sigpending(&pending) == 0 &&
+      sigismember(&pending, SIGPIPE)) {
+    int signal;
+    sigwait(&pipeSignal, &signal);
+  }
+  pthread_sigmask(SIG_SETMASK, &previousMask, nullptr);
+#endif
+  if (hadError || !out.has_error())
+    return BridgedOwnedString(std::string());
+  std::string message = out.error().message();
+  // A stream destroyed with an error it was not asked about is fatal, and
+  // this one is the run's to report.
+  out.clear_error();
+  return BridgedOwnedString(message);
 }
 
 BridgedOwnedString BridgedPassContext::writeFile(BridgedStringRef path,

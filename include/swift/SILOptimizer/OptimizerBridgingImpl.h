@@ -414,11 +414,6 @@ bool BridgedPassContext::interpretSIL() const {
   return mod->getOptions().InterpretSIL;
 }
 
-bool BridgedPassContext::enforceExclusivityDynamic() const {
-  swift::SILModule *mod = invocation->getPassManager()->getModule();
-  return mod->getOptions().EnforceExclusivityDynamic;
-}
-
 SwiftInt BridgedPassContext::getInterpreterTraceLevel() const {
   swift::SILModule *mod = invocation->getPassManager()->getModule();
   return mod->getOptions().InterpreterTraceLevel;

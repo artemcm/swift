@@ -42,7 +42,8 @@
 using namespace swift;
 
 bool swift::prepareInterpreterStopRecord(StringRef path,
-                                         ArrayRef<StringRef> files) {
+                                         ArrayRef<StringRef> files,
+                                         ArrayRef<StringRef> otherValues) {
   if (path.empty() || path == "-")
     return false;
   // The frontend parses its arguments in the IO sandbox.
@@ -66,6 +67,24 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   SmallString<128> absolutePath = absolute(path);
   llvm::sys::fs::file_status pathStatus;
   bool pathExists = !llvm::sys::fs::status(path, pathStatus);
+  // The interpreter's pass writes one JSON object, whose first field is the
+  // kind (StopRecord in SILInterpreterPass.swift).
+  auto isEarlierRecord = [&] {
+    StringRef recordStart = "{\"kind\": \"";
+    if (!pathExists || !llvm::sys::fs::is_regular_file(pathStatus))
+      return false;
+    auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
+    return start && (*start)->getBuffer() == recordStart;
+  };
+  if (pathExists && !isEarlierRecord()) {
+    for (StringRef value : otherValues) {
+      llvm::sys::fs::file_status status;
+      if (!value.empty() && value != "-" &&
+          !llvm::sys::fs::status(value, status) &&
+          llvm::sys::fs::equivalent(status, pathStatus))
+        return false;
+    }
+  }
   bool made = false, known = pathExists;
   if (!pathExists) {
     auto file = llvm::sys::fs::openNativeFileForWrite(
@@ -98,14 +117,8 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     llvm::sys::fs::remove(path);
   if (named)
     return false;
-  // The interpreter's pass writes one JSON object, whose first field is the
-  // kind (StopRecord in SILInterpreterPass.swift).
-  StringRef recordStart = "{\"kind\": \"";
-  if (pathExists && llvm::sys::fs::is_regular_file(pathStatus)) {
-    auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
-    if (start && (*start)->getBuffer() == recordStart)
-      llvm::sys::fs::remove(path);
-  }
+  if (isEarlierRecord())
+    llvm::sys::fs::remove(path);
   return true;
 }
 

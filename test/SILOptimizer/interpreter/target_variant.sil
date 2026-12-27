@@ -8,13 +8,16 @@
 // a process running as the -target platform at its deployment target. A
 // "variant" version is always the macCatalyst (iOS) one, whichever of
 // -target and -target-variant names it, and a query with versions for both
-// platforms answers from the -target platform's alone.
+// platforms answers from the -target platform's alone. The version of
+// `builtin "targetOSVersionAtLeast"` is the -target platform's, as IRGen
+// checks it: the macCatalyst one for a macCatalyst target.
 
 //--- catalyst.sil
 // The target is macCatalyst 14, so both variant (iOS) versions 11 and 12
-// are available: 4 + 1 + 2.
+// are available, and so is the target's own version 14, but not 15:
+// 4 + 1 + 2 + 8.
 // CATALYST-NOT: error
-// CATALYST: exit status: 7
+// CATALYST: exit status: 15
 
 sil_stage canonical
 import Builtin
@@ -31,7 +34,17 @@ bb0:
   %7 = builtin "add_Int32"(%2, %6) : $Builtin.Int32
   %8 = integer_literal $Builtin.Int32, 4
   %9 = builtin "add_Int32"(%7, %8) : $Builtin.Int32
-  return %9
+  %10 = integer_literal $Builtin.Int32, 14
+  %11 = builtin "targetOSVersionAtLeast"(%10, %1, %1) : $Builtin.Int32
+  %12 = integer_literal $Builtin.Int32, 8
+  %13 = builtin "mul_Int32"(%11, %12) : $Builtin.Int32
+  %14 = integer_literal $Builtin.Int32, 15
+  %15 = builtin "targetOSVersionAtLeast"(%14, %1, %1) : $Builtin.Int32
+  %16 = integer_literal $Builtin.Int32, 16
+  %17 = builtin "mul_Int32"(%15, %16) : $Builtin.Int32
+  %18 = builtin "add_Int32"(%9, %13) : $Builtin.Int32
+  %19 = builtin "add_Int32"(%18, %17) : $Builtin.Int32
+  return %19
 }
 
 //--- zippered.sil

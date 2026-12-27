@@ -92,6 +92,7 @@
 #include "GenConstant.h"
 #include "GenDecl.h"
 #include "GenEnum.h"
+#include "GenExclusivity.h"
 #include "GenExistential.h"
 #include "GenFunc.h"
 #include "GenHeap.h"
@@ -7610,7 +7611,7 @@ static ExclusivityFlags getExclusivityFlags(SILModule &M,
   return flags;
 }
 
-static SILAccessEnforcement getEffectiveEnforcement(IRGenFunction &IGF,
+SILAccessEnforcement irgen::getEffectiveEnforcement(IRGenModule &IGM,
                                                     BeginAccessInst *access) {
   auto enforcement = access->getEnforcement();
 
@@ -7622,14 +7623,14 @@ static SILAccessEnforcement getEffectiveEnforcement(IRGenFunction &IGF,
   // of cases where this triggers, because of the restrictions on abstracting
   // over addresses and the fact that we use static enforcement on inouts.
   if (enforcement == SILAccessEnforcement::Dynamic &&
-      IGF.IGM.getTypeInfo(access->getSource()->getType())
+      IGM.getTypeInfo(access->getSource()->getType())
              .isKnownEmpty(ResilienceExpansion::Maximal)) {
     return SILAccessEnforcement::Unsafe;
   }
 
   // Don't use dynamic enforcement if it has been disabled on the command line.
   if (enforcement == SILAccessEnforcement::Dynamic &&
-      !IGF.getSILModule().getOptions().EnforceExclusivityDynamic)
+      !IGM.getSILModule().getOptions().EnforceExclusivityDynamic)
     return SILAccessEnforcement::Unsafe;
 
   return enforcement;
@@ -7643,7 +7644,7 @@ static ExclusivityFlags getExclusivityFlags(BeginAccessInst *i) {
 
 void IRGenSILFunction::visitBeginAccessInst(BeginAccessInst *access) {
   Address addr = getLoweredAddress(access->getOperand());
-  switch (getEffectiveEnforcement(*this, access)) {
+  switch (getEffectiveEnforcement(IGM, access)) {
   case SILAccessEnforcement::Unknown:
     llvm_unreachable("unknown access enforcement in IRGen!");
 
@@ -7796,7 +7797,7 @@ void IRGenSILFunction::visitBeginUnpairedAccessInst(
 
 void IRGenSILFunction::visitEndAccessInst(EndAccessInst *i) {
   auto access = i->getBeginAccess();
-  switch (getEffectiveEnforcement(*this, access)) {
+  switch (getEffectiveEnforcement(IGM, access)) {
   case SILAccessEnforcement::Unknown:
     llvm_unreachable("unknown access enforcement in IRGen!");
 

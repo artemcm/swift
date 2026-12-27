@@ -75,6 +75,19 @@ final class MemoryBlock {
   }
 
   deinit {
+    releaseValue()
+  }
+
+  /// Ends the block's life. Its value goes now rather than with the block,
+  /// so that a block that holds a pointer to itself, or blocks that point
+  /// to each other (`address_to_pointer`), do not keep each other alive
+  /// once deallocated. Every access checks `isLive` before the value.
+  func deallocate() {
+    isLive = false
+    releaseValue()
+  }
+
+  private func releaseValue() {
     switch value {
     case .int, .float, .function, .witness, .metatype, .bytes, .opaque, .uninitialized:
       return  // It holds no block.

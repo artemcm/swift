@@ -46,14 +46,32 @@ public protocol InterpreterHost {
   /// OS without versioning.
   func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> Bool?
 
+  /// Whether the target's runtime can compare an OS version packed, its
+  /// major in 16 bits and its minor and patch in 8, as compiler-rt's
+  /// `__isPlatformVersionAtLeast` does on an Apple OS where the OS answers,
+  /// though it compares them whole where it reads the OS's version from a
+  /// file.
+  var comparesPackedOSVersions: Bool { get }
+
+  /// Whether compiled code checks `access` for exclusivity at run time: its
+  /// enforcement as IRGen gives it, which is not dynamic for a type known
+  /// to be empty, or with -enforce-exclusivity=unchecked.
+  func checksAtRunTime(_ access: BeginAccessInst) -> Bool
+
+  /// Whether `builtin "once"` of a token whose initializer is running traps
+  /// natively: `swift_once` is `dispatch_once` on Darwin, which traps;
+  /// elsewhere it aborts (Linux) or waits forever (Windows).
+  var onceTrapsOnReentry: Bool { get }
+
   /// The runtime tag of case `caseIndex` (in declaration order) of the
   /// concrete enum type `type`, as IRGen numbers the cases for `getEnumTag`;
   /// nil if not known.
   func enumTag(ofCase caseIndex: Int, in type: SIL.`Type`) -> Int?
 
   /// Writes `bytes` of the program's output, unchanged, where its output
-  /// goes. The engine passes them on as the program writes them.
-  func write(output bytes: [UInt8])
+  /// goes. The engine passes them on as the program writes them. Returns why
+  /// they could not be written, or nil.
+  func write(output bytes: [UInt8]) -> String?
 }
 
 /// A question about a type's layout.
@@ -61,12 +79,16 @@ public enum LayoutQuery {
   case size, stride, alignment
 }
 
-/// The kinds of OS version query, in the order of the compiler's
-/// OSVersionQueryKind.
+/// The kinds of OS version query: the compiler's OSVersionQueryKind, in its
+/// order, which a call to the standard library makes, then the builtin's.
 public enum OSVersionQuery: Int {
   case osVersion = 0
   case variantVersion = 1
   case osVersionOrVariantVersion = 2
+  /// `builtin "targetOSVersionAtLeast"`, whose version is the `-target`
+  /// platform's, as IRGen checks it: the macCatalyst one for a macCatalyst
+  /// target, where `osVersion` is never the macCatalyst one.
+  case targetVersion = 3
 
   /// The number of version arguments: major, minor and patch, once or for
   /// both the OS and its variant.

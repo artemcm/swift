@@ -69,8 +69,7 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
   let trace = TraceOptions(level: TraceLevel(rawValue: context.options.interpreterTraceLevel) ?? .none,
                            functions: context.options.interpreterTraceFunctions,
                            recentEvents: context.options.interpreterRecentEvents)
-  var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration,
-                      checksExclusivity: context.options.enforceExclusivityDynamic, trace: trace,
+  var engine = Engine(host: PassHost(context: context), assertConfiguration: assertConfiguration, trace: trace,
                       stepLimit: context.options.interpreterMaxSteps)
   let outcome = engine.run(main, opaqueArguments: arguments)
 
@@ -100,7 +99,7 @@ let silInterpreter = ModulePass(name: "sil-interpreter") {
                           steps: engine.stepCount)
       if !context.options.interpretSIL {
         let separator = engine.outputEndsLine ? "" : "\n"
-        writeToStdout(Array((separator + "sil-interpreter: main returned \(shown)\n").utf8), context)
+        _ = writeToStdout(Array((separator + "sil-interpreter: main returned \(shown)\n").utf8), context)
       }
     }
   case .stopped(let stop):
@@ -215,11 +214,13 @@ private func write(_ record: StopRecord, _ context: ModulePassContext) {
   }
 }
 
-private func writeToStdout(_ bytes: [UInt8], _ context: ModulePassContext) {
-  if bytes.isEmpty { return }
-  bytes.withUnsafeBufferPointer {
-    context.bridgedPassContext.writeToStdout(BridgedStringRef(data: $0.baseAddress, count: $0.count))
+/// Writes `bytes` to stdout; returns why they could not be written, or nil.
+private func writeToStdout(_ bytes: [UInt8], _ context: ModulePassContext) -> String? {
+  if bytes.isEmpty { return nil }
+  let error = bytes.withUnsafeBufferPointer {
+    String(taking: context.bridgedPassContext.writeToStdout(BridgedStringRef(data: $0.baseAddress, count: $0.count)))
   }
+  return error.isEmpty ? nil : error
 }
 
 /// The frames shown before and after an elided middle of a deep stack.
@@ -286,7 +287,19 @@ private struct PassHost: InterpreterHost {
     return answer < 0 ? nil : answer != 0
   }
 
-  func write(output bytes: [UInt8]) {
+  func checksAtRunTime(_ access: BeginAccessInst) -> Bool {
+    context.bridgedPassContext.checksAccessAtRunTime(access.bridged)
+  }
+
+  var comparesPackedOSVersions: Bool {
+    context.bridgedPassContext.targetOSIsDarwin()
+  }
+
+  var onceTrapsOnReentry: Bool {
+    context.bridgedPassContext.targetOSIsDarwin()
+  }
+
+  func write(output bytes: [UInt8]) -> String? {
     writeToStdout(bytes, context)
   }
 }

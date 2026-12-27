@@ -232,8 +232,6 @@ public struct Engine<Host: InterpreterHost> {
   private var blockCount = 0
   /// Releases blocks one at a time, however long a chain of them is.
   private let releaser = BlockReleaser()
-  /// Whether `[dynamic]` accesses are checked (-enforce-exclusivity=checked).
-  private let checksExclusivity: Bool
   /// The open dynamic accesses that are tracked, innermost last.
   private var openAccesses: [OpenAccess] = []
   /// `witness_method` results, per instruction and concrete conformance.
@@ -271,12 +269,9 @@ public struct Engine<Host: InterpreterHost> {
 
   /// `assertConfiguration` is the value of the `assert_configuration`
   /// builtin: 0 for debug, 1 for release, 2 for unchecked.
-  /// `checksExclusivity` turns on the run-time exclusivity checking of
-  /// `[dynamic]` accesses, which compiled code does unless built with
-  /// -enforce-exclusivity=unchecked.
   /// `stepLimit` replaces the default limit of steps (`Limits.steps`).
-  public init(host: Host, assertConfiguration: Int, checksExclusivity: Bool = true,
-              trace: TraceOptions = TraceOptions(), stepLimit: Int? = nil) {
+  public init(host: Host, assertConfiguration: Int, trace: TraceOptions = TraceOptions(),
+              stepLimit: Int? = nil) {
     self.host = host
     var limits = Limits()
     if let stepLimit {
@@ -284,7 +279,6 @@ public struct Engine<Host: InterpreterHost> {
     }
     self.limits = limits
     self.assertConfiguration = assertConfiguration
-    self.checksExclusivity = checksExclusivity
     self.tracer = Tracer(trace)
   }
 
@@ -306,14 +300,18 @@ public struct Engine<Host: InterpreterHost> {
       try push(function, arguments: opaqueArguments.map { .opaque($0) },
                substitutions: SubstitutionMap(), continuation: .entry)
       let value = try loop()
+      // Output the host cannot take is not the program's output.
+      try flushOutput()
       outcome = .returned(integer: value.unwrappedInt.map { Int($0.signed) }, description: value.description)
     } catch let reason as any StopReason {
+      // The output before the stop, which stands whether or not it is
+      // written.
+      try? flushOutput()
       outcome = .stopped(stop(reason))
     } catch {
       // stop-coverage: every error the engine throws is a StopReason; this catch only completes the do
       outcome = .stopped(stop(limitation("\(error)")))
     }
-    flushOutput()
     releaseFrames()
     return outcome
   }
@@ -424,9 +422,7 @@ public struct Engine<Host: InterpreterHost> {
           frame.slots[dst] = .address(p.address)
         case .beginAccess(let dst, let source, let modify, let tracked):
           let address = try toAddress(frame.slots[source])
-          if checksExclusivity {
-            try beginAccess(to: address, modify: modify, tracked: tracked, frame: frame, slot: dst)
-          }
+          try beginAccess(to: address, modify: modify, tracked: tracked, frame: frame, slot: dst)
           frame.slots[dst] = frame.slots[source]
         case .endAccess(let access):
           if let index = openAccesses.lastIndex(where: { $0.frame === frame && $0.slot == access }) {
@@ -443,7 +439,7 @@ public struct Engine<Host: InterpreterHost> {
           // An on-stack closure (partial_apply [on_stack]) is deallocated too;
           // it holds no interpreter memory.
           if case .address(let a) = frame.slots[address] {
-            a.block.isLive = false
+            a.block.deallocate()
             traceMemory("dealloc #\(a.block.id)", in: frame)
           }
         case .allocGlobal(let global, let cxxCheck):
@@ -546,6 +542,10 @@ public struct Engine<Host: InterpreterHost> {
           case OnceToken.running:
             // Natively `swift_once`, which is `dispatch_once` on Darwin,
             // traps on a token used again while its initializer runs.
+            guard host.onceTrapsOnReentry else {
+              throw limitation(
+                "builtin \"once\" of a token whose initializer is running, on a target whose swift_once does not trap")
+            }
             throw programTrap("builtin \"once\" of a token whose initializer is running")
           default:
             break
@@ -1186,7 +1186,9 @@ public struct Engine<Host: InterpreterHost> {
     if let existing = decoded[function] {
       code = existing
     } else {
-      code = try Decoder.decode(function, assertConfiguration: assertConfiguration)
+      let host = self.host
+      code = try Decoder.decode(function, assertConfiguration: assertConfiguration,
+                                checksAtRunTime: { host.checksAtRunTime($0) })
       decoded[function] = code
     }
     if code.blockArguments[0].count != arguments.count {
@@ -1392,28 +1394,41 @@ public struct Engine<Host: InterpreterHost> {
       throw limitation("OS version query with \(arguments.count) arguments")
     }
     let versions = try arguments.map { Int(try integer($0).signed) }
+    // A part too large for a packed comparison has no one answer.
+    if host.comparesPackedOSVersions,
+       versions.indices.contains(where: { versions[$0] > ($0 % 3 == 0 ? 0xFFFF : 0xFF) }) {
+      let shown = stride(from: 0, to: versions.count, by: 3).map {
+        versions[$0 ..< $0 + 3].map { String($0) }.joined(separator: ".")
+      }
+      throw limitation("OS version query of \(shown.joined(separator: " or ")), whose parts the runtime may truncate")
+    }
     guard let atLeast = host.isAvailable(query, versions: versions) else {
       throw limitation("OS version query that does not apply to the target")
     }
     return atLeast
   }
 
-  mutating func write(byte: UInt8) {
+  mutating func write(byte: UInt8) throws {
     pendingOutput.append(byte)
     outputEndsLine = byte == UInt8(ascii: "\n")
     if outputEndsLine || pendingOutput.count >= Engine.outputChunk {
-      flushOutput()
+      try flushOutput()
     }
     if tracer.level >= .calls {
       emit("out \(Tracer.quoted([byte]))", depth: frames.count - 1)
     }
   }
 
-  /// Gives the host the output it does not have yet.
-  private mutating func flushOutput() {
+  /// Gives the host the output it does not have yet. Output it cannot write
+  /// stops the run: what the program would do then depends on its
+  /// buffering and on how it treats a failed write.
+  private mutating func flushOutput() throws {
     if pendingOutput.isEmpty { return }
-    host.write(output: pendingOutput)
+    let failure = host.write(output: pendingOutput)
     pendingOutput.removeAll(keepingCapacity: true)
+    if let failure {
+      throw limitation("the program's output cannot be written: \(failure)")
+    }
   }
 
   // MARK: - Tracing

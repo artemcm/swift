@@ -54,6 +54,15 @@
 // FILE-LIST: error: invalid value '{{.*}}files.txt' in '-interpret-sil-stop-json={{.*}}files.txt'
 // FILE-LIST-KEPT: exit.swift
 // LISTED: error: invalid value '{{.*}}listed.swift' in '-interpret-sil-stop-json={{.*}}listed.swift'
+// But the value of an option that names no file, such as -module-name's,
+// may be the record's path, and the record replaces an earlier one there.
+// RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec > %t/rec.out 2>&1
+// RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec >> %t/rec.out 2>&1
+// RUN: %FileCheck %s --check-prefix=NOT-A-FILE < %t/rec.out
+// NOT-A-FILE: exit status: 0
+// NOT-A-FILE-NEXT: kind: "exit"
+// NOT-A-FILE: exit status: 0
+// NOT-A-FILE-NEXT: kind: "exit"
 // A run that ends at an argument refused before the SIL options are read
 // removes an earlier record too: one the frontend does not know, and one
 // -interpret-sil does not allow.

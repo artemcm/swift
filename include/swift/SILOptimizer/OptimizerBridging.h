@@ -295,30 +295,42 @@ struct BridgedPassContext {
 
   SwiftInt getStaticSize(BridgedType type) const;
   /// The answer of an OS version query of kind \p queryKind
-  /// (OSVersionQueryKind) on \p versions (3 or 6 components, as passed to
-  /// the query function) for a process that runs as the `-target` platform
-  /// at its deployment target: 1 or 0, or -1 if the query does not apply.
-  /// Versions are normalized as AvailabilityQuery normalizes them, so a
-  /// "variant" version is the macCatalyst one. For a target whose OS has no
-  /// versioning (neither an Apple OS nor Android), 0, as the standard
-  /// library answers there.
+  /// (OSVersionQueryKind, or 3 for `builtin "targetOSVersionAtLeast"`,
+  /// whose version is the `-target` platform's) on \p versions (3 or 6
+  /// components, as passed to the query function) for a process that runs
+  /// as the `-target` platform at its deployment target: 1 or 0, or -1 if
+  /// the query does not apply. Versions are normalized as AvailabilityQuery
+  /// normalizes them, so a "variant" version is the macCatalyst one. On
+  /// Android only the major counts, as compiler-rt compares it there. For a
+  /// target whose OS has no versioning (neither an Apple OS nor Android), 0,
+  /// as the standard library answers there.
   SwiftInt isOSVersionQueryTrue(SwiftInt queryKind,
                                 BridgedArrayRef versions) const;
   /// What getEnumTag returns for case \p caseIndex (in declaration order)
   /// of the enum type \p enumType: IRGen's tag index, which numbers cases
   /// with a payload first, where a case whose payload is empty and trivial,
   /// or which is unavailable, counts as one without a payload. -1 if not
-  /// known: no IRGen module, not an enum, or a C-compatible enum, for which
-  /// compiled code has no consistent answer.
+  /// known: no IRGen module, not an enum, a C-compatible enum, for which
+  /// compiled code has no consistent answer, or a resilient enum, whose
+  /// tags are its own module's.
   SwiftInt getEnumTagIndex(BridgedType enumType, SwiftInt caseIndex) const;
+  /// Whether compiled code checks the begin_access \p access for
+  /// exclusivity at run time: IRGen's effective enforcement of it is
+  /// dynamic. Without an IRGen module, its own enforcement is dynamic and
+  /// dynamic enforcement is on.
+  bool checksAccessAtRunTime(BridgedInstruction access) const;
+  /// Whether the target's OS is an Apple OS.
+  bool targetOSIsDarwin() const;
   /// The exit status a POSIX shell reports for a program killed by a Swift
   /// trap on the target: 128 plus SIGILL where llvm.trap is an undefined
   /// instruction (x86 `ud2`, 32-bit ARM `udf`, RISC-V `unimp`, SystemZ),
   /// plus SIGTRAP where it is a breakpoint (AArch64 `brk`, and others). (A
   /// Windows process ends with an exception code instead.)
   SwiftInt getNativeTrapExitStatus() const;
-  /// Writes \p bytes to stdout unchanged and flushes it.
-  void writeToStdout(BridgedStringRef bytes) const;
+  /// Writes \p bytes to stdout unchanged and flushes it. Returns why that
+  /// failed, or an empty string. A write to a pipe without a reader fails
+  /// rather than raising SIGPIPE.
+  BridgedOwnedString writeToStdout(BridgedStringRef bytes) const;
   /// Writes \p bytes to the file at \p path, replacing it. Returns why that
   /// failed, or an empty string. It writes outside the virtual file system
   /// and the output backend, so only for an action that is neither sandboxed
@@ -386,7 +398,6 @@ struct BridgedPassContext {
   BRIDGED_INLINE bool enableStackProtection() const;
   BRIDGED_INLINE bool enableMergeableTraps() const;
   BRIDGED_INLINE bool interpretSIL() const;
-  BRIDGED_INLINE bool enforceExclusivityDynamic() const;
   BRIDGED_INLINE SwiftInt getInterpreterTraceLevel() const;
   BRIDGED_INLINE SwiftInt getInterpreterTraceFunctionCount() const;
   BRIDGED_INLINE BridgedStringRef getInterpreterTraceFunction(SwiftInt index) const;

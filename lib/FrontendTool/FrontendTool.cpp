@@ -3181,14 +3181,27 @@ static bool prepareStopRecord(ArrayRef<const char *> args,
   StringRef path = option->getValue();
   if (path.empty() || path == "-")
     return false;
-  SmallVector<StringRef, 32> files;
-  for (const llvm::opt::Arg *arg : parsed)
-    if (!arg->getOption().matches(OPT_interpret_sil_stop_json_EQ))
-      files.append(arg->getValues().begin(), arg->getValues().end());
+  // The options the table marks as taking a path, the inputs, and the
+  // outputs name files. The table does not mark every option that takes one
+  // (-filelist, for one), so the value of another option names one too if
+  // it names a file that is there.
+  SmallVector<StringRef, 32> files, otherValues;
+  for (const llvm::opt::Arg *arg : parsed) {
+    const llvm::opt::Option &argOption = arg->getOption();
+    if (argOption.matches(OPT_interpret_sil_stop_json_EQ))
+      continue;
+    auto &values = argOption.hasFlag(ArgumentIsPath) ? files : otherValues;
+    values.append(arg->getValues().begin(), arg->getValues().end());
+  }
   for (const InputFile &input :
-       invocation.getFrontendOptions().InputsAndOutputs.getAllInputs())
+       invocation.getFrontendOptions().InputsAndOutputs.getAllInputs()) {
     files.push_back(input.getFileName());
-  if (prepareInterpreterStopRecord(path, files))
+    const PrimarySpecificPaths &paths = input.getPrimarySpecificPaths();
+    files.push_back(paths.OutputFilename);
+    paths.SupplementaryOutputs.forEachSetOutput(
+        [&](const std::string &output) { files.push_back(output); });
+  }
+  if (prepareInterpreterStopRecord(path, files, otherValues))
     return false;
   diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
                  option->getAsString(parsed), path);

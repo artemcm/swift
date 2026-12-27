@@ -359,14 +359,21 @@ struct Decoder {
   /// The function being decoded; nil for a static initializer.
   private let function: Function?
   private let assertConfiguration: Int
+  /// Whether compiled code checks an access at run time
+  /// (`InterpreterHost.checksAtRunTime(_:)`).
+  private let checksAtRunTime: (BeginAccessInst) -> Bool
 
-  private init(function: Function?, assertConfiguration: Int) {
+  private init(function: Function?, assertConfiguration: Int,
+               checksAtRunTime: @escaping (BeginAccessInst) -> Bool) {
     self.function = function
     self.assertConfiguration = assertConfiguration
+    self.checksAtRunTime = checksAtRunTime
   }
 
-  static func decode(_ function: Function, assertConfiguration: Int) throws -> DecodedFunction {
-    var decoder = Decoder(function: function, assertConfiguration: assertConfiguration)
+  static func decode(_ function: Function, assertConfiguration: Int,
+                     checksAtRunTime: @escaping (BeginAccessInst) -> Bool) throws -> DecodedFunction {
+    var decoder = Decoder(function: function, assertConfiguration: assertConfiguration,
+                          checksAtRunTime: checksAtRunTime)
     return try decoder.run(function)
   }
 
@@ -374,7 +381,9 @@ struct Decoder {
   /// bodies, so that both give each instruction the same meaning.
   static func decodeInitializer(of global: GlobalVariable, assertConfiguration: Int) -> DecodedInitializer? {
     guard let instructions = global.staticInitializerInstructions else { return nil }
-    var decoder = Decoder(function: nil, assertConfiguration: assertConfiguration)
+    // A static initializer has no accesses.
+    var decoder = Decoder(function: nil, assertConfiguration: assertConfiguration,
+                          checksAtRunTime: { _ in false })
     var last: Slot? = nil
     for inst in instructions {
       for result in inst.results {
@@ -562,7 +571,7 @@ struct Decoder {
         return .enumTag(dst: try slot(i), source: try slot(source), type: type)
       case .TargetOSVersionAtLeast, .TargetVariantOSVersionAtLeast, .TargetOSVersionOrVariantOSVersionAtLeast:
         let query: OSVersionQuery = switch i.id {
-          case .TargetOSVersionAtLeast: .osVersion
+          case .TargetOSVersionAtLeast: .targetVersion
           case .TargetVariantOSVersionAtLeast: .variantVersion
           default: .osVersionOrVariantVersion
         }
@@ -624,14 +633,14 @@ struct Decoder {
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:
-      if i.enforcement == .dynamic {
+      if checksAtRunTime(i) {
         // IRGen asks the runtime for a modify access for every kind but read.
         return .beginAccess(dst: try slot(i), source: try slot(i.operand.value), modify: i.accessKind != .read,
                             tracked: !i.hasNoNestedConflict)
       }
       return .forward(dst: try slot(i), source: try slot(i.operand.value))
     case let i as EndAccessInst:
-      if i.beginAccess.enforcement == .dynamic {
+      if checksAtRunTime(i.beginAccess) {
         return .endAccess(access: try slot(i.beginAccess))
       }
       return .nop

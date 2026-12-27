@@ -90,7 +90,7 @@ enum Shim {
         throw engine.limitation("putchar called with \(args)")
       }
       let byte = UInt8(truncatingIfNeeded: c.bits)
-      engine.write(byte: byte)
+      try engine.write(byte: byte)
       // C's putchar returns the byte it wrote, as an unsigned char, in the
       // shape of its argument (`Int32`, or a bare `Builtin.Int32` in SIL).
       let result = InterpValue.int(IntValue(bits: UInt64(byte), width: c.width))

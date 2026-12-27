@@ -6,6 +6,8 @@
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/reentry.sil > %t/reentry.out 2> %t/reentry.err
 // RUN: %FileCheck %s --check-prefix=REENTRY < %t/reentry.err
 // RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/reentry.out
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/reentry_linux.sil -parse-stdlib -target x86_64-unknown-linux-gnu -diagnostic-style llvm > %t/reentry_linux.out 2>&1
+// RUN: %FileCheck %s --check-prefix=REENTRY-LINUX < %t/reentry_linux.out
 // RUN: not %target-sil-opt -sil-interpreter %t/not_word.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=NOT-WORD
 // RUN: not %target-sil-opt -sil-interpreter %t/written.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WRITTEN
 // RUN: not %target-sil-opt -sil-interpreter %t/witness.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=WITNESS
@@ -15,7 +17,9 @@
 // the first time and never again. The token starts as zero, as native
 // memory does; it holds 1 while the initializer runs, and all ones after,
 // as dispatch_once marks a predicate it has run. A token used again while
-// its initializer runs traps, as swift_once does natively.
+// its initializer runs traps, as swift_once does natively on Darwin.
+// Elsewhere swift_once aborts (Linux) or waits forever (Windows), which
+// the interpreter does not model: it stops instead.
 
 // STATUS: exit status: [[TRAP_STATUS]]
 
@@ -200,6 +204,42 @@ bb0:
   %2 = integer_literal $Builtin.Int32, 0
   %3 = struct $Int32 (%2)
   return %3
+}
+
+//--- reentry_linux.sil
+sil_stage canonical
+import Builtin
+
+sil_global private @token : $Builtin.Word
+sil_global @g : $Builtin.Int32
+
+sil private [global_init_once_fn] [ossa] @initG : $@convention(c) (Builtin.RawPointer) -> () {
+bb0(%0 : $Builtin.RawPointer):
+  %1 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
+  %2 = apply %1() : $@convention(thin) () -> Builtin.RawPointer
+  %3 = tuple ()
+  return %3
+}
+
+sil [global_init] [ossa] @gAddressor : $@convention(thin) () -> Builtin.RawPointer {
+bb0:
+  %0 = global_addr @token : $*Builtin.Word
+  %1 = address_to_pointer %0 to $Builtin.RawPointer
+  %2 = function_ref @initG : $@convention(c) (Builtin.RawPointer) -> ()
+  // REENTRY-LINUX: reentry_linux.sil:[[@LINE+1]]:8: error: cannot interpret program: builtin "once" of a token whose initializer is running, on a target whose swift_once does not trap
+  %3 = builtin "once"(%1, %2) : $Builtin.SILToken
+  %4 = global_addr @g : $*Builtin.Int32 depends_on %3
+  %5 = address_to_pointer %4 to $Builtin.RawPointer
+  return %5
+}
+
+// REENTRY-LINUX: exit status: 1
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
+  %1 = apply %0() : $@convention(thin) () -> Builtin.RawPointer
+  %2 = integer_literal $Builtin.Int32, 0
+  return %2
 }
 
 //--- not_word.sil

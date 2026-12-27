@@ -4,7 +4,8 @@
 // cases with a payload are numbered first, then those without one. So
 // Optional's `some` is 0 and `none` is 1, though `none` is declared first,
 // and the standard library's key paths rely on that. (enum_tag_objc.swift
-// has the C-compatible enums of Objective-C.)
+// has the C-compatible enums of Objective-C, and enum_tag_resilient.swift
+// a resilient enum.)
 
 import Swift
 

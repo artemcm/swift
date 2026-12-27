@@ -153,10 +153,11 @@ function(add_swift_compiler_modules_library name)
     swift_append_caching_compile_flags(caching_options)
   endif()
   # The caching options without the ones that turn on the compilation cache
-  # itself, for UNCACHED modules.
+  # itself, for UNCACHED modules. An option of the cache that this does not
+  # know (swift_append_caching_compile_flags in SwiftUtils.cmake adds them)
+  # stops the configuration, rather than leaving the cache on.
   set(uncached_options)
   set(skip_values 0)
-  set(previous "")
   foreach(option ${caching_options})
     if(skip_values GREATER 0)
       math(EXPR skip_values "${skip_values} - 1")
@@ -165,7 +166,12 @@ function(add_swift_compiler_modules_library name)
       set(skip_values 1)
     elseif(option STREQUAL "-cas-backend" OR option STREQUAL "-cas-friendly-debug-info")
       # Preceded by -Xfrontend or -Xllvm, which was already appended.
-      list(REMOVE_AT uncached_options -1)
+      list(POP_BACK uncached_options passed_through)
+      if(NOT passed_through MATCHES "^-X(frontend|llvm)$")
+        message(FATAL_ERROR "UNCACHED: ${option} follows '${passed_through}', not -Xfrontend or -Xllvm")
+      endif()
+    elseif(option MATCHES "^-(cas|cache)-")
+      message(FATAL_ERROR "UNCACHED: unknown caching option ${option}")
     else()
       list(APPEND uncached_options "${option}")
     endif()

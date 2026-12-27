@@ -72,13 +72,16 @@ namespace swift {
   /// if it is not a file's path (it is empty, or "-", which would mean stdout,
   /// where the program's output goes), or names one of `files`, which the run
   /// reads or writes and the record would replace (by name, made absolute, or
-  /// as the same file); else
+  /// as the same file), or one of `otherValues`, values of options that need
+  /// not name files, which count only as the file already at `path` (unless
+  /// that is an earlier record, which no run reads); else
   /// removes an earlier run's record there, so that a run that ends before the
   /// interpreter writes its own leaves none, and returns true. It removes only
   /// a regular file that starts as a record does, so a file the path names by
   /// mistake stays. It bypasses the virtual file system, which cannot remove a
   /// file, and the IO sandbox.
-  bool prepareInterpreterStopRecord(StringRef path, ArrayRef<StringRef> files);
+  bool prepareInterpreterStopRecord(StringRef path, ArrayRef<StringRef> files,
+                                    ArrayRef<StringRef> otherValues = {});
 
   /// Identifiers for all passes. Used to procedurally create passes from
   /// lists of passes.
