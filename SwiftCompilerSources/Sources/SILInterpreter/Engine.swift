@@ -82,12 +82,6 @@ final class Frame {
     substitutions.isEmpty ? type : type.subst(with: substitutions)
   }
 
-  /// `map`, whose replacements may mention the function's archetypes, in
-  /// this activation.
-  func substitute(_ map: SubstitutionMap) -> SubstitutionMap {
-    substitutions.isEmpty || map.isEmpty ? map : map.substitute(with: substitutions)
-  }
-
   /// `conformance`, which may mention the function's archetypes, in this
   /// activation.
   func substitute(_ conformance: Conformance) -> Conformance {
@@ -1204,7 +1198,6 @@ public struct Engine<Host: InterpreterHost> {
     if let existing = decoded[function] {
       code = existing
     } else {
-      let host = self.host
       code = try Decoder.decode(function, assertConfiguration: assertConfiguration,
                                 checksAtRunTime: { host.checksAtRunTime($0) })
       decoded[function] = code
@@ -1296,7 +1289,7 @@ public struct Engine<Host: InterpreterHost> {
     if let known = substitutedMaps[key] {
       return known
     }
-    let substituted = frame.substitute(map)
+    let substituted = map.substitute(with: frame.substitutions)
     substitutedMaps[key] = substituted
     return substituted
   }

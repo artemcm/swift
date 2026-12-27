@@ -51,7 +51,7 @@ public struct TraceOptions {
 
 /// How a call's callee resolved.
 struct CallResolution {
-  enum Body { case defined, loaded, shim }
+  enum Body: String { case defined = "body", loaded, shim }
   var throughClosure = false
   /// The conformance whose witness table gave the callee.
   var witness: Conformance? = nil
@@ -61,11 +61,7 @@ struct CallResolution {
     var parts: [String] = []
     if throughClosure { parts.append("closure") }
     if let witness { parts.append("witness \(Tracer.describe(witness))") }
-    switch body {
-    case .defined: parts.append("body")
-    case .loaded: parts.append("loaded")
-    case .shim: parts.append("shim")
-    }
+    parts.append(body.rawValue)
     return "[" + parts.joined(separator: ", ") + "]"
   }
 }

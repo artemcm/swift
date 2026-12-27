@@ -232,8 +232,8 @@ private func diagnose(_ stop: Stop, _ context: ModulePassContext) {
   let frames = stop.backtrace
   diags.diagnose(stop.kind.isProgramFailure ? .sil_interpreter_trap : .sil_interpreter_unsupported, stop.message,
                  at: frames.first.flatMap { position(of: $0.instruction, diags) })
+  let elided = frames.count - innerFramesShown - outerFramesShown
   for (depth, frame) in frames.enumerated() {
-    let elided = frames.count - innerFramesShown - outerFramesShown
     if elided > 1 && depth >= innerFramesShown && depth < frames.count - outerFramesShown {
       if depth == innerFramesShown {
         diags.diagnose(.sil_interpreter_elided_frames, elided, at: nil)

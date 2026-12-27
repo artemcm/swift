@@ -363,22 +363,20 @@ struct Decoder {
   /// The function being decoded; nil for a static initializer.
   private let function: Function?
   private let assertConfiguration: Int
-  /// Whether compiled code checks an access at run time
-  /// (`InterpreterHost.checksAtRunTime(_:)`).
-  private let checksAtRunTime: (BeginAccessInst) -> Bool
+  /// The `begin_access` instructions that compiled code checks at run time
+  /// (`InterpreterHost.checksAtRunTime(_:)`), asked once each before the
+  /// function is decoded, for them and their `end_access` instructions.
+  private var checkedAccesses: Set<ObjectIdentifier> = []
 
-  private init(function: Function?, assertConfiguration: Int,
-               checksAtRunTime: @escaping (BeginAccessInst) -> Bool) {
+  private init(function: Function?, assertConfiguration: Int) {
     self.function = function
     self.assertConfiguration = assertConfiguration
-    self.checksAtRunTime = checksAtRunTime
   }
 
   static func decode(_ function: Function, assertConfiguration: Int,
-                     checksAtRunTime: @escaping (BeginAccessInst) -> Bool) throws -> DecodedFunction {
-    var decoder = Decoder(function: function, assertConfiguration: assertConfiguration,
-                          checksAtRunTime: checksAtRunTime)
-    return try decoder.run(function)
+                     checksAtRunTime: (BeginAccessInst) -> Bool) throws -> DecodedFunction {
+    var decoder = Decoder(function: function, assertConfiguration: assertConfiguration)
+    return try decoder.run(function, checksAtRunTime: checksAtRunTime)
   }
 
   /// Decodes `global`'s static initializer with the same decoder as function
@@ -386,8 +384,7 @@ struct Decoder {
   static func decodeInitializer(of global: GlobalVariable, assertConfiguration: Int) -> DecodedInitializer? {
     guard let instructions = global.staticInitializerInstructions else { return nil }
     // A static initializer has no accesses.
-    var decoder = Decoder(function: nil, assertConfiguration: assertConfiguration,
-                          checksAtRunTime: { _ in false })
+    var decoder = Decoder(function: nil, assertConfiguration: assertConfiguration)
     var last: Slot? = nil
     for inst in instructions {
       for result in inst.results {
@@ -399,7 +396,8 @@ struct Decoder {
     return DecodedInitializer(slotCount: decoder.nextSlot, ops: ops, result: result)
   }
 
-  private mutating func run(_ function: Function) throws -> DecodedFunction {
+  private mutating func run(_ function: Function,
+                            checksAtRunTime: (BeginAccessInst) -> Bool) throws -> DecodedFunction {
     // The interpreter runs canonical OSSA (the plan's stage choice). Anything
     // else is a stage error, not a missing handler.
     if function.silStage == .raw {
@@ -418,6 +416,9 @@ struct Decoder {
       blockIndices[ObjectIdentifier(block)] = index
       blockArguments.append(block.arguments.map { number($0) })
       for inst in block.instructions {
+        if let access = inst as? BeginAccessInst, checksAtRunTime(access) {
+          checkedAccesses.insert(ObjectIdentifier(access))
+        }
         if inst.results.isEmpty {
           nextSlot += 1
         }
@@ -427,22 +428,9 @@ struct Decoder {
       }
     }
 
-    var code: [[Op]] = []
-    var instructions: [[Instruction]] = []
-    var results: [[[Slot]]] = []
-    for block in function.blocks {
-      var ops: [Op] = []
-      var insts: [Instruction] = []
-      var blockResults: [[Slot]] = []
-      for inst in block.instructions {
-        ops.append(decodeOrUnsupported(inst))
-        insts.append(inst)
-        blockResults.append(inst.results.compactMap { slots[ObjectIdentifier($0)] })
-      }
-      code.append(ops)
-      instructions.append(insts)
-      results.append(blockResults)
-    }
+    let instructions = function.blocks.map { Array($0.instructions) }
+    let code = instructions.map { $0.map { decodeOrUnsupported($0) } }
+    let results = instructions.map { $0.map { $0.results.compactMap { slots[ObjectIdentifier($0)] } } }
     return DecodedFunction(function: function, slotCount: nextSlot, blockArguments: blockArguments,
                            code: code, instructions: instructions, results: results)
   }
@@ -640,14 +628,14 @@ struct Decoder {
       }
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:
-      if checksAtRunTime(i) {
+      if checkedAccesses.contains(ObjectIdentifier(i)) {
         // IRGen asks the runtime for a modify access for every kind but read.
         return .beginAccess(dst: try slot(i), source: try slot(i.operand.value), modify: i.accessKind != .read,
                             tracked: !i.hasNoNestedConflict)
       }
       return .forward(dst: try slot(i), source: try slot(i.operand.value))
     case let i as EndAccessInst:
-      if checksAtRunTime(i.beginAccess) {
+      if checkedAccesses.contains(ObjectIdentifier(i.beginAccess)) {
         return .endAccess(access: try slot(i.beginAccess))
       }
       return .nop

@@ -128,6 +128,15 @@ enum PathComponent: Equatable, CustomStringConvertible {
   /// The payload of enum case `index`.
   case payload(case: Int)
 
+  /// Whether the component starts where its container starts: the first
+  /// field of a struct or tuple, or an enum payload.
+  var startsAtContainer: Bool {
+    switch self {
+    case .field(0, _), .payload: return true
+    default: return false
+    }
+  }
+
   var description: String {
     switch self {
     case .field(let i, _): return ".\(i)"
@@ -167,13 +176,8 @@ struct Address: CustomStringConvertible, Equatable {
   /// modeled.)
   var start: Address {
     var path = self.path
-    while let last = path.last {
-      switch last {
-      case .field(0, _), .payload:
-        path.removeLast()
-      default:
-        return Address(block, path: path)
-      }
+    while path.last?.startsAtContainer == true {
+      path.removeLast()
     }
     return Address(block, path: path)
   }
