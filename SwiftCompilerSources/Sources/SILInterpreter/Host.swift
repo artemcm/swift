@@ -42,16 +42,8 @@ public protocol InterpreterHost {
   /// the oldest OS the program can run on. `versions` holds one version
   /// (major, minor, patch), or two for `osVersionOrVariantVersion`; a
   /// "variant" version is the macCatalyst (iOS) one, as the compiler passes
-  /// it. Nil if the query does not apply to the target. False for a target
-  /// OS without versioning.
-  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> Bool?
-
-  /// Whether the target's runtime can compare an OS version packed, its
-  /// major in 16 bits and its minor and patch in 8, as compiler-rt's
-  /// `__isPlatformVersionAtLeast` does on an Apple OS where the OS answers,
-  /// though it compares them whole where it reads the OS's version from a
-  /// file.
-  var comparesPackedOSVersions: Bool { get }
+  /// it. False for a target OS without versioning.
+  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> OSVersionAnswer
 
   /// Whether compiled code checks `access` for exclusivity at run time: its
   /// enforcement as IRGen gives it, which is not dynamic for a type known
@@ -93,4 +85,17 @@ public enum OSVersionQuery: Int {
   /// The number of version arguments: major, minor and patch, once or for
   /// both the OS and its variant.
   var argumentCount: Int { self == .osVersionOrVariantVersion ? 6 : 3 }
+}
+
+/// The host's answer to an OS version query.
+public enum OSVersionAnswer {
+  case atLeast(Bool)
+  /// The query does not apply to the target.
+  case notApplicable
+  /// A part of a version is too large for the target's runtime to compare
+  /// packed, its major in 16 bits and its minor and patch in 8, as
+  /// compiler-rt's `__isPlatformVersionAtLeast` does on an Apple OS where
+  /// the OS answers, though it compares them whole where it reads the OS's
+  /// version from a file: such a query has no one answer.
+  case truncated
 }

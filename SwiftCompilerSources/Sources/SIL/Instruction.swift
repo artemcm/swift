@@ -1491,14 +1491,12 @@ final public class UncheckedBorrowEnumDataAddrInst : UncheckedEnumDataAddrInstBa
 /// `select_enum` and `select_enum_addr`: the enum operand, then a result for
 /// each case listed, then the result for the others, if any.
 public class SelectEnumInstBase : SingleValueInstruction {
-  public var numCases: Int { fatalError("numCases must be implemented by derived class") }
+  final public var numCases: Int { bridged.SelectEnumInstBase_getNumCases() }
 
   /// The enum case index of case `index` of the instruction.
-  public func caseIndex(of index: Int) -> Int {
-    fatalError("caseIndex(of:) must be implemented by derived class")
-  }
+  final public func caseIndex(of index: Int) -> Int { bridged.SelectEnumInstBase_getCaseIndex(index) }
 
-  var hasDefault: Bool { fatalError("hasDefault must be implemented by derived class") }
+  final var hasDefault: Bool { bridged.SelectEnumInstBase_hasDefault() }
 
   /// The result for case `index` of the instruction.
   final public func result(of index: Int) -> Value { operands[1 + index].value }
@@ -1509,12 +1507,6 @@ public class SelectEnumInstBase : SingleValueInstruction {
 
 final public class SelectEnumInst : SelectEnumInstBase {
   public var enumOperand: Operand { operands[0] }
-
-  public override var numCases: Int { bridged.SelectEnumInst_getNumCases() }
-
-  public override func caseIndex(of index: Int) -> Int { bridged.SelectEnumInst_getCaseIndex(index) }
-
-  override var hasDefault: Bool { bridged.SelectEnumInst_hasDefault() }
 }
 
 final public class RefElementAddrInst : SingleValueInstruction, UnaryInstruction, VarDeclInstruction {
@@ -1819,6 +1811,13 @@ final public class PartialApplyInst : SingleValueInstruction, ApplySite {
   /// addresses and need to be diagnosed as non-escaping closures. Use mayEscape to determine whether a closure is
   /// non-escaping prior to ClosureLifetimeFixup.
   public var isOnStack: Bool { bridged.PartialApplyInst_isOnStack() }
+
+  /// The convention of the context's hold on the argument of `operand`,
+  /// which differs from the callee's (`ApplySite::getCaptureConvention`):
+  /// for example, an escaping closure's context owns a guaranteed argument.
+  public func captureConvention(of operand: Operand) -> ArgumentConvention {
+    bridged.PartialApplyInst_getCaptureConvention(operand.bridged).convention
+  }
 
   // Warning: ClosureLifetimeFixup does not promote all non-escaping closures to on-stack. When that promotion fails, it
   // creates a fake destroy of the closure after the captured values that the closure depends on. This is invalid OSSA,
@@ -2901,12 +2900,6 @@ final public class SwitchEnumAddrInst : SwitchEnumInstBase {
 
 final public class SelectEnumAddrInst : SelectEnumInstBase {
   public var enumAddress: Operand { operands[0] }
-
-  public override var numCases: Int { bridged.SelectEnumAddrInst_getNumCases() }
-
-  public override func caseIndex(of index: Int) -> Int { bridged.SelectEnumAddrInst_getCaseIndex(index) }
-
-  override var hasDefault: Bool { bridged.SelectEnumAddrInst_hasDefault() }
 }
 
 final public class DynamicMethodBranchInst : TermInst {

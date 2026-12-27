@@ -1922,6 +1922,12 @@ void BridgedInstruction::PartialApplyInst_setStackAllocationIsNested(bool isNest
            swift::StackAllocationIsNested_t(isNested));
 }
 
+BridgedArgumentConvention
+BridgedInstruction::PartialApplyInst_getCaptureConvention(BridgedOperand argument) const {
+  return castToArgumentConvention(
+      swift::ApplySite(getAs<swift::PartialApplyInst>()).getCaptureConvention(*argument.op));
+}
+
 bool BridgedInstruction::AllocStackInst_hasDynamicLifetime() const {
   return getAs<swift::AllocStackInst>()->hasDynamicLifetime();
 }
@@ -2020,28 +2026,18 @@ SwiftInt BridgedInstruction::SwitchEnumInst_getCaseIndex(SwiftInt idx) const {
   return seInst->getModule().getCaseIndex(seInst->getCase(idx).first);
 }
 
-SwiftInt BridgedInstruction::SelectEnumInst_getNumCases() const {
-  return getAs<swift::SelectEnumInst>()->getNumCases();
+SwiftInt BridgedInstruction::SelectEnumInstBase_getNumCases() const {
+  return swift::SelectEnumOperation(unbridged()).getNumCases();
 }
 
-SwiftInt BridgedInstruction::SelectEnumInst_getCaseIndex(SwiftInt idx) const {
-  return getAs<swift::SelectEnumInst>()->getCaseIndex(idx);
-}
-
-bool BridgedInstruction::SelectEnumInst_hasDefault() const {
-  return getAs<swift::SelectEnumInst>()->hasDefault();
-}
-
-SwiftInt BridgedInstruction::SelectEnumAddrInst_getNumCases() const {
-  return getAs<swift::SelectEnumAddrInst>()->getNumCases();
-}
-
-SwiftInt BridgedInstruction::SelectEnumAddrInst_getCaseIndex(SwiftInt idx) const {
+SwiftInt BridgedInstruction::SelectEnumInstBase_getCaseIndex(SwiftInt idx) const {
+  if (auto *select = llvm::dyn_cast<swift::SelectEnumInst>(unbridged()))
+    return select->getCaseIndex(idx);
   return getAs<swift::SelectEnumAddrInst>()->getCaseIndex(idx);
 }
 
-bool BridgedInstruction::SelectEnumAddrInst_hasDefault() const {
-  return getAs<swift::SelectEnumAddrInst>()->hasDefault();
+bool BridgedInstruction::SelectEnumInstBase_hasDefault() const {
+  return swift::SelectEnumOperation(unbridged()).hasDefault();
 }
 
 SwiftInt BridgedInstruction::SwitchEnumInst_getUniqueCaseForDefault() const {

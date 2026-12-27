@@ -222,6 +222,16 @@ BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
     return 0;
   if (queryKind < 0 || queryKind > 3)
     return -1;
+  // compiler-rt packs an Apple OS version, its major in 16 bits and its
+  // minor and patch in 8, where the OS answers, though it compares them whole
+  // where it reads the OS's version from a file: a part too large for its
+  // field has no one answer.
+  if (target.isOSDarwin()) {
+    auto parts = versions.unbridged<SwiftInt>();
+    for (size_t i = 0; i < parts.size(); ++i)
+      if (parts[i] > (i % 3 == 0 ? 0xFFFF : 0xFF))
+        return -2;
+  }
   // 3 is `builtin "targetOSVersionAtLeast"`, whose version IRGen checks as
   // the -target triple's platform: the macCatalyst one for a macCatalyst
   // target, which a call to the standard library passes as the variant.

@@ -354,6 +354,25 @@ enum Memory {
     }
   }
 
+  /// The value at `address`, or nil where `read` would stop, without the
+  /// stop's message: for a value that is only looked at.
+  static func peek(_ address: Address) -> InterpValue? {
+    guard address.block.isLive else { return nil }
+    var value = address.block.value
+    for component in address.path {
+      switch (component, value) {
+      case (.field(let i, _), .aggregate(let fields)) where i < fields.count:
+        value = fields[i]
+      case (.payload(let c), .enumCase(let actual, let payload?)) where actual == c:
+        value = payload
+      default:
+        return nil
+      }
+    }
+    if case .uninitialized = value { return nil }
+    return value
+  }
+
   private static func get(_ value: InterpValue, _ path: ArraySlice<PathComponent>,
                           _ address: Address) throws -> InterpValue {
     guard let component = path.first else { return value }

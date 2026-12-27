@@ -299,7 +299,8 @@ struct BridgedPassContext {
   /// whose version is the `-target` platform's) on \p versions (3 or 6
   /// components, as passed to the query function) for a process that runs
   /// as the `-target` platform at its deployment target: 1 or 0, or -1 if
-  /// the query does not apply. Versions are normalized as AvailabilityQuery
+  /// the query does not apply, or -2 on an Apple OS if a part is too large
+  /// for compiler-rt's packed comparison. Versions are normalized as AvailabilityQuery
   /// normalizes them, so a "variant" version is the macCatalyst one. On
   /// Android only the major counts, as compiler-rt compares it there. For a
   /// target whose OS has no versioning (neither an Apple OS nor Android), 0,

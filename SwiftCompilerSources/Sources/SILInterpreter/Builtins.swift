@@ -33,10 +33,8 @@ enum Builtins {
       return .aggregate([.int(result), .int(IntValue(overflowed))])
     case .compare(let c):
       return .int(IntValue(compare(c, args[0], args[1])))
-    case .truncate(let width):
+    case .truncate(let width), .zeroExtend(let width):
       return .int(IntValue(bits: args[0].bits, width: width))
-    case .zeroExtend(let width):
-      return .int(IntValue(bits: args[0].unsigned, width: width))
     case .signExtend(let width):
       return .int(IntValue(signed: args[0].signed, width: width))
     case .checkedTruncate(let sourceSigned, let resultSigned, let width):

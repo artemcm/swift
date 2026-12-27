@@ -412,9 +412,13 @@ struct Decoder {
     // instruction's results, block by block, where an instruction without
     // results takes a number of its own (`// id: %N`), left unused here.
     var blockArguments: [[Slot]] = []
+    var instructions: [[Instruction]] = []
+    var results: [[[Slot]]] = []
     for (index, block) in function.blocks.enumerated() {
       blockIndices[ObjectIdentifier(block)] = index
       blockArguments.append(block.arguments.map { number($0) })
+      var blockInstructions: [Instruction] = []
+      var blockResults: [[Slot]] = []
       for inst in block.instructions {
         if let access = inst as? BeginAccessInst, checksAtRunTime(access) {
           checkedAccesses.insert(ObjectIdentifier(access))
@@ -422,15 +426,15 @@ struct Decoder {
         if inst.results.isEmpty {
           nextSlot += 1
         }
-        for result in inst.results {
-          _ = number(result)
-        }
+        blockInstructions.append(inst)
+        blockResults.append(inst.results.map { number($0) })
       }
+      instructions.append(blockInstructions)
+      results.append(blockResults)
     }
 
-    let instructions = function.blocks.map { Array($0.instructions) }
+    // Every value has its slot before any operand is decoded.
     let code = instructions.map { $0.map { decodeOrUnsupported($0) } }
-    let results = instructions.map { $0.map { $0.results.compactMap { slots[ObjectIdentifier($0)] } } }
     return DecodedFunction(function: function, slotCount: nextSlot, blockArguments: blockArguments,
                            code: code, instructions: instructions, results: results)
   }
@@ -934,20 +938,16 @@ struct Decoder {
   /// consumes what the context owns (`OperandOwnership.cpp`: every
   /// non-trivial value of an escaping closure, and of an on-stack one only
   /// what a noncopyable closure's callee consumes, `contextBorrowsArgument`);
-  /// a trivial value has no ownership, and no deinit. For an address, which
-  /// `ApplySite::getCaptureConvention` decides (not bridged): an escaping
-  /// closure owns every address but an `inout` one, and an on-stack one only
-  /// a noncopyable closure's noncopyable `@in` address
-  /// (`hasContextOwnedAddressArgument`); `partial_apply` takes the value and
-  /// leaves the memory uninitialized.
+  /// a trivial value has no ownership, and no deinit. For an address, the
+  /// capture's convention decides (`PartialApplyInst.captureConvention(of:)`):
+  /// an escaping closure owns every address but an `inout` one, and an
+  /// on-stack one only a noncopyable closure's noncopyable `@in` address;
+  /// `partial_apply` takes the value and leaves the memory uninitialized.
   private static func contextOwns(_ operand: Operand, of i: PartialApplyInst) -> Bool {
     guard operand.value.type.isAddress else {
       return operand.endsLifetime
     }
-    guard let convention = i.convention(of: operand), !convention.isInout else {
-      return false
-    }
-    return !i.isOnStack || (i.isNoncopyable && convention == .indirectIn && operand.value.type.isMoveOnly)
+    return i.captureConvention(of: operand).isConsumed
   }
 
   /// The type an allocation of `type` checks for C++ values: a generic
@@ -1049,7 +1049,7 @@ struct Decoder {
 extension SIL.`Type` {
   /// The types of a tuple's elements or a struct's fields; nil for another
   /// type, or a resilient struct, whose fields are not all known.
-  fileprivate func partTypes(in function: Function) -> [SIL.`Type`]? {
+  func partTypes(in function: Function) -> [SIL.`Type`]? {
     if isTuple {
       return Array(tupleElements)
     }

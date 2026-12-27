@@ -234,6 +234,9 @@ public struct Engine<Host: InterpreterHost> {
   /// The substitutions of calls and closures in generic activations, per
   /// instruction and generic arguments of the activation.
   private var substitutedMaps: [SiteKey: SubstitutionMap] = [:]
+  /// The types of `metatype` and `unchecked_addr_cast` in generic
+  /// activations, per function, type and substitutions.
+  private var substitutedTypes: [FrameTypeKey: CanonicalType] = [:]
   /// The substitutions of calls through a witness.
   private var witnessSubstitutions: [WitnessSubstitutionsKey: SubstitutionMap] = [:]
   /// `sizeof`, `strideof` and `alignof` results and runtime enum tags, per
@@ -383,7 +386,7 @@ public struct Engine<Host: InterpreterHost> {
 
         // Values in the frame's generic context
         case .metatype(let dst, let type):
-          frame.slots[dst] = .metatype(frame.substitute(type))
+          frame.slots[dst] = .metatype(substitute(type, in: frame))
         case .witnessMethod(let dst, let conformance, let member):
           frame.slots[dst] = try witness(of: member, in: conformance, frame)
         case .enumTag(let dst, let source, let type):
@@ -401,7 +404,7 @@ public struct Engine<Host: InterpreterHost> {
           let atLeast = try osVersionAtLeast(query, arguments.lazy.map { frame.slots[$0] })
           frame.slots[dst] = .int(IntValue(bits: atLeast ? 1 : 0, width: 32))
         case .addressCast(let dst, let source, let from, let to):
-          let (concreteFrom, concreteTo) = (frame.substitute(from), frame.substitute(to))
+          let (concreteFrom, concreteTo) = (substitute(from, in: frame), substitute(to, in: frame))
           guard concreteFrom == concreteTo else {
             throw limitation("unchecked_addr_cast from \(concreteFrom.printedName) to \(concreteTo.printedName) "
                              + "reinterprets memory, which the interpreter does not model yet", category: .memory)
@@ -506,11 +509,11 @@ public struct Engine<Host: InterpreterHost> {
           // init_enum_data_addr may already have selected the case and written
           // its payload; otherwise this is a case without a payload.
           let a = try toAddress(frame.slots[address])
-          if case .enumCase(caseIndex, _)? = try? Memory.read(a) {
-          } else {
-            try Memory.write(a, .enumCase(caseIndex, nil))
-            traceMemory("write \(Tracer.format(a)) = case \(caseIndex)", in: frame)
+          if case .enumCase(caseIndex, _)? = Memory.peek(a) {
+            break
           }
+          try Memory.write(a, .enumCase(caseIndex, nil))
+          traceMemory("write \(Tracer.format(a)) = case \(caseIndex)", in: frame)
 
         // Calls and control flow
         case .condFail(let condition, let message):
@@ -655,13 +658,14 @@ public struct Engine<Host: InterpreterHost> {
           guard case .enumCase(let caseIndex, let payload) = frame.slots[source] else {
             throw limitation("switch_enum on \(frame.slots[source])")
           }
-          guard let target = cases[caseIndex] ?? defaultBlock else {
+          let caseTarget = cases[caseIndex]
+          guard let target = caseTarget ?? defaultBlock else {
             throw limitation("switch_enum has no destination for case \(caseIndex)")
           }
           // A case block takes the payload; the default block takes the
           // payload of the one case it stands for, or the enum itself.
           let argument: InterpValue?
-          if cases[caseIndex] != nil {
+          if caseTarget != nil {
             argument = payload
           } else if defaultTakesPayload {
             guard let payload else {
@@ -952,14 +956,9 @@ public struct Engine<Host: InterpreterHost> {
       return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
     }
     switch value {
-    case .aggregate(let parts) where type.isTuple:
-      let types = type.tupleElements
-      if types.count == parts.count {
-        return deinitStop(destroying: parts, of: types, in: function, subject)
-      }
-    case .aggregate(let parts) where type.isStruct:
-      // No fields for a resilient type, whose fields are not all known.
-      if let types = type.getNominalFields(in: function), types.count == parts.count {
+    case .aggregate(let parts):
+      // No fields for a resilient struct, whose fields are not all known.
+      if let types = type.partTypes(in: function), types.count == parts.count {
         return deinitStop(destroying: parts, of: types, in: function, subject)
       }
     case .enumCase(let caseIndex, let payload):
@@ -1294,6 +1293,20 @@ public struct Engine<Host: InterpreterHost> {
     return substituted
   }
 
+  /// `type` in `frame`'s activation; cached, since substituting asks the AST.
+  private mutating func substitute(_ type: CanonicalType, in frame: Frame) -> CanonicalType {
+    if frame.substitutions.isEmpty {
+      return type
+    }
+    let key = FrameTypeKey(function: frame.code.function, type: type, substitutions: frame.substitutions)
+    if let known = substitutedTypes[key] {
+      return known
+    }
+    let substituted = frame.substitute(type)
+    substitutedTypes[key] = substituted
+    return substituted
+  }
+
   private func lookUpWitness(of member: DeclRef, in concrete: Conformance) throws -> InterpValue {
     guard concrete.isConcrete else {
       throw limitation("witness_method on an abstract conformance: \(Tracer.describe(concrete))")
@@ -1437,19 +1450,18 @@ public struct Engine<Host: InterpreterHost> {
     if let known = osVersionAnswers[key] {
       return known
     }
-    // A part too large for a packed comparison has no one answer.
-    if host.comparesPackedOSVersions,
-       versions.indices.contains(where: { versions[$0] > ($0 % 3 == 0 ? 0xFFFF : 0xFF) }) {
+    switch host.isAvailable(query, versions: versions) {
+    case .atLeast(let atLeast):
+      osVersionAnswers[key] = atLeast
+      return atLeast
+    case .truncated:
       let shown = stride(from: 0, to: versions.count, by: 3).map {
         versions[$0 ..< $0 + 3].map { String($0) }.joined(separator: ".")
       }
       throw limitation("OS version query of \(shown.joined(separator: " or ")), whose parts the runtime may truncate")
-    }
-    guard let atLeast = host.isAvailable(query, versions: versions) else {
+    case .notApplicable:
       throw limitation("OS version query that does not apply to the target")
     }
-    osVersionAnswers[key] = atLeast
-    return atLeast
   }
 
   mutating func write(byte: UInt8) throws {

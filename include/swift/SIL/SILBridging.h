@@ -985,6 +985,8 @@ struct BridgedInstruction {
   BRIDGED_INLINE bool PartialApplyInst_hasUnknownResultIsolation() const;
   BRIDGED_INLINE bool PartialApplyInst_isStackAllocationNested() const;
   BRIDGED_INLINE void PartialApplyInst_setStackAllocationIsNested(bool) const;
+  BRIDGED_INLINE BridgedArgumentConvention
+  PartialApplyInst_getCaptureConvention(BridgedOperand argument) const;
   BRIDGED_INLINE bool AllocStackInst_hasDynamicLifetime() const;
   BRIDGED_INLINE void AllocStackInst_setDynamicLifetime() const;
   BRIDGED_INLINE bool AllocStackInst_isFromVarDecl() const;
@@ -1009,12 +1011,9 @@ struct BridgedInstruction {
   SWIFT_IMPORT_UNSAFE BRIDGED_INLINE BridgedBasicBlock BranchInst_getTargetBlock() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getNumCases() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getCaseIndex(SwiftInt idx) const;
-  BRIDGED_INLINE SwiftInt SelectEnumInst_getNumCases() const;
-  BRIDGED_INLINE SwiftInt SelectEnumInst_getCaseIndex(SwiftInt idx) const;
-  BRIDGED_INLINE bool SelectEnumInst_hasDefault() const;
-  BRIDGED_INLINE SwiftInt SelectEnumAddrInst_getNumCases() const;
-  BRIDGED_INLINE SwiftInt SelectEnumAddrInst_getCaseIndex(SwiftInt idx) const;
-  BRIDGED_INLINE bool SelectEnumAddrInst_hasDefault() const;
+  BRIDGED_INLINE SwiftInt SelectEnumInstBase_getNumCases() const;
+  BRIDGED_INLINE SwiftInt SelectEnumInstBase_getCaseIndex(SwiftInt idx) const;
+  BRIDGED_INLINE bool SelectEnumInstBase_hasDefault() const;
   BRIDGED_INLINE SwiftInt SwitchEnumInst_getUniqueCaseForDefault() const;
   BRIDGED_INLINE OptionalBridgedBasicBlock SwitchEnumInst_getSuccessorForDefault() const;
   BRIDGED_INLINE SwiftInt SwitchEnumAddrInst_getNumCases() const;

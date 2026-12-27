@@ -280,19 +280,19 @@ private struct PassHost: InterpreterHost {
     return tag < 0 ? nil : tag
   }
 
-  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> Bool? {
+  func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> OSVersionAnswer {
     let answer = versions.withBridgedArrayRef {
       context.bridgedPassContext.isOSVersionQueryTrue(query.rawValue, $0)
     }
-    return answer < 0 ? nil : answer != 0
+    switch answer {
+    case -2: return .truncated
+    case ..<0: return .notApplicable
+    default: return .atLeast(answer != 0)
+    }
   }
 
   func checksAtRunTime(_ access: BeginAccessInst) -> Bool {
     context.bridgedPassContext.checksAccessAtRunTime(access.bridged)
-  }
-
-  var comparesPackedOSVersions: Bool {
-    context.bridgedPassContext.targetOSIsDarwin()
   }
 
   var onceTrapsOnReentry: Bool {

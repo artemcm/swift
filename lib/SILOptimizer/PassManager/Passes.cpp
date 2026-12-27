@@ -76,7 +76,8 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
     return start && (*start)->getBuffer() == recordStart;
   };
-  if (pathExists && !isEarlierRecord()) {
+  bool earlierRecord = isEarlierRecord();
+  if (pathExists && !earlierRecord) {
     for (StringRef value : otherValues) {
       llvm::sys::fs::file_status status;
       if (!value.empty() && value != "-" &&
@@ -99,6 +100,7 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
       // Its directory cannot take it, or another process made it since.
       llvm::consumeError(file.takeError());
       known = pathExists = !llvm::sys::fs::status(path, pathStatus);
+      earlierRecord = isEarlierRecord();
     }
   }
   bool named = false;
@@ -117,7 +119,7 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     llvm::sys::fs::remove(path);
   if (named)
     return false;
-  if (isEarlierRecord())
+  if (earlierRecord)
     llvm::sys::fs::remove(path);
   return true;
 }
