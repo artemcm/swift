@@ -220,7 +220,7 @@ BridgedPassContext::isOSVersionQueryTrue(SwiftInt queryKind,
   swift::ASTContext &ctx = mod->getASTContext();
   const llvm::Triple &target = ctx.LangOpts.Target;
   if (!target.isOSDarwin() && !target.isAndroid())
-    return 0;
+    return -3;
   if (queryKind < 0 || queryKind > 3)
     return -1;
   // compiler-rt packs an Apple OS version, its major in 16 bits and its

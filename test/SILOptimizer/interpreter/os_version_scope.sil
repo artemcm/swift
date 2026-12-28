@@ -1,0 +1,179 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/at_or_below.sil -parse-stdlib -target arm64-apple-macosx13.0 2>&1 | %FileCheck %s --check-prefix=AT-OR-BELOW
+// RUN: %{python} %S/Inputs/stop_record.py %t/above.json %swift_frontend_plain -interpret-sil %t/above.sil -parse-stdlib -target arm64-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ABOVE
+// RUN: not %swift_frontend_plain -interpret-sil %t/above_shim.sil -parse-stdlib -target arm64-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ABOVE-SHIM
+// RUN: not %swift_frontend_plain -interpret-sil %t/above_closure.sil -parse-stdlib -target arm64-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ABOVE-CLOSURE
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/library.sil -parse-stdlib -target arm64-apple-macosx13.0 2>&1 | %FileCheck %s --check-prefix=LIBRARY
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/unversioned.sil -parse-stdlib -target x86_64-unknown-linux-gnu 2>&1 | %FileCheck %s --check-prefix=UNVERSIONED
+// REQUIRES: OS=macosx
+
+// An OS version query is answered for the deployment target, the oldest OS
+// the program can run on. At or below it, the answer is true wherever the
+// program runs. Above it, a native run answers for the OS it runs on, so a
+// query the program's own code makes stops, whether by the builtin, by the
+// standard library's function (a shim), or in a closure. A library's code,
+// deserialized from its module (here marked [canonical], as the SIL
+// printer marks such a function), or a back-deployment thunk, which the
+// compiler emits for a library function, keeps the deployment target's
+// answer, false: the standard library checks for SwiftStdlib 6.0 before it
+// reports a typed throw, and the answer changes only what it reports to a
+// debugger. On a target without OS versioning every query is false,
+// wherever the program runs.
+
+//--- at_or_below.sil
+// 13.0, 12.5, and 10.0 at macOS 13.0: 1 + 2 + 4.
+// AT-OR-BELOW-NOT: error
+// AT-OR-BELOW: exit status: 7
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Int32, 0
+  %v13 = integer_literal $Builtin.Int32, 13
+  %v12 = integer_literal $Builtin.Int32, 12
+  %v10 = integer_literal $Builtin.Int32, 10
+  %five = integer_literal $Builtin.Int32, 5
+  %a = builtin "targetOSVersionAtLeast"(%v13, %z, %z) : $Builtin.Int32
+  %b = builtin "targetOSVersionAtLeast"(%v12, %five, %z) : $Builtin.Int32
+  %c = builtin "targetOSVersionAtLeast"(%v10, %z, %z) : $Builtin.Int32
+  %two = integer_literal $Builtin.Int32, 2
+  %four = integer_literal $Builtin.Int32, 4
+  %b2 = builtin "mul_Int32"(%b, %two) : $Builtin.Int32
+  %c4 = builtin "mul_Int32"(%c, %four) : $Builtin.Int32
+  %s1 = builtin "add_Int32"(%a, %b2) : $Builtin.Int32
+  %s2 = builtin "add_Int32"(%s1, %c4) : $Builtin.Int32
+  return %s2
+}
+
+//--- above.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Int32, 0
+  %one = integer_literal $Builtin.Int32, 1
+  %v13 = integer_literal $Builtin.Int32, 13
+  // ABOVE: above.sil:[[@LINE+1]]:8: error: cannot interpret program: OS version query of 13.1.0, above the deployment target, which the OS the program runs on answers
+  %a = builtin "targetOSVersionAtLeast"(%v13, %one, %z) : $Builtin.Int32
+  return %a
+}
+// ABOVE:      exit status: 1
+// ABOVE-NEXT: kind: "limitation"
+// ABOVE-NEXT: category: "run"
+// ABOVE-NEXT: instruction: "builtin"
+// ABOVE-NEXT: builtin: "targetOSVersionAtLeast"
+
+//--- above_shim.sil
+sil_stage canonical
+import Builtin
+
+sil @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Word, 0
+  %v14 = integer_literal $Builtin.Word, 14
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  // ABOVE-SHIM: above_shim.sil:[[@LINE+1]]:8: error: cannot interpret program: OS version query of 14.0.0, above the deployment target, which the OS the program runs on answers
+  %r = apply %f(%v14, %z, %z) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %w = builtin "zextOrBitCast_Int1_Int32"(%r) : $Builtin.Int32
+  return %w
+}
+
+//--- above_closure.sil
+sil_stage canonical
+import Builtin
+
+sil private [ossa] @closure : $@convention(thin) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Int32, 0
+  %v99 = integer_literal $Builtin.Int32, 99
+  // ABOVE-CLOSURE: above_closure.sil:[[@LINE+1]]:8: error: cannot interpret program: OS version query of 99.0.0, above the deployment target, which the OS the program runs on answers
+  %a = builtin "targetOSVersionAtLeast"(%v99, %z, %z) : $Builtin.Int32
+  return %a
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %f = function_ref @closure : $@convention(thin) () -> Builtin.Int32
+  %c = thin_to_thick_function %f to $@callee_guaranteed () -> Builtin.Int32
+  %r = apply %c() : $@callee_guaranteed () -> Builtin.Int32
+  return %r
+}
+
+//--- library.sil
+// Above the deployment target in a library's code: false, by the builtin
+// and by the shim, in deserialized code and in a back-deployment thunk;
+// 12.0, at or below it, is true there: 0 + 0 + 0 + 8.
+// LIBRARY-NOT: error
+// LIBRARY: exit status: 8
+sil_stage canonical
+import Builtin
+
+sil @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+
+sil shared [canonical] [ossa] @libraryBuiltin : $@convention(thin) (Builtin.Int32) -> Builtin.Int32 {
+bb0(%0 : $Builtin.Int32):
+  %z = integer_literal $Builtin.Int32, 0
+  %a = builtin "targetOSVersionAtLeast"(%0, %z, %z) : $Builtin.Int32
+  return %a
+}
+
+sil shared [canonical] [ossa] @libraryShim : $@convention(thin) (Builtin.Word) -> Builtin.Int32 {
+bb0(%0 : $Builtin.Word):
+  %z = integer_literal $Builtin.Word, 0
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%0, %z, %z) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %w = builtin "zextOrBitCast_Int1_Int32"(%r) : $Builtin.Int32
+  return %w
+}
+
+sil shared [back_deployed_thunk] [ossa] @backDeploymentThunk : $@convention(thin) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Word, 0
+  %v27 = integer_literal $Builtin.Word, 27
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%v27, %z, %z) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %w = builtin "zextOrBitCast_Int1_Int32"(%r) : $Builtin.Int32
+  return %w
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %lb = function_ref @libraryBuiltin : $@convention(thin) (Builtin.Int32) -> Builtin.Int32
+  %ls = function_ref @libraryShim : $@convention(thin) (Builtin.Word) -> Builtin.Int32
+  %bt = function_ref @backDeploymentThunk : $@convention(thin) () -> Builtin.Int32
+  %v15 = integer_literal $Builtin.Int32, 15
+  %a = apply %lb(%v15) : $@convention(thin) (Builtin.Int32) -> Builtin.Int32
+  %w14 = integer_literal $Builtin.Word, 14
+  %b = apply %ls(%w14) : $@convention(thin) (Builtin.Word) -> Builtin.Int32
+  %c = apply %bt() : $@convention(thin) () -> Builtin.Int32
+  %w12 = integer_literal $Builtin.Word, 12
+  %d = apply %ls(%w12) : $@convention(thin) (Builtin.Word) -> Builtin.Int32
+  %eight = integer_literal $Builtin.Int32, 8
+  %d8 = builtin "mul_Int32"(%d, %eight) : $Builtin.Int32
+  %s1 = builtin "add_Int32"(%a, %b) : $Builtin.Int32
+  %s2 = builtin "add_Int32"(%s1, %c) : $Builtin.Int32
+  %s3 = builtin "add_Int32"(%s2, %d8) : $Builtin.Int32
+  return %s3
+}
+
+//--- unversioned.sil
+// Linux has no OS versioning: 1.0 is false, in the program's own code too.
+// UNVERSIONED-NOT: error
+// UNVERSIONED: exit status: 5
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %z = integer_literal $Builtin.Int32, 0
+  %one = integer_literal $Builtin.Int32, 1
+  %a = builtin "targetOSVersionAtLeast"(%one, %z, %z) : $Builtin.Int32
+  %five = integer_literal $Builtin.Int32, 5
+  %r = builtin "add_Int32"(%a, %five) : $Builtin.Int32
+  return %r
+}

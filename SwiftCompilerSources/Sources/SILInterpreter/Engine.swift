@@ -245,7 +245,7 @@ public struct Engine<Host: InterpreterHost> {
   /// tag).
   private var typeQueries: [TypeQueryKey: Int] = [:]
   /// The answers to OS version queries, per query and version.
-  private var osVersionAnswers: [OSVersionKey: Bool] = [:]
+  private var osVersionAnswers: [OSVersionKey: OSVersionAnswer] = [:]
   /// The operands of the integer builtin being evaluated, in an array kept
   /// for them, so that evaluating one allocates none.
   private var integerOperands: [IntValue] = []
@@ -402,7 +402,8 @@ public struct Engine<Host: InterpreterHost> {
           }
           frame.slots[dst] = .int(IntValue(bits: UInt64(value), width: width))
         case .osVersionAtLeast(let dst, let arguments, let query):
-          let atLeast = try osVersionAtLeast(query, arguments.lazy.map { frame.slots[$0] })
+          let atLeast = try osVersionAtLeast(query, arguments.lazy.map { frame.slots[$0] },
+                                             madeIn: frame.code.function)
           frame.slots[dst] = .int(IntValue(bits: atLeast ? 1 : 0, width: 32))
         case .addressCast(let dst, let source, let from, let to):
           // Compared as lowered types, as the pointer instructions compare
@@ -1157,7 +1158,7 @@ public struct Engine<Host: InterpreterHost> {
     if let shim = shim(for: function) {
       resolution.body = .shim
       traceCall(function, arguments, resolution)
-      let result = try shim.call(&self, arguments)
+      let result = try shim.call(&self, arguments, from: caller.code.function)
       if tracer.level >= .calls {
         emit("return \(Tracer.name(of: function)) = \(Tracer.format(result))", depth: frames.count - 1)
       }
@@ -1453,9 +1454,15 @@ public struct Engine<Host: InterpreterHost> {
     Trap(kind: .limitation, category: category, message: message)
   }
 
-  /// The answer to an OS version query for its version arguments, from
-  /// `InterpreterHost.isAvailable(_:versions:)`.
-  mutating func osVersionAtLeast(_ query: OSVersionQuery, _ arguments: some Collection<InterpValue>) throws -> Bool {
+  /// The answer to an OS version query for its version arguments, made in
+  /// `function`, from `InterpreterHost.isAvailable(_:versions:)`, which
+  /// answers for the deployment target. A query above it is answered by the
+  /// OS a native run runs on, so in the program's own code it stops; in a
+  /// library function, such as the standard library's check before it
+  /// reports a typed throw, it keeps the deployment target's answer, false
+  /// (`Roadmap.md` decision 12).
+  mutating func osVersionAtLeast(_ query: OSVersionQuery, _ arguments: some Collection<InterpValue>,
+                                 madeIn function: Function) throws -> Bool {
     guard arguments.count == query.argumentCount else {
       throw limitation("OS version query with \(arguments.count) arguments")
     }
@@ -1464,21 +1471,42 @@ public struct Engine<Host: InterpreterHost> {
     // `targetOSVersionAtLeast` takes `Builtin.Int32` ones.
     let versions = try arguments.map { Int(Int32(truncatingIfNeeded: try integer($0).bits)) }
     let key = OSVersionKey(query: query, versions: versions)
+    let answer: OSVersionAnswer
     if let known = osVersionAnswers[key] {
-      return known
+      answer = known
+    } else {
+      answer = host.isAvailable(query, versions: versions)
+      osVersionAnswers[key] = answer
     }
-    switch host.isAvailable(query, versions: versions) {
-    case .atLeast(let atLeast):
-      osVersionAnswers[key] = atLeast
-      return atLeast
-    case .truncated:
-      let shown = stride(from: 0, to: versions.count, by: 3).map {
+    func shown() -> String {
+      stride(from: 0, to: versions.count, by: 3).map {
         versions[$0 ..< $0 + 3].map { String($0) }.joined(separator: ".")
+      }.joined(separator: " or ")
+    }
+    switch answer {
+    case .atLeast(true):
+      return true
+    case .atLeast(false):
+      guard isLibraryCode(function) else {
+        throw limitation("OS version query of \(shown()), above the deployment target, which the OS the program runs on answers")
       }
-      throw limitation("OS version query of \(shown.joined(separator: " or ")), whose parts the runtime may truncate")
+      return false
+    case .unversioned:
+      return false
+    case .truncated:
+      throw limitation("OS version query of \(shown()), whose parts the runtime may truncate")
     case .notApplicable:
       throw limitation("OS version query that does not apply to the target")
     }
+  }
+
+  /// Whether `function` is a library's code rather than the program's own,
+  /// for OS version queries: deserialized from a module, as the standard
+  /// library's bodies are, or a back-deployment thunk, which the compiler
+  /// emits into the program for a library function and which picks the
+  /// library's own copy of the function where the OS lacks it.
+  private func isLibraryCode(_ function: Function) -> Bool {
+    function.wasDeserializedCanonical || function.thunkKind == .backDeployedThunk
   }
 
   mutating func write(byte: UInt8) throws {

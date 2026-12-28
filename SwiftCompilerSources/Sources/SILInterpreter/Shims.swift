@@ -33,12 +33,14 @@ enum Shim {
   /// The interpreter answers for a process that runs as the `-target`
   /// platform at its deployment target, the oldest OS the program can run
   /// on, so the answer does not depend on the machine running the compiler
-  /// (`InterpreterHost.isAvailable`). The mandatory pipeline already folds checks the deployment
-  /// target passes; a check left in the SIL answers false here, where a
-  /// native run on a newer OS can answer true. (The standard library's source
-  /// answers true for a major version of 9999 when it is built with
-  /// SWIFT_RUNTIME_OS_VERSIONING, but the OS's library that a native program
-  /// calls need not: macOS 27.4's answers false, as the interpreter does.)
+  /// (`InterpreterHost.isAvailable`). The mandatory pipeline already folds
+  /// checks the deployment target passes. A check above it, which a native
+  /// run answers for the OS it runs on, stops where the program's own code
+  /// makes it, and answers false where a library function does
+  /// (`Engine.osVersionAtLeast`). (A major version of 9999 is above every
+  /// deployment target: the standard library's source answers true for it
+  /// when built with SWIFT_RUNTIME_OS_VERSIONING, and macOS 27.4's library
+  /// answers false.)
   case isOSVersionAtLeast(OSVersionQuery)
   /// _assertionFailure(_ prefix: StaticString, _ message: StaticString,
   ///                   file: StaticString, line: UInt, flags: UInt32) -> Never.
@@ -85,7 +87,8 @@ enum Shim {
     }
   }
 
-  func call<Host>(_ engine: inout Engine<Host>, _ args: [InterpValue]) throws -> InterpValue {
+  /// Answers a call with `args` made in `caller`.
+  func call<Host>(_ engine: inout Engine<Host>, _ args: [InterpValue], from caller: Function) throws -> InterpValue {
     switch self {
     case .putchar(let declared):
       guard args.count == 1, let c = args[0].unwrappedInt else {
@@ -105,7 +108,7 @@ enum Shim {
     case .willThrowTyped:
       return .aggregate([])
     case .isOSVersionAtLeast(let query):
-      return .int(IntValue(try engine.osVersionAtLeast(query, args)))
+      return .int(IntValue(try engine.osVersionAtLeast(query, args, madeIn: caller)))
     case .assertionFailure:
       guard args.count == 5 else {
         let n = args.count

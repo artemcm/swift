@@ -285,6 +285,7 @@ private struct PassHost: InterpreterHost {
       context.bridgedPassContext.isOSVersionQueryTrue(query.rawValue, $0)
     }
     switch answer {
+    case -3: return .unversioned
     case -2: return .truncated
     case ..<0: return .notApplicable
     default: return .atLeast(answer != 0)

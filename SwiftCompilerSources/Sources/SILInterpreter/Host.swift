@@ -42,7 +42,7 @@ public protocol InterpreterHost {
   /// the oldest OS the program can run on. `versions` holds one version
   /// (major, minor, patch), or two for `osVersionOrVariantVersion`; a
   /// "variant" version is the macCatalyst (iOS) one, as the compiler passes
-  /// it. False for a target OS without versioning.
+  /// it. `unversioned` for a target OS without versioning.
   func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> OSVersionAnswer
 
   /// Whether compiled code checks `access` for exclusivity at run time: its
@@ -89,7 +89,13 @@ public enum OSVersionQuery: Int {
 
 /// The host's answer to an OS version query.
 public enum OSVersionAnswer {
+  /// Whether the deployment target is at least the query's version. True
+  /// holds wherever the program runs; false only at the deployment target,
+  /// since a newer OS that the program runs on can answer true.
   case atLeast(Bool)
+  /// The target's OS has no versioning (neither an Apple OS nor Android):
+  /// the query is false wherever the program runs.
+  case unversioned
   /// The query does not apply to the target.
   case notApplicable
   /// A part of a version is too large for the target's runtime to compare

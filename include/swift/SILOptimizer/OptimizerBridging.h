@@ -303,8 +303,9 @@ struct BridgedPassContext {
   /// for compiler-rt's packed comparison. Versions are normalized as AvailabilityQuery
   /// normalizes them, so a "variant" version is the macCatalyst one. On
   /// Android only the major counts, as compiler-rt compares it there. For a
-  /// target whose OS has no versioning (neither an Apple OS nor Android), 0,
-  /// as the standard library answers there.
+  /// target whose OS has no versioning (neither an Apple OS nor Android),
+  /// -3: the query is false wherever the program runs, as the standard
+  /// library answers there.
   SwiftInt isOSVersionQueryTrue(SwiftInt queryKind,
                                 BridgedArrayRef versions) const;
   /// What getEnumTag returns for case \p caseIndex (in declaration order)
