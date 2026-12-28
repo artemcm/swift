@@ -10,8 +10,8 @@
 // 32-bit ARM (`udf`) and RISC-V (`unimp`), giving SIGILL (132), and `brk` on
 // arm64 (SIGTRAP, 133). Only the target matters, not the host.
 
-// X86:   exit status: 132
-// ARM64: exit status: 133
+// X86:   {{^}}exit status: 132{{$}}
+// ARM64: {{^}}exit status: 133{{$}}
 
 sil_stage canonical
 import Builtin

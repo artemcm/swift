@@ -36,10 +36,11 @@ func bump() {
   Config.on.toggle()
 }
 
-// CHECK: 3
-// CHECK-NEXT: 13 Y
-// CHECK-NEXT: 40
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}3{{$}}
+// CHECK-NEXT: {{^}}13 Y{{$}}
+// CHECK-NEXT: {{^}}40{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 digits(Config.count)
 _ = putchar(10)

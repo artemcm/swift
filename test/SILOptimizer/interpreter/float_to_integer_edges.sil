@@ -1,0 +1,225 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// fptosi and fptoui over the edges of their defined range: the minimum of each
+// signed width (-2^63 exactly), 0.0 and -0.0 to an unsigned integer, truncation of
+// fractions (including -0.9 to unsigned 0), and the largest values just inside the
+// range. Each result is extended to 64 bits and printed as 16 hex digits, one per
+// line. Expected values are IEEE 754 / LangRef: fptosi and fptoui round toward zero and
+// are defined when the truncated value fits. Out-of-range inputs are in
+// undefined_results.sil.
+
+// -2^63 -> Int64 minimum
+// CHECK: {{^}}8000000000000000{{$}}
+// 2^63-1024 (largest below 2^63)
+// CHECK-NEXT: {{^}}7ffffffffffffc00{{$}}
+// -(2^63-1024)
+// CHECK-NEXT: {{^}}8000000000000400{{$}}
+// -0.0
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// -1.9 truncates toward zero
+// CHECK-NEXT: {{^}}ffffffffffffffff{{$}}
+// 1.9
+// CHECK-NEXT: {{^}}0000000000000001{{$}}
+// -2^31 -> Int32 minimum
+// CHECK-NEXT: {{^}}ffffffff80000000{{$}}
+// 2^31-1
+// CHECK-NEXT: {{^}}000000007fffffff{{$}}
+// -128 -> Int8 minimum
+// CHECK-NEXT: {{^}}ffffffffffffff80{{$}}
+// Float -2^63 -> Int64 minimum
+// CHECK-NEXT: {{^}}8000000000000000{{$}}
+// Float 2^63-2^39 (largest below 2^63)
+// CHECK-NEXT: {{^}}7fffff8000000000{{$}}
+// Float -2^31 -> Int32 minimum
+// CHECK-NEXT: {{^}}ffffffff80000000{{$}}
+// Float 2^31-128
+// CHECK-NEXT: {{^}}000000007fffff80{{$}}
+// fptoui 0.0
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// fptoui -0.0
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// fptoui -0.9 truncates to 0
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// 2^64-2048 (largest below 2^64)
+// CHECK-NEXT: {{^}}fffffffffffff800{{$}}
+// 2^63
+// CHECK-NEXT: {{^}}8000000000000000{{$}}
+// fptoui 0.0 -> UInt32
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// fptoui -0.0 -> UInt32
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// 2^32-1
+// CHECK-NEXT: {{^}}00000000ffffffff{{$}}
+// fptoui 0.0 -> UInt8
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// 255.0 -> UInt8
+// CHECK-NEXT: {{^}}00000000000000ff{{$}}
+// Float 0.0 -> UInt64
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// Float -0.0 -> UInt64
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// Float 2^64-2^40
+// CHECK-NEXT: {{^}}ffffff0000000000{{$}}
+// Float 0.0 -> UInt32
+// CHECK-NEXT: {{^}}0000000000000000{{$}}
+// Float 2^32-256
+// CHECK-NEXT: {{^}}00000000ffffff00{{$}}
+
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Writes one byte.
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+
+// Writes the 16 hex digits of a 64-bit value, then a newline.
+sil [ossa] @hex64 : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%x : $Builtin.Int64):
+  %start = integer_literal $Builtin.Int64, 60
+  br bb1(%start)
+bb1(%i : $Builtin.Int64):
+  %sh = builtin "lshr_Int64"(%x, %i) : $Builtin.Int64
+  %m = integer_literal $Builtin.Int64, 15
+  %d = builtin "and_Int64"(%sh, %m) : $Builtin.Int64
+  %ten = integer_literal $Builtin.Int64, 10
+  %lt = builtin "cmp_ult_Int64"(%d, %ten) : $Builtin.Int1
+  cond_br %lt, bb2, bb3
+bb2:
+  %c48 = integer_literal $Builtin.Int64, 48
+  %digit = builtin "add_Int64"(%d, %c48) : $Builtin.Int64
+  br bb4(%digit)
+bb3:
+  %c87 = integer_literal $Builtin.Int64, 87
+  %letter = builtin "add_Int64"(%d, %c87) : $Builtin.Int64
+  br bb4(%letter)
+bb4(%ch : $Builtin.Int64):
+  %put = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %r = apply %put(%ch) : $@convention(thin) (Builtin.Int64) -> ()
+  %zero = integer_literal $Builtin.Int64, 0
+  %done = builtin "cmp_eq_Int64"(%i, %zero) : $Builtin.Int1
+  %four = integer_literal $Builtin.Int64, 4
+  %next = builtin "sub_Int64"(%i, %four) : $Builtin.Int64
+  cond_br %done, bb5, bb6
+bb6:
+  br bb1(%next)
+bb5:
+  %nl = integer_literal $Builtin.Int64, 10
+  %r2 = apply %put(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %u = tuple ()
+  return %u
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %hex = function_ref @hex64 : $@convention(thin) (Builtin.Int64) -> ()
+  %l0 = float_literal $Builtin.FPIEEE64, 0xC3E0000000000000 // -2^63 -> Int64 minimum
+  %v0 = builtin "fptosi_FPIEEE64_Int64"(%l0) : $Builtin.Int64
+  %p0 = apply %hex(%v0) : $@convention(thin) (Builtin.Int64) -> ()
+  %l1 = float_literal $Builtin.FPIEEE64, 0x43DFFFFFFFFFFFFF // 2^63-1024 (largest below 2^63)
+  %v1 = builtin "fptosi_FPIEEE64_Int64"(%l1) : $Builtin.Int64
+  %p1 = apply %hex(%v1) : $@convention(thin) (Builtin.Int64) -> ()
+  %l2 = float_literal $Builtin.FPIEEE64, 0xC3DFFFFFFFFFFFFF // -(2^63-1024)
+  %v2 = builtin "fptosi_FPIEEE64_Int64"(%l2) : $Builtin.Int64
+  %p2 = apply %hex(%v2) : $@convention(thin) (Builtin.Int64) -> ()
+  %l3 = float_literal $Builtin.FPIEEE64, 0x8000000000000000 // -0.0
+  %v3 = builtin "fptosi_FPIEEE64_Int64"(%l3) : $Builtin.Int64
+  %p3 = apply %hex(%v3) : $@convention(thin) (Builtin.Int64) -> ()
+  %l4 = float_literal $Builtin.FPIEEE64, 0xBFFE666666666666 // -1.9 truncates toward zero
+  %v4 = builtin "fptosi_FPIEEE64_Int64"(%l4) : $Builtin.Int64
+  %p4 = apply %hex(%v4) : $@convention(thin) (Builtin.Int64) -> ()
+  %l5 = float_literal $Builtin.FPIEEE64, 0x3FFE666666666666 // 1.9
+  %v5 = builtin "fptosi_FPIEEE64_Int64"(%l5) : $Builtin.Int64
+  %p5 = apply %hex(%v5) : $@convention(thin) (Builtin.Int64) -> ()
+  %l6 = float_literal $Builtin.FPIEEE64, 0xC1E0000000000000 // -2^31 -> Int32 minimum
+  %v6 = builtin "fptosi_FPIEEE64_Int32"(%l6) : $Builtin.Int32
+  %w6 = builtin "sext_Int32_Int64"(%v6) : $Builtin.Int64
+  %p6 = apply %hex(%w6) : $@convention(thin) (Builtin.Int64) -> ()
+  %l7 = float_literal $Builtin.FPIEEE64, 0x41DFFFFFFFC00000 // 2^31-1
+  %v7 = builtin "fptosi_FPIEEE64_Int32"(%l7) : $Builtin.Int32
+  %w7 = builtin "sext_Int32_Int64"(%v7) : $Builtin.Int64
+  %p7 = apply %hex(%w7) : $@convention(thin) (Builtin.Int64) -> ()
+  %l8 = float_literal $Builtin.FPIEEE64, 0xC060000000000000 // -128 -> Int8 minimum
+  %v8 = builtin "fptosi_FPIEEE64_Int8"(%l8) : $Builtin.Int8
+  %w8 = builtin "sext_Int8_Int64"(%v8) : $Builtin.Int64
+  %p8 = apply %hex(%w8) : $@convention(thin) (Builtin.Int64) -> ()
+  %l9 = float_literal $Builtin.FPIEEE32, 0xDF000000 // Float -2^63 -> Int64 minimum
+  %v9 = builtin "fptosi_FPIEEE32_Int64"(%l9) : $Builtin.Int64
+  %p9 = apply %hex(%v9) : $@convention(thin) (Builtin.Int64) -> ()
+  %l10 = float_literal $Builtin.FPIEEE32, 0x5EFFFFFF // Float 2^63-2^39 (largest below 2^63)
+  %v10 = builtin "fptosi_FPIEEE32_Int64"(%l10) : $Builtin.Int64
+  %p10 = apply %hex(%v10) : $@convention(thin) (Builtin.Int64) -> ()
+  %l11 = float_literal $Builtin.FPIEEE32, 0xCF000000 // Float -2^31 -> Int32 minimum
+  %v11 = builtin "fptosi_FPIEEE32_Int32"(%l11) : $Builtin.Int32
+  %w11 = builtin "sext_Int32_Int64"(%v11) : $Builtin.Int64
+  %p11 = apply %hex(%w11) : $@convention(thin) (Builtin.Int64) -> ()
+  %l12 = float_literal $Builtin.FPIEEE32, 0x4EFFFFFF // Float 2^31-128
+  %v12 = builtin "fptosi_FPIEEE32_Int32"(%l12) : $Builtin.Int32
+  %w12 = builtin "sext_Int32_Int64"(%v12) : $Builtin.Int64
+  %p12 = apply %hex(%w12) : $@convention(thin) (Builtin.Int64) -> ()
+  %l13 = float_literal $Builtin.FPIEEE64, 0x0000000000000000 // fptoui 0.0
+  %v13 = builtin "fptoui_FPIEEE64_Int64"(%l13) : $Builtin.Int64
+  %p13 = apply %hex(%v13) : $@convention(thin) (Builtin.Int64) -> ()
+  %l14 = float_literal $Builtin.FPIEEE64, 0x8000000000000000 // fptoui -0.0
+  %v14 = builtin "fptoui_FPIEEE64_Int64"(%l14) : $Builtin.Int64
+  %p14 = apply %hex(%v14) : $@convention(thin) (Builtin.Int64) -> ()
+  %l15 = float_literal $Builtin.FPIEEE64, 0xBFECCCCCCCCCCCCD // fptoui -0.9 truncates to 0
+  %v15 = builtin "fptoui_FPIEEE64_Int64"(%l15) : $Builtin.Int64
+  %p15 = apply %hex(%v15) : $@convention(thin) (Builtin.Int64) -> ()
+  %l16 = float_literal $Builtin.FPIEEE64, 0x43EFFFFFFFFFFFFF // 2^64-2048 (largest below 2^64)
+  %v16 = builtin "fptoui_FPIEEE64_Int64"(%l16) : $Builtin.Int64
+  %p16 = apply %hex(%v16) : $@convention(thin) (Builtin.Int64) -> ()
+  %l17 = float_literal $Builtin.FPIEEE64, 0x43E0000000000000 // 2^63
+  %v17 = builtin "fptoui_FPIEEE64_Int64"(%l17) : $Builtin.Int64
+  %p17 = apply %hex(%v17) : $@convention(thin) (Builtin.Int64) -> ()
+  %l18 = float_literal $Builtin.FPIEEE64, 0x0000000000000000 // fptoui 0.0 -> UInt32
+  %v18 = builtin "fptoui_FPIEEE64_Int32"(%l18) : $Builtin.Int32
+  %w18 = builtin "zext_Int32_Int64"(%v18) : $Builtin.Int64
+  %p18 = apply %hex(%w18) : $@convention(thin) (Builtin.Int64) -> ()
+  %l19 = float_literal $Builtin.FPIEEE64, 0x8000000000000000 // fptoui -0.0 -> UInt32
+  %v19 = builtin "fptoui_FPIEEE64_Int32"(%l19) : $Builtin.Int32
+  %w19 = builtin "zext_Int32_Int64"(%v19) : $Builtin.Int64
+  %p19 = apply %hex(%w19) : $@convention(thin) (Builtin.Int64) -> ()
+  %l20 = float_literal $Builtin.FPIEEE64, 0x41EFFFFFFFE00000 // 2^32-1
+  %v20 = builtin "fptoui_FPIEEE64_Int32"(%l20) : $Builtin.Int32
+  %w20 = builtin "zext_Int32_Int64"(%v20) : $Builtin.Int64
+  %p20 = apply %hex(%w20) : $@convention(thin) (Builtin.Int64) -> ()
+  %l21 = float_literal $Builtin.FPIEEE64, 0x0000000000000000 // fptoui 0.0 -> UInt8
+  %v21 = builtin "fptoui_FPIEEE64_Int8"(%l21) : $Builtin.Int8
+  %w21 = builtin "zext_Int8_Int64"(%v21) : $Builtin.Int64
+  %p21 = apply %hex(%w21) : $@convention(thin) (Builtin.Int64) -> ()
+  %l22 = float_literal $Builtin.FPIEEE64, 0x406FE00000000000 // 255.0 -> UInt8
+  %v22 = builtin "fptoui_FPIEEE64_Int8"(%l22) : $Builtin.Int8
+  %w22 = builtin "zext_Int8_Int64"(%v22) : $Builtin.Int64
+  %p22 = apply %hex(%w22) : $@convention(thin) (Builtin.Int64) -> ()
+  %l23 = float_literal $Builtin.FPIEEE32, 0x00000000 // Float 0.0 -> UInt64
+  %v23 = builtin "fptoui_FPIEEE32_Int64"(%l23) : $Builtin.Int64
+  %p23 = apply %hex(%v23) : $@convention(thin) (Builtin.Int64) -> ()
+  %l24 = float_literal $Builtin.FPIEEE32, 0x80000000 // Float -0.0 -> UInt64
+  %v24 = builtin "fptoui_FPIEEE32_Int64"(%l24) : $Builtin.Int64
+  %p24 = apply %hex(%v24) : $@convention(thin) (Builtin.Int64) -> ()
+  %l25 = float_literal $Builtin.FPIEEE32, 0x5F7FFFFF // Float 2^64-2^40
+  %v25 = builtin "fptoui_FPIEEE32_Int64"(%l25) : $Builtin.Int64
+  %p25 = apply %hex(%v25) : $@convention(thin) (Builtin.Int64) -> ()
+  %l26 = float_literal $Builtin.FPIEEE32, 0x00000000 // Float 0.0 -> UInt32
+  %v26 = builtin "fptoui_FPIEEE32_Int32"(%l26) : $Builtin.Int32
+  %w26 = builtin "zext_Int32_Int64"(%v26) : $Builtin.Int64
+  %p26 = apply %hex(%w26) : $@convention(thin) (Builtin.Int64) -> ()
+  %l27 = float_literal $Builtin.FPIEEE32, 0x4F7FFFFF // Float 2^32-256
+  %v27 = builtin "fptoui_FPIEEE32_Int32"(%l27) : $Builtin.Int32
+  %w27 = builtin "zext_Int32_Int64"(%v27) : $Builtin.Int64
+  %p27 = apply %hex(%w27) : $@convention(thin) (Builtin.Int64) -> ()
+  %z = integer_literal $Builtin.Int32, 0
+  %r = struct $Int32 (%z)
+  return %r
+}

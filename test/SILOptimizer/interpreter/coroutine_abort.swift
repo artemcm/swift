@@ -1,6 +1,7 @@
 // RUN: %empty-directory(%t)
-// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M > %t/out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M > %t/out 2> %t/err
 // RUN: %FileCheck %s < %t/out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/err
 
 // An error thrown inside a `_modify` access makes the caller abort the
 // accessor's coroutine (`abort_apply`), which resumes at its unwind block,
@@ -35,5 +36,7 @@ do { try bump(&counter[0]) } catch { _ = putchar(69) }
 _ = putchar(Int32(48 + counter.value))
 _ = putchar(10)
 
-// CHECK:      MRDMDE3
-// CHECK-NEXT: exit status: 0
+// CHECK:      {{^}}MRDMDE3{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT:  {{.}}
+// QUIET-NOT:  {{.}}

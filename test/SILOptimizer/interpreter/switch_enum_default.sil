@@ -12,7 +12,8 @@ enum E {
   case b(Builtin.Int32)
 }
 
-// CHECK: sil-interpreter: main returned 42
+// CHECK: {{^}}sil-interpreter: main returned 42{{$}}
+// CHECK-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 42

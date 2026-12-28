@@ -52,69 +52,69 @@
 // stops the run too; a case with a copyable payload runs no deinit.
 // (cxx_values.test has the C++ types.)
 
-// ESCAPING:      exit status: 1
+// ESCAPING:      {{^}}exit status: 1{{$}}
 // ESCAPING-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
 // ESCAPING-NEXT: {{^}}  %3 = partial_apply [callee_guaranteed] %2(%1){{.*$}}
 
-// ONCE:      exit status: 1
+// ONCE:      {{^}}exit status: 1{{$}}
 // ONCE-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
 // ONCE-NEXT: {{^}}  destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> (){{$}}
 
-// ONCE-CALLED:      exit status: 1
+// ONCE-CALLED:      {{^}}exit status: 1{{$}}
 // ONCE-CALLED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // ONCE-CALLED-NEXT: {{^}}  destroy_addr %6{{$}}
 
 // The context takes the `@in` capture's value, so the caller may store a
 // new value where it was: the call gives the captured 1, and the memory
 // holds the new 2.
-// REINIT: exit status: 12
+// REINIT: {{^}}exit status: 12{{$}}
 
 // A call through a borrowed copy of the closure takes the capture for every
 // copy, so destroying the closure itself runs on.
-// BORROW-CALL:      exit status: 1
+// BORROW-CALL:      {{^}}exit status: 1{{$}}
 // BORROW-CALL-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // BORROW-CALL-NEXT: {{^}}  destroy_addr %4{{$}}
 
 // An uncalled closure inside another value stops where that is destroyed.
-// IN-TUPLE:      exit status: 1
+// IN-TUPLE:      {{^}}exit status: 1{{$}}
 // IN-TUPLE-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
 // IN-TUPLE-NEXT: {{^}}  destroy_value %6 : $(@noescape @callable(once) @callee_guaranteed () -> @out S, Builtin.Int32){{$}}
 
 // A closure that owns an uncalled closure stops where it is destroyed
 // uncalled, and runs on where its call passes the inner closure's capture
 // on, so the run stops where that is destroyed.
-// NESTED-UNCALLED:      exit status: 1
+// NESTED-UNCALLED:      {{^}}exit status: 1{{$}}
 // NESTED-UNCALLED-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
 // NESTED-UNCALLED-NEXT: {{^}}  destroy_value %7 : $@noescape @callable(once) @callee_guaranteed () -> @out S{{$}}
-// NESTED-CALLED:      exit status: 1
+// NESTED-CALLED:      {{^}}exit status: 1{{$}}
 // NESTED-CALLED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // NESTED-CALLED-NEXT: {{^}}  destroy_addr %8{{$}}
 
-// HOLDER:      exit status: 1
+// HOLDER:      {{^}}exit status: 1{{$}}
 // HOLDER-NEXT: error: cannot interpret program: releasing a closure that owns Holder runs the deinit of S, which the interpreter does not run yet
 
-// PLAIN: exit status: 7
+// PLAIN: {{^}}exit status: 7{{$}}
 
-// BORROWED:      exit status: 1
+// BORROWED:      {{^}}exit status: 1{{$}}
 // BORROWED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // BORROWED-NEXT: {{^}}  destroy_value %1{{$}}
 
-// ALIASABLE:      exit status: 1
+// ALIASABLE:      {{^}}exit status: 1{{$}}
 // ALIASABLE-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // ALIASABLE-NEXT: {{^}}  destroy_addr %2{{$}}
 
-// ONCE-CLOSURE: exit status: 7
+// ONCE-CLOSURE: {{^}}exit status: 7{{$}}
 // QUIET-NOT: {{.}}
 
-// RESILIENT:      exit status: 1
+// RESILIENT:      {{^}}exit status: 1{{$}}
 // RESILIENT-NEXT: error: cannot interpret program: the deinits that destroying R runs are not known
 
-// CASE-INDEX:      exit status: 1
+// CASE-INDEX:      {{^}}exit status: 1{{$}}
 // CASE-INDEX-NEXT: error: cannot interpret program: the deinits that destroying E runs are not known
 
-// COPYABLE-PAYLOAD: exit status: 7
+// COPYABLE-PAYLOAD: {{^}}exit status: 7{{$}}
 
-// NO-PAYLOAD:      exit status: 1
+// NO-PAYLOAD:      {{^}}exit status: 1{{$}}
 // NO-PAYLOAD-NEXT: error: cannot interpret program: the deinits that destroying Optional<P> runs are not known
 
 //--- escaping.sil

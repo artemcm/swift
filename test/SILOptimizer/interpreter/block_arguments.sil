@@ -9,7 +9,8 @@
 // A cond_br passes no arguments, so a run stops at one whose destination
 // takes some, which only unverified SIL has.
 
-// SWAP:    sil-interpreter: main returned 21
+// SWAP: {{^}}sil-interpreter: main returned 21{{$}}
+// SWAP-NOT: {{.}}
 // COND-BR: error: cannot interpret program: cond_br to a block with arguments
 
 //--- swap.sil

@@ -7,7 +7,8 @@
 // results included, so Word arithmetic on them overflows at 32 bits.
 
 // CHECK: error: interpreted program trapped: arithmetic overflow
-// WIDE: sil-interpreter: main returned 0
+// WIDE: {{^}}sil-interpreter: main returned 0{{$}}
+// WIDE-NOT: {{.}}
 
 sil_stage canonical
 import Builtin

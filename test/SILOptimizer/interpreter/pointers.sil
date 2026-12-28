@@ -34,7 +34,8 @@ struct S {
 // Through [strict] the program writes 9 over 5, and reads 9 through the
 // first address; through [invariant] it reads field b, 20, through a
 // pointer that went through a word and back: 9 * 100 + 20.
-// ROUND-TRIP: sil-interpreter: main returned 920
+// ROUND-TRIP: {{^}}sil-interpreter: main returned 920{{$}}
+// ROUND-TRIP-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = alloc_stack $Int32
@@ -93,7 +94,8 @@ bb0:
 }
 
 // Each access asks the addressor: it reads 3, writes 40, and reads 40.
-// ADDRESSOR: sil-interpreter: main returned 43
+// ADDRESSOR: {{^}}sil-interpreter: main returned 43{{$}}
+// ADDRESSOR-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
@@ -128,7 +130,8 @@ bb0(%0 : $*T):
   return %1
 }
 
-// GENERIC: sil-interpreter: main returned 6
+// GENERIC: {{^}}sil-interpreter: main returned 6{{$}}
+// GENERIC-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = alloc_stack $Int32
@@ -159,7 +162,8 @@ bb0(%0 : $*T, %1 : $Builtin.RawPointer):
   return %4
 }
 
-// GENERIC-METATYPE: sil-interpreter: main returned 7
+// GENERIC-METATYPE: {{^}}sil-interpreter: main returned 7{{$}}
+// GENERIC-METATYPE-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = alloc_stack $@thick Int32.Type

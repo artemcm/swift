@@ -39,7 +39,8 @@ sil_global @pair : $Pair = {
 }
 
 // 2.5 * 1000 + 12
-// VALUES: sil-interpreter: main returned 2512
+// VALUES: {{^}}sil-interpreter: main returned 2512{{$}}
+// VALUES-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = global_addr @pair : $*Pair
@@ -123,7 +124,8 @@ sil_global @all : $Int32 = {
 }
 
 // none 1 + some 40 + payload 2 + selected 100 + all 1000
-// ENUMS: sil-interpreter: main returned 1143
+// ENUMS: {{^}}sil-interpreter: main returned 1143{{$}}
+// ENUMS-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = global_addr @none : $*Optional<Int32>
@@ -181,7 +183,8 @@ sil_global @element : $Int32 = {
 }
 
 // field 4 * 100 + element 20
-// PROJECTIONS: sil-interpreter: main returned 420
+// PROJECTIONS: {{^}}sil-interpreter: main returned 420{{$}}
+// PROJECTIONS-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = global_addr @field : $*Int32
@@ -232,7 +235,8 @@ sil_global @unchecked : $Int32 = {
 }
 
 // thin 7 + thick 7 * 10 + dependent 30 * 100 + unchecked 4 * 10000
-// FORWARDING: sil-interpreter: main returned 43077
+// FORWARDING: {{^}}sil-interpreter: main returned 43077{{$}}
+// FORWARDING-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = global_addr @thin : $*@convention(thin) () -> Int32

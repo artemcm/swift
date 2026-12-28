@@ -6,8 +6,8 @@
 // RUN: %FileCheck %s --check-prefix=TRAP-OUT -DTRAP_STATUS=%trap-status < %t/trap.out
 // RUN: %FileCheck %s --check-prefix=TRAP-ERR < %t/trap.err
 
-// swift-frontend -interpret-sil runs a Swift program by interpreting its SIL:
-// the module after the mandatory pipeline, before ownership lowering. stdout
+// swift-frontend -interpret-sil runs a Swift program by interpreting its SIL, that
+// is, the module after the mandatory pipeline, before ownership lowering. stdout
 // carries only the program's output; the frontend's exit status is the
 // program's. This program stays inside what the interpreter covers so far:
 // Int32 arithmetic, recursion, calls, and putchar.
@@ -43,17 +43,18 @@ printLine(double(big()))
 #endif
 printLine(42)
 
-// RUN-OUT:      6765
-// RUN-OUT-NEXT: 5050
-// RUN-OUT-NEXT: 42
-// RUN-OUT-NEXT: exit status: 0
+// RUN-OUT:      {{^}}6765{{$}}
+// RUN-OUT-NEXT: {{^}}5050{{$}}
+// RUN-OUT-NEXT: {{^}}42{{$}}
+// RUN-OUT-NEXT: {{^}}exit status: 0{{$}}
+// RUN-OUT-NOT: {{.}}
 // RUN-OUT-NOT:  sil-interpreter
 // QUIET-NOT:    {{.}}
 
 // The trap stops the program before 42: the output so far, then status 133.
-// TRAP-OUT:      6765
-// TRAP-OUT-NEXT: 5050
-// TRAP-OUT-NEXT: exit status: [[TRAP_STATUS]]
-// TRAP-ERR:      interpret_sil.swift:[[@LINE-20]]:{{[0-9]+}}: error: interpreted program trapped: arithmetic overflow
-// TRAP-ERR:      interpret_sil.swift:[[@LINE-21]]:{{[0-9]+}}: note: in 'double'
-// TRAP-ERR:      interpret_sil.swift:[[@LINE-17]]:{{[0-9]+}}: note: in @main
+// TRAP-OUT:      {{^}}6765{{$}}
+// TRAP-OUT-NEXT: {{^}}5050{{$}}
+// TRAP-OUT-NEXT: {{^}}exit status: [[TRAP_STATUS]]{{$}}
+// TRAP-ERR:      interpret_sil.swift:[[@LINE-21]]:{{[0-9]+}}: error: interpreted program trapped: arithmetic overflow
+// TRAP-ERR:      interpret_sil.swift:[[@LINE-22]]:{{[0-9]+}}: note: in 'double'
+// TRAP-ERR:      interpret_sil.swift:[[@LINE-18]]:{{[0-9]+}}: note: in @main

@@ -53,9 +53,10 @@ out(twice(5, scaler.apply))
 func both(_ x: Int, _ f: (Int) -> Int) -> Int { twice(x, f) + sum(upTo: 2, f) }
 out(both(3, triple))
 
-// CHECK:      165
-// CHECK-NEXT: 30
-// CHECK-NEXT: -1
-// CHECK-NEXT: 36
-// CHECK-NEXT: exit status: 0
+// CHECK:      {{^}}165{{$}}
+// CHECK-NEXT: {{^}}30{{$}}
+// CHECK-NEXT: {{^}}-1{{$}}
+// CHECK-NEXT: {{^}}36{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}

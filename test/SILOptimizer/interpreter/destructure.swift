@@ -59,9 +59,10 @@ func run(_ flag: Bool) -> Int {
   return total + bx.value.n
 }
 
-// CHECK: 4053
-// CHECK-NEXT: 519
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}4053{{$}}
+// CHECK-NEXT: {{^}}519{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 digits(run(true))
 _ = putchar(10)

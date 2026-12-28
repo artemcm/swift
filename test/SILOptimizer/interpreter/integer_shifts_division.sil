@@ -1,0 +1,2724 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// shl, lshr and ashr at shift counts below the width (0, 1, 3, half the
+// width, width minus 1), on positive and negative values (ashr of a negative
+// value keeps the sign, lshr of one does not), and sdiv, srem, udiv and urem
+// at defined operands: negative dividends and divisors (the quotient rounds
+// toward zero, the remainder takes the dividend's sign), the minimum divided
+// by values other than -1, and unsigned division of values whose top bit is
+// set. At 8, 16, 32 and 64 bits. Each result is compared (cmp_ne) with the
+// expected value and a difference traps with a cond_fail naming the case.
+// Expected values are LangRef's definitions of the instructions, computed
+// with unbounded integers. Shifts by the width, and division by zero or
+// minimum by -1, stop the interpreter and are in integer_builtins.sil.
+
+// CHECK: sil-interpreter: main returned 0
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %c1 = integer_literal $Builtin.Int8, 1
+  %c2 = integer_literal $Builtin.Int8, 0
+  %r3 = builtin "shl_Int8"(%c1, %c2) : $Builtin.Int8
+  %c4 = integer_literal $Builtin.Int8, 1
+  %d5 = builtin "cmp_ne_Int8"(%r3, %c4) : $Builtin.Int1
+  cond_fail %d5 : $Builtin.Int1, "shl_Int8(1, 0) is 1"
+  %c6 = integer_literal $Builtin.Int8, 1
+  %c7 = integer_literal $Builtin.Int8, 0
+  %r8 = builtin "lshr_Int8"(%c6, %c7) : $Builtin.Int8
+  %c9 = integer_literal $Builtin.Int8, 1
+  %d10 = builtin "cmp_ne_Int8"(%r8, %c9) : $Builtin.Int1
+  cond_fail %d10 : $Builtin.Int1, "lshr_Int8(1, 0) is 1"
+  %c11 = integer_literal $Builtin.Int8, 1
+  %c12 = integer_literal $Builtin.Int8, 0
+  %r13 = builtin "ashr_Int8"(%c11, %c12) : $Builtin.Int8
+  %c14 = integer_literal $Builtin.Int8, 1
+  %d15 = builtin "cmp_ne_Int8"(%r13, %c14) : $Builtin.Int1
+  cond_fail %d15 : $Builtin.Int1, "ashr_Int8(1, 0) is 1"
+  %c16 = integer_literal $Builtin.Int8, 1
+  %c17 = integer_literal $Builtin.Int8, 1
+  %r18 = builtin "shl_Int8"(%c16, %c17) : $Builtin.Int8
+  %c19 = integer_literal $Builtin.Int8, 2
+  %d20 = builtin "cmp_ne_Int8"(%r18, %c19) : $Builtin.Int1
+  cond_fail %d20 : $Builtin.Int1, "shl_Int8(1, 1) is 2"
+  %c21 = integer_literal $Builtin.Int8, 1
+  %c22 = integer_literal $Builtin.Int8, 1
+  %r23 = builtin "lshr_Int8"(%c21, %c22) : $Builtin.Int8
+  %c24 = integer_literal $Builtin.Int8, 0
+  %d25 = builtin "cmp_ne_Int8"(%r23, %c24) : $Builtin.Int1
+  cond_fail %d25 : $Builtin.Int1, "lshr_Int8(1, 1) is 0"
+  %c26 = integer_literal $Builtin.Int8, 1
+  %c27 = integer_literal $Builtin.Int8, 1
+  %r28 = builtin "ashr_Int8"(%c26, %c27) : $Builtin.Int8
+  %c29 = integer_literal $Builtin.Int8, 0
+  %d30 = builtin "cmp_ne_Int8"(%r28, %c29) : $Builtin.Int1
+  cond_fail %d30 : $Builtin.Int1, "ashr_Int8(1, 1) is 0"
+  %c31 = integer_literal $Builtin.Int8, 1
+  %c32 = integer_literal $Builtin.Int8, 4
+  %r33 = builtin "shl_Int8"(%c31, %c32) : $Builtin.Int8
+  %c34 = integer_literal $Builtin.Int8, 16
+  %d35 = builtin "cmp_ne_Int8"(%r33, %c34) : $Builtin.Int1
+  cond_fail %d35 : $Builtin.Int1, "shl_Int8(1, 4) is 16"
+  %c36 = integer_literal $Builtin.Int8, 1
+  %c37 = integer_literal $Builtin.Int8, 4
+  %r38 = builtin "lshr_Int8"(%c36, %c37) : $Builtin.Int8
+  %c39 = integer_literal $Builtin.Int8, 0
+  %d40 = builtin "cmp_ne_Int8"(%r38, %c39) : $Builtin.Int1
+  cond_fail %d40 : $Builtin.Int1, "lshr_Int8(1, 4) is 0"
+  %c41 = integer_literal $Builtin.Int8, 1
+  %c42 = integer_literal $Builtin.Int8, 4
+  %r43 = builtin "ashr_Int8"(%c41, %c42) : $Builtin.Int8
+  %c44 = integer_literal $Builtin.Int8, 0
+  %d45 = builtin "cmp_ne_Int8"(%r43, %c44) : $Builtin.Int1
+  cond_fail %d45 : $Builtin.Int1, "ashr_Int8(1, 4) is 0"
+  %c46 = integer_literal $Builtin.Int8, 1
+  %c47 = integer_literal $Builtin.Int8, 7
+  %r48 = builtin "shl_Int8"(%c46, %c47) : $Builtin.Int8
+  %c49 = integer_literal $Builtin.Int8, -128
+  %d50 = builtin "cmp_ne_Int8"(%r48, %c49) : $Builtin.Int1
+  cond_fail %d50 : $Builtin.Int1, "shl_Int8(1, 7) is -128"
+  %c51 = integer_literal $Builtin.Int8, 1
+  %c52 = integer_literal $Builtin.Int8, 7
+  %r53 = builtin "lshr_Int8"(%c51, %c52) : $Builtin.Int8
+  %c54 = integer_literal $Builtin.Int8, 0
+  %d55 = builtin "cmp_ne_Int8"(%r53, %c54) : $Builtin.Int1
+  cond_fail %d55 : $Builtin.Int1, "lshr_Int8(1, 7) is 0"
+  %c56 = integer_literal $Builtin.Int8, 1
+  %c57 = integer_literal $Builtin.Int8, 7
+  %r58 = builtin "ashr_Int8"(%c56, %c57) : $Builtin.Int8
+  %c59 = integer_literal $Builtin.Int8, 0
+  %d60 = builtin "cmp_ne_Int8"(%r58, %c59) : $Builtin.Int1
+  cond_fail %d60 : $Builtin.Int1, "ashr_Int8(1, 7) is 0"
+  %c61 = integer_literal $Builtin.Int8, -1
+  %c62 = integer_literal $Builtin.Int8, 0
+  %r63 = builtin "shl_Int8"(%c61, %c62) : $Builtin.Int8
+  %c64 = integer_literal $Builtin.Int8, -1
+  %d65 = builtin "cmp_ne_Int8"(%r63, %c64) : $Builtin.Int1
+  cond_fail %d65 : $Builtin.Int1, "shl_Int8(-1, 0) is -1"
+  %c66 = integer_literal $Builtin.Int8, -1
+  %c67 = integer_literal $Builtin.Int8, 0
+  %r68 = builtin "lshr_Int8"(%c66, %c67) : $Builtin.Int8
+  %c69 = integer_literal $Builtin.Int8, -1
+  %d70 = builtin "cmp_ne_Int8"(%r68, %c69) : $Builtin.Int1
+  cond_fail %d70 : $Builtin.Int1, "lshr_Int8(-1, 0) is -1"
+  %c71 = integer_literal $Builtin.Int8, -1
+  %c72 = integer_literal $Builtin.Int8, 0
+  %r73 = builtin "ashr_Int8"(%c71, %c72) : $Builtin.Int8
+  %c74 = integer_literal $Builtin.Int8, -1
+  %d75 = builtin "cmp_ne_Int8"(%r73, %c74) : $Builtin.Int1
+  cond_fail %d75 : $Builtin.Int1, "ashr_Int8(-1, 0) is -1"
+  %c76 = integer_literal $Builtin.Int8, -1
+  %c77 = integer_literal $Builtin.Int8, 1
+  %r78 = builtin "shl_Int8"(%c76, %c77) : $Builtin.Int8
+  %c79 = integer_literal $Builtin.Int8, -2
+  %d80 = builtin "cmp_ne_Int8"(%r78, %c79) : $Builtin.Int1
+  cond_fail %d80 : $Builtin.Int1, "shl_Int8(-1, 1) is -2"
+  %c81 = integer_literal $Builtin.Int8, -1
+  %c82 = integer_literal $Builtin.Int8, 1
+  %r83 = builtin "lshr_Int8"(%c81, %c82) : $Builtin.Int8
+  %c84 = integer_literal $Builtin.Int8, 127
+  %d85 = builtin "cmp_ne_Int8"(%r83, %c84) : $Builtin.Int1
+  cond_fail %d85 : $Builtin.Int1, "lshr_Int8(-1, 1) is 127"
+  %c86 = integer_literal $Builtin.Int8, -1
+  %c87 = integer_literal $Builtin.Int8, 1
+  %r88 = builtin "ashr_Int8"(%c86, %c87) : $Builtin.Int8
+  %c89 = integer_literal $Builtin.Int8, -1
+  %d90 = builtin "cmp_ne_Int8"(%r88, %c89) : $Builtin.Int1
+  cond_fail %d90 : $Builtin.Int1, "ashr_Int8(-1, 1) is -1"
+  %c91 = integer_literal $Builtin.Int8, -1
+  %c92 = integer_literal $Builtin.Int8, 4
+  %r93 = builtin "shl_Int8"(%c91, %c92) : $Builtin.Int8
+  %c94 = integer_literal $Builtin.Int8, -16
+  %d95 = builtin "cmp_ne_Int8"(%r93, %c94) : $Builtin.Int1
+  cond_fail %d95 : $Builtin.Int1, "shl_Int8(-1, 4) is -16"
+  %c96 = integer_literal $Builtin.Int8, -1
+  %c97 = integer_literal $Builtin.Int8, 4
+  %r98 = builtin "lshr_Int8"(%c96, %c97) : $Builtin.Int8
+  %c99 = integer_literal $Builtin.Int8, 15
+  %d100 = builtin "cmp_ne_Int8"(%r98, %c99) : $Builtin.Int1
+  cond_fail %d100 : $Builtin.Int1, "lshr_Int8(-1, 4) is 15"
+  %c101 = integer_literal $Builtin.Int8, -1
+  %c102 = integer_literal $Builtin.Int8, 4
+  %r103 = builtin "ashr_Int8"(%c101, %c102) : $Builtin.Int8
+  %c104 = integer_literal $Builtin.Int8, -1
+  %d105 = builtin "cmp_ne_Int8"(%r103, %c104) : $Builtin.Int1
+  cond_fail %d105 : $Builtin.Int1, "ashr_Int8(-1, 4) is -1"
+  %c106 = integer_literal $Builtin.Int8, -1
+  %c107 = integer_literal $Builtin.Int8, 7
+  %r108 = builtin "shl_Int8"(%c106, %c107) : $Builtin.Int8
+  %c109 = integer_literal $Builtin.Int8, -128
+  %d110 = builtin "cmp_ne_Int8"(%r108, %c109) : $Builtin.Int1
+  cond_fail %d110 : $Builtin.Int1, "shl_Int8(-1, 7) is -128"
+  %c111 = integer_literal $Builtin.Int8, -1
+  %c112 = integer_literal $Builtin.Int8, 7
+  %r113 = builtin "lshr_Int8"(%c111, %c112) : $Builtin.Int8
+  %c114 = integer_literal $Builtin.Int8, 1
+  %d115 = builtin "cmp_ne_Int8"(%r113, %c114) : $Builtin.Int1
+  cond_fail %d115 : $Builtin.Int1, "lshr_Int8(-1, 7) is 1"
+  %c116 = integer_literal $Builtin.Int8, -1
+  %c117 = integer_literal $Builtin.Int8, 7
+  %r118 = builtin "ashr_Int8"(%c116, %c117) : $Builtin.Int8
+  %c119 = integer_literal $Builtin.Int8, -1
+  %d120 = builtin "cmp_ne_Int8"(%r118, %c119) : $Builtin.Int1
+  cond_fail %d120 : $Builtin.Int1, "ashr_Int8(-1, 7) is -1"
+  %c121 = integer_literal $Builtin.Int8, -128
+  %c122 = integer_literal $Builtin.Int8, 0
+  %r123 = builtin "shl_Int8"(%c121, %c122) : $Builtin.Int8
+  %c124 = integer_literal $Builtin.Int8, -128
+  %d125 = builtin "cmp_ne_Int8"(%r123, %c124) : $Builtin.Int1
+  cond_fail %d125 : $Builtin.Int1, "shl_Int8(-128, 0) is -128"
+  %c126 = integer_literal $Builtin.Int8, -128
+  %c127 = integer_literal $Builtin.Int8, 0
+  %r128 = builtin "lshr_Int8"(%c126, %c127) : $Builtin.Int8
+  %c129 = integer_literal $Builtin.Int8, -128
+  %d130 = builtin "cmp_ne_Int8"(%r128, %c129) : $Builtin.Int1
+  cond_fail %d130 : $Builtin.Int1, "lshr_Int8(-128, 0) is -128"
+  %c131 = integer_literal $Builtin.Int8, -128
+  %c132 = integer_literal $Builtin.Int8, 0
+  %r133 = builtin "ashr_Int8"(%c131, %c132) : $Builtin.Int8
+  %c134 = integer_literal $Builtin.Int8, -128
+  %d135 = builtin "cmp_ne_Int8"(%r133, %c134) : $Builtin.Int1
+  cond_fail %d135 : $Builtin.Int1, "ashr_Int8(-128, 0) is -128"
+  %c136 = integer_literal $Builtin.Int8, -128
+  %c137 = integer_literal $Builtin.Int8, 1
+  %r138 = builtin "shl_Int8"(%c136, %c137) : $Builtin.Int8
+  %c139 = integer_literal $Builtin.Int8, 0
+  %d140 = builtin "cmp_ne_Int8"(%r138, %c139) : $Builtin.Int1
+  cond_fail %d140 : $Builtin.Int1, "shl_Int8(-128, 1) is 0"
+  %c141 = integer_literal $Builtin.Int8, -128
+  %c142 = integer_literal $Builtin.Int8, 1
+  %r143 = builtin "lshr_Int8"(%c141, %c142) : $Builtin.Int8
+  %c144 = integer_literal $Builtin.Int8, 64
+  %d145 = builtin "cmp_ne_Int8"(%r143, %c144) : $Builtin.Int1
+  cond_fail %d145 : $Builtin.Int1, "lshr_Int8(-128, 1) is 64"
+  %c146 = integer_literal $Builtin.Int8, -128
+  %c147 = integer_literal $Builtin.Int8, 1
+  %r148 = builtin "ashr_Int8"(%c146, %c147) : $Builtin.Int8
+  %c149 = integer_literal $Builtin.Int8, -64
+  %d150 = builtin "cmp_ne_Int8"(%r148, %c149) : $Builtin.Int1
+  cond_fail %d150 : $Builtin.Int1, "ashr_Int8(-128, 1) is -64"
+  %c151 = integer_literal $Builtin.Int8, -128
+  %c152 = integer_literal $Builtin.Int8, 4
+  %r153 = builtin "shl_Int8"(%c151, %c152) : $Builtin.Int8
+  %c154 = integer_literal $Builtin.Int8, 0
+  %d155 = builtin "cmp_ne_Int8"(%r153, %c154) : $Builtin.Int1
+  cond_fail %d155 : $Builtin.Int1, "shl_Int8(-128, 4) is 0"
+  %c156 = integer_literal $Builtin.Int8, -128
+  %c157 = integer_literal $Builtin.Int8, 4
+  %r158 = builtin "lshr_Int8"(%c156, %c157) : $Builtin.Int8
+  %c159 = integer_literal $Builtin.Int8, 8
+  %d160 = builtin "cmp_ne_Int8"(%r158, %c159) : $Builtin.Int1
+  cond_fail %d160 : $Builtin.Int1, "lshr_Int8(-128, 4) is 8"
+  %c161 = integer_literal $Builtin.Int8, -128
+  %c162 = integer_literal $Builtin.Int8, 4
+  %r163 = builtin "ashr_Int8"(%c161, %c162) : $Builtin.Int8
+  %c164 = integer_literal $Builtin.Int8, -8
+  %d165 = builtin "cmp_ne_Int8"(%r163, %c164) : $Builtin.Int1
+  cond_fail %d165 : $Builtin.Int1, "ashr_Int8(-128, 4) is -8"
+  %c166 = integer_literal $Builtin.Int8, -128
+  %c167 = integer_literal $Builtin.Int8, 7
+  %r168 = builtin "shl_Int8"(%c166, %c167) : $Builtin.Int8
+  %c169 = integer_literal $Builtin.Int8, 0
+  %d170 = builtin "cmp_ne_Int8"(%r168, %c169) : $Builtin.Int1
+  cond_fail %d170 : $Builtin.Int1, "shl_Int8(-128, 7) is 0"
+  %c171 = integer_literal $Builtin.Int8, -128
+  %c172 = integer_literal $Builtin.Int8, 7
+  %r173 = builtin "lshr_Int8"(%c171, %c172) : $Builtin.Int8
+  %c174 = integer_literal $Builtin.Int8, 1
+  %d175 = builtin "cmp_ne_Int8"(%r173, %c174) : $Builtin.Int1
+  cond_fail %d175 : $Builtin.Int1, "lshr_Int8(-128, 7) is 1"
+  %c176 = integer_literal $Builtin.Int8, -128
+  %c177 = integer_literal $Builtin.Int8, 7
+  %r178 = builtin "ashr_Int8"(%c176, %c177) : $Builtin.Int8
+  %c179 = integer_literal $Builtin.Int8, -1
+  %d180 = builtin "cmp_ne_Int8"(%r178, %c179) : $Builtin.Int1
+  cond_fail %d180 : $Builtin.Int1, "ashr_Int8(-128, 7) is -1"
+  %c181 = integer_literal $Builtin.Int8, -91
+  %c182 = integer_literal $Builtin.Int8, 0
+  %r183 = builtin "shl_Int8"(%c181, %c182) : $Builtin.Int8
+  %c184 = integer_literal $Builtin.Int8, -91
+  %d185 = builtin "cmp_ne_Int8"(%r183, %c184) : $Builtin.Int1
+  cond_fail %d185 : $Builtin.Int1, "shl_Int8(-91, 0) is -91"
+  %c186 = integer_literal $Builtin.Int8, -91
+  %c187 = integer_literal $Builtin.Int8, 0
+  %r188 = builtin "lshr_Int8"(%c186, %c187) : $Builtin.Int8
+  %c189 = integer_literal $Builtin.Int8, -91
+  %d190 = builtin "cmp_ne_Int8"(%r188, %c189) : $Builtin.Int1
+  cond_fail %d190 : $Builtin.Int1, "lshr_Int8(-91, 0) is -91"
+  %c191 = integer_literal $Builtin.Int8, -91
+  %c192 = integer_literal $Builtin.Int8, 0
+  %r193 = builtin "ashr_Int8"(%c191, %c192) : $Builtin.Int8
+  %c194 = integer_literal $Builtin.Int8, -91
+  %d195 = builtin "cmp_ne_Int8"(%r193, %c194) : $Builtin.Int1
+  cond_fail %d195 : $Builtin.Int1, "ashr_Int8(-91, 0) is -91"
+  %c196 = integer_literal $Builtin.Int8, -91
+  %c197 = integer_literal $Builtin.Int8, 1
+  %r198 = builtin "shl_Int8"(%c196, %c197) : $Builtin.Int8
+  %c199 = integer_literal $Builtin.Int8, 74
+  %d200 = builtin "cmp_ne_Int8"(%r198, %c199) : $Builtin.Int1
+  cond_fail %d200 : $Builtin.Int1, "shl_Int8(-91, 1) is 74"
+  %c201 = integer_literal $Builtin.Int8, -91
+  %c202 = integer_literal $Builtin.Int8, 1
+  %r203 = builtin "lshr_Int8"(%c201, %c202) : $Builtin.Int8
+  %c204 = integer_literal $Builtin.Int8, 82
+  %d205 = builtin "cmp_ne_Int8"(%r203, %c204) : $Builtin.Int1
+  cond_fail %d205 : $Builtin.Int1, "lshr_Int8(-91, 1) is 82"
+  %c206 = integer_literal $Builtin.Int8, -91
+  %c207 = integer_literal $Builtin.Int8, 1
+  %r208 = builtin "ashr_Int8"(%c206, %c207) : $Builtin.Int8
+  %c209 = integer_literal $Builtin.Int8, -46
+  %d210 = builtin "cmp_ne_Int8"(%r208, %c209) : $Builtin.Int1
+  cond_fail %d210 : $Builtin.Int1, "ashr_Int8(-91, 1) is -46"
+  %c211 = integer_literal $Builtin.Int8, -91
+  %c212 = integer_literal $Builtin.Int8, 4
+  %r213 = builtin "shl_Int8"(%c211, %c212) : $Builtin.Int8
+  %c214 = integer_literal $Builtin.Int8, 80
+  %d215 = builtin "cmp_ne_Int8"(%r213, %c214) : $Builtin.Int1
+  cond_fail %d215 : $Builtin.Int1, "shl_Int8(-91, 4) is 80"
+  %c216 = integer_literal $Builtin.Int8, -91
+  %c217 = integer_literal $Builtin.Int8, 4
+  %r218 = builtin "lshr_Int8"(%c216, %c217) : $Builtin.Int8
+  %c219 = integer_literal $Builtin.Int8, 10
+  %d220 = builtin "cmp_ne_Int8"(%r218, %c219) : $Builtin.Int1
+  cond_fail %d220 : $Builtin.Int1, "lshr_Int8(-91, 4) is 10"
+  %c221 = integer_literal $Builtin.Int8, -91
+  %c222 = integer_literal $Builtin.Int8, 4
+  %r223 = builtin "ashr_Int8"(%c221, %c222) : $Builtin.Int8
+  %c224 = integer_literal $Builtin.Int8, -6
+  %d225 = builtin "cmp_ne_Int8"(%r223, %c224) : $Builtin.Int1
+  cond_fail %d225 : $Builtin.Int1, "ashr_Int8(-91, 4) is -6"
+  %c226 = integer_literal $Builtin.Int8, -91
+  %c227 = integer_literal $Builtin.Int8, 7
+  %r228 = builtin "shl_Int8"(%c226, %c227) : $Builtin.Int8
+  %c229 = integer_literal $Builtin.Int8, -128
+  %d230 = builtin "cmp_ne_Int8"(%r228, %c229) : $Builtin.Int1
+  cond_fail %d230 : $Builtin.Int1, "shl_Int8(-91, 7) is -128"
+  %c231 = integer_literal $Builtin.Int8, -91
+  %c232 = integer_literal $Builtin.Int8, 7
+  %r233 = builtin "lshr_Int8"(%c231, %c232) : $Builtin.Int8
+  %c234 = integer_literal $Builtin.Int8, 1
+  %d235 = builtin "cmp_ne_Int8"(%r233, %c234) : $Builtin.Int1
+  cond_fail %d235 : $Builtin.Int1, "lshr_Int8(-91, 7) is 1"
+  %c236 = integer_literal $Builtin.Int8, -91
+  %c237 = integer_literal $Builtin.Int8, 7
+  %r238 = builtin "ashr_Int8"(%c236, %c237) : $Builtin.Int8
+  %c239 = integer_literal $Builtin.Int8, -1
+  %d240 = builtin "cmp_ne_Int8"(%r238, %c239) : $Builtin.Int1
+  cond_fail %d240 : $Builtin.Int1, "ashr_Int8(-91, 7) is -1"
+  %c241 = integer_literal $Builtin.Int8, 7
+  %c242 = integer_literal $Builtin.Int8, 2
+  %r243 = builtin "sdiv_Int8"(%c241, %c242) : $Builtin.Int8
+  %c244 = integer_literal $Builtin.Int8, 3
+  %d245 = builtin "cmp_ne_Int8"(%r243, %c244) : $Builtin.Int1
+  cond_fail %d245 : $Builtin.Int1, "sdiv_Int8(7, 2) is 3"
+  %c246 = integer_literal $Builtin.Int8, 7
+  %c247 = integer_literal $Builtin.Int8, 2
+  %r248 = builtin "srem_Int8"(%c246, %c247) : $Builtin.Int8
+  %c249 = integer_literal $Builtin.Int8, 1
+  %d250 = builtin "cmp_ne_Int8"(%r248, %c249) : $Builtin.Int1
+  cond_fail %d250 : $Builtin.Int1, "srem_Int8(7, 2) is 1"
+  %c251 = integer_literal $Builtin.Int8, -7
+  %c252 = integer_literal $Builtin.Int8, 2
+  %r253 = builtin "sdiv_Int8"(%c251, %c252) : $Builtin.Int8
+  %c254 = integer_literal $Builtin.Int8, -3
+  %d255 = builtin "cmp_ne_Int8"(%r253, %c254) : $Builtin.Int1
+  cond_fail %d255 : $Builtin.Int1, "sdiv_Int8(-7, 2) is -3"
+  %c256 = integer_literal $Builtin.Int8, -7
+  %c257 = integer_literal $Builtin.Int8, 2
+  %r258 = builtin "srem_Int8"(%c256, %c257) : $Builtin.Int8
+  %c259 = integer_literal $Builtin.Int8, -1
+  %d260 = builtin "cmp_ne_Int8"(%r258, %c259) : $Builtin.Int1
+  cond_fail %d260 : $Builtin.Int1, "srem_Int8(-7, 2) is -1"
+  %c261 = integer_literal $Builtin.Int8, 7
+  %c262 = integer_literal $Builtin.Int8, -2
+  %r263 = builtin "sdiv_Int8"(%c261, %c262) : $Builtin.Int8
+  %c264 = integer_literal $Builtin.Int8, -3
+  %d265 = builtin "cmp_ne_Int8"(%r263, %c264) : $Builtin.Int1
+  cond_fail %d265 : $Builtin.Int1, "sdiv_Int8(7, -2) is -3"
+  %c266 = integer_literal $Builtin.Int8, 7
+  %c267 = integer_literal $Builtin.Int8, -2
+  %r268 = builtin "srem_Int8"(%c266, %c267) : $Builtin.Int8
+  %c269 = integer_literal $Builtin.Int8, 1
+  %d270 = builtin "cmp_ne_Int8"(%r268, %c269) : $Builtin.Int1
+  cond_fail %d270 : $Builtin.Int1, "srem_Int8(7, -2) is 1"
+  %c271 = integer_literal $Builtin.Int8, -7
+  %c272 = integer_literal $Builtin.Int8, -2
+  %r273 = builtin "sdiv_Int8"(%c271, %c272) : $Builtin.Int8
+  %c274 = integer_literal $Builtin.Int8, 3
+  %d275 = builtin "cmp_ne_Int8"(%r273, %c274) : $Builtin.Int1
+  cond_fail %d275 : $Builtin.Int1, "sdiv_Int8(-7, -2) is 3"
+  %c276 = integer_literal $Builtin.Int8, -7
+  %c277 = integer_literal $Builtin.Int8, -2
+  %r278 = builtin "srem_Int8"(%c276, %c277) : $Builtin.Int8
+  %c279 = integer_literal $Builtin.Int8, -1
+  %d280 = builtin "cmp_ne_Int8"(%r278, %c279) : $Builtin.Int1
+  cond_fail %d280 : $Builtin.Int1, "srem_Int8(-7, -2) is -1"
+  %c281 = integer_literal $Builtin.Int8, 6
+  %c282 = integer_literal $Builtin.Int8, 3
+  %r283 = builtin "sdiv_Int8"(%c281, %c282) : $Builtin.Int8
+  %c284 = integer_literal $Builtin.Int8, 2
+  %d285 = builtin "cmp_ne_Int8"(%r283, %c284) : $Builtin.Int1
+  cond_fail %d285 : $Builtin.Int1, "sdiv_Int8(6, 3) is 2"
+  %c286 = integer_literal $Builtin.Int8, 6
+  %c287 = integer_literal $Builtin.Int8, 3
+  %r288 = builtin "srem_Int8"(%c286, %c287) : $Builtin.Int8
+  %c289 = integer_literal $Builtin.Int8, 0
+  %d290 = builtin "cmp_ne_Int8"(%r288, %c289) : $Builtin.Int1
+  cond_fail %d290 : $Builtin.Int1, "srem_Int8(6, 3) is 0"
+  %c291 = integer_literal $Builtin.Int8, -6
+  %c292 = integer_literal $Builtin.Int8, 3
+  %r293 = builtin "sdiv_Int8"(%c291, %c292) : $Builtin.Int8
+  %c294 = integer_literal $Builtin.Int8, -2
+  %d295 = builtin "cmp_ne_Int8"(%r293, %c294) : $Builtin.Int1
+  cond_fail %d295 : $Builtin.Int1, "sdiv_Int8(-6, 3) is -2"
+  %c296 = integer_literal $Builtin.Int8, -6
+  %c297 = integer_literal $Builtin.Int8, 3
+  %r298 = builtin "srem_Int8"(%c296, %c297) : $Builtin.Int8
+  %c299 = integer_literal $Builtin.Int8, 0
+  %d300 = builtin "cmp_ne_Int8"(%r298, %c299) : $Builtin.Int1
+  cond_fail %d300 : $Builtin.Int1, "srem_Int8(-6, 3) is 0"
+  %c301 = integer_literal $Builtin.Int8, 0
+  %c302 = integer_literal $Builtin.Int8, -5
+  %r303 = builtin "sdiv_Int8"(%c301, %c302) : $Builtin.Int8
+  %c304 = integer_literal $Builtin.Int8, 0
+  %d305 = builtin "cmp_ne_Int8"(%r303, %c304) : $Builtin.Int1
+  cond_fail %d305 : $Builtin.Int1, "sdiv_Int8(0, -5) is 0"
+  %c306 = integer_literal $Builtin.Int8, 0
+  %c307 = integer_literal $Builtin.Int8, -5
+  %r308 = builtin "srem_Int8"(%c306, %c307) : $Builtin.Int8
+  %c309 = integer_literal $Builtin.Int8, 0
+  %d310 = builtin "cmp_ne_Int8"(%r308, %c309) : $Builtin.Int1
+  cond_fail %d310 : $Builtin.Int1, "srem_Int8(0, -5) is 0"
+  %c311 = integer_literal $Builtin.Int8, 1
+  %c312 = integer_literal $Builtin.Int8, 5
+  %r313 = builtin "sdiv_Int8"(%c311, %c312) : $Builtin.Int8
+  %c314 = integer_literal $Builtin.Int8, 0
+  %d315 = builtin "cmp_ne_Int8"(%r313, %c314) : $Builtin.Int1
+  cond_fail %d315 : $Builtin.Int1, "sdiv_Int8(1, 5) is 0"
+  %c316 = integer_literal $Builtin.Int8, 1
+  %c317 = integer_literal $Builtin.Int8, 5
+  %r318 = builtin "srem_Int8"(%c316, %c317) : $Builtin.Int8
+  %c319 = integer_literal $Builtin.Int8, 1
+  %d320 = builtin "cmp_ne_Int8"(%r318, %c319) : $Builtin.Int1
+  cond_fail %d320 : $Builtin.Int1, "srem_Int8(1, 5) is 1"
+  %c321 = integer_literal $Builtin.Int8, -1
+  %c322 = integer_literal $Builtin.Int8, 5
+  %r323 = builtin "sdiv_Int8"(%c321, %c322) : $Builtin.Int8
+  %c324 = integer_literal $Builtin.Int8, 0
+  %d325 = builtin "cmp_ne_Int8"(%r323, %c324) : $Builtin.Int1
+  cond_fail %d325 : $Builtin.Int1, "sdiv_Int8(-1, 5) is 0"
+  %c326 = integer_literal $Builtin.Int8, -1
+  %c327 = integer_literal $Builtin.Int8, 5
+  %r328 = builtin "srem_Int8"(%c326, %c327) : $Builtin.Int8
+  %c329 = integer_literal $Builtin.Int8, -1
+  %d330 = builtin "cmp_ne_Int8"(%r328, %c329) : $Builtin.Int1
+  cond_fail %d330 : $Builtin.Int1, "srem_Int8(-1, 5) is -1"
+  %c331 = integer_literal $Builtin.Int8, 5
+  %c332 = integer_literal $Builtin.Int8, -1
+  %r333 = builtin "sdiv_Int8"(%c331, %c332) : $Builtin.Int8
+  %c334 = integer_literal $Builtin.Int8, -5
+  %d335 = builtin "cmp_ne_Int8"(%r333, %c334) : $Builtin.Int1
+  cond_fail %d335 : $Builtin.Int1, "sdiv_Int8(5, -1) is -5"
+  %c336 = integer_literal $Builtin.Int8, 5
+  %c337 = integer_literal $Builtin.Int8, -1
+  %r338 = builtin "srem_Int8"(%c336, %c337) : $Builtin.Int8
+  %c339 = integer_literal $Builtin.Int8, 0
+  %d340 = builtin "cmp_ne_Int8"(%r338, %c339) : $Builtin.Int1
+  cond_fail %d340 : $Builtin.Int1, "srem_Int8(5, -1) is 0"
+  %c341 = integer_literal $Builtin.Int8, 127
+  %c342 = integer_literal $Builtin.Int8, 2
+  %r343 = builtin "sdiv_Int8"(%c341, %c342) : $Builtin.Int8
+  %c344 = integer_literal $Builtin.Int8, 63
+  %d345 = builtin "cmp_ne_Int8"(%r343, %c344) : $Builtin.Int1
+  cond_fail %d345 : $Builtin.Int1, "sdiv_Int8(127, 2) is 63"
+  %c346 = integer_literal $Builtin.Int8, 127
+  %c347 = integer_literal $Builtin.Int8, 2
+  %r348 = builtin "srem_Int8"(%c346, %c347) : $Builtin.Int8
+  %c349 = integer_literal $Builtin.Int8, 1
+  %d350 = builtin "cmp_ne_Int8"(%r348, %c349) : $Builtin.Int1
+  cond_fail %d350 : $Builtin.Int1, "srem_Int8(127, 2) is 1"
+  %c351 = integer_literal $Builtin.Int8, -128
+  %c352 = integer_literal $Builtin.Int8, 2
+  %r353 = builtin "sdiv_Int8"(%c351, %c352) : $Builtin.Int8
+  %c354 = integer_literal $Builtin.Int8, -64
+  %d355 = builtin "cmp_ne_Int8"(%r353, %c354) : $Builtin.Int1
+  cond_fail %d355 : $Builtin.Int1, "sdiv_Int8(-128, 2) is -64"
+  %c356 = integer_literal $Builtin.Int8, -128
+  %c357 = integer_literal $Builtin.Int8, 2
+  %r358 = builtin "srem_Int8"(%c356, %c357) : $Builtin.Int8
+  %c359 = integer_literal $Builtin.Int8, 0
+  %d360 = builtin "cmp_ne_Int8"(%r358, %c359) : $Builtin.Int1
+  cond_fail %d360 : $Builtin.Int1, "srem_Int8(-128, 2) is 0"
+  %c361 = integer_literal $Builtin.Int8, -128
+  %c362 = integer_literal $Builtin.Int8, -2
+  %r363 = builtin "sdiv_Int8"(%c361, %c362) : $Builtin.Int8
+  %c364 = integer_literal $Builtin.Int8, 64
+  %d365 = builtin "cmp_ne_Int8"(%r363, %c364) : $Builtin.Int1
+  cond_fail %d365 : $Builtin.Int1, "sdiv_Int8(-128, -2) is 64"
+  %c366 = integer_literal $Builtin.Int8, -128
+  %c367 = integer_literal $Builtin.Int8, -2
+  %r368 = builtin "srem_Int8"(%c366, %c367) : $Builtin.Int8
+  %c369 = integer_literal $Builtin.Int8, 0
+  %d370 = builtin "cmp_ne_Int8"(%r368, %c369) : $Builtin.Int1
+  cond_fail %d370 : $Builtin.Int1, "srem_Int8(-128, -2) is 0"
+  %c371 = integer_literal $Builtin.Int8, -127
+  %c372 = integer_literal $Builtin.Int8, -1
+  %r373 = builtin "sdiv_Int8"(%c371, %c372) : $Builtin.Int8
+  %c374 = integer_literal $Builtin.Int8, 127
+  %d375 = builtin "cmp_ne_Int8"(%r373, %c374) : $Builtin.Int1
+  cond_fail %d375 : $Builtin.Int1, "sdiv_Int8(-127, -1) is 127"
+  %c376 = integer_literal $Builtin.Int8, -127
+  %c377 = integer_literal $Builtin.Int8, -1
+  %r378 = builtin "srem_Int8"(%c376, %c377) : $Builtin.Int8
+  %c379 = integer_literal $Builtin.Int8, 0
+  %d380 = builtin "cmp_ne_Int8"(%r378, %c379) : $Builtin.Int1
+  cond_fail %d380 : $Builtin.Int1, "srem_Int8(-127, -1) is 0"
+  %c381 = integer_literal $Builtin.Int8, 127
+  %c382 = integer_literal $Builtin.Int8, 127
+  %r383 = builtin "sdiv_Int8"(%c381, %c382) : $Builtin.Int8
+  %c384 = integer_literal $Builtin.Int8, 1
+  %d385 = builtin "cmp_ne_Int8"(%r383, %c384) : $Builtin.Int1
+  cond_fail %d385 : $Builtin.Int1, "sdiv_Int8(127, 127) is 1"
+  %c386 = integer_literal $Builtin.Int8, 127
+  %c387 = integer_literal $Builtin.Int8, 127
+  %r388 = builtin "srem_Int8"(%c386, %c387) : $Builtin.Int8
+  %c389 = integer_literal $Builtin.Int8, 0
+  %d390 = builtin "cmp_ne_Int8"(%r388, %c389) : $Builtin.Int1
+  cond_fail %d390 : $Builtin.Int1, "srem_Int8(127, 127) is 0"
+  %c391 = integer_literal $Builtin.Int8, -100
+  %c392 = integer_literal $Builtin.Int8, 7
+  %r393 = builtin "sdiv_Int8"(%c391, %c392) : $Builtin.Int8
+  %c394 = integer_literal $Builtin.Int8, -14
+  %d395 = builtin "cmp_ne_Int8"(%r393, %c394) : $Builtin.Int1
+  cond_fail %d395 : $Builtin.Int1, "sdiv_Int8(-100, 7) is -14"
+  %c396 = integer_literal $Builtin.Int8, -100
+  %c397 = integer_literal $Builtin.Int8, 7
+  %r398 = builtin "srem_Int8"(%c396, %c397) : $Builtin.Int8
+  %c399 = integer_literal $Builtin.Int8, -2
+  %d400 = builtin "cmp_ne_Int8"(%r398, %c399) : $Builtin.Int1
+  cond_fail %d400 : $Builtin.Int1, "srem_Int8(-100, 7) is -2"
+  %c401 = integer_literal $Builtin.Int8, 100
+  %c402 = integer_literal $Builtin.Int8, -7
+  %r403 = builtin "sdiv_Int8"(%c401, %c402) : $Builtin.Int8
+  %c404 = integer_literal $Builtin.Int8, -14
+  %d405 = builtin "cmp_ne_Int8"(%r403, %c404) : $Builtin.Int1
+  cond_fail %d405 : $Builtin.Int1, "sdiv_Int8(100, -7) is -14"
+  %c406 = integer_literal $Builtin.Int8, 100
+  %c407 = integer_literal $Builtin.Int8, -7
+  %r408 = builtin "srem_Int8"(%c406, %c407) : $Builtin.Int8
+  %c409 = integer_literal $Builtin.Int8, 2
+  %d410 = builtin "cmp_ne_Int8"(%r408, %c409) : $Builtin.Int1
+  cond_fail %d410 : $Builtin.Int1, "srem_Int8(100, -7) is 2"
+  %c411 = integer_literal $Builtin.Int8, 7
+  %c412 = integer_literal $Builtin.Int8, 2
+  %r413 = builtin "udiv_Int8"(%c411, %c412) : $Builtin.Int8
+  %c414 = integer_literal $Builtin.Int8, 3
+  %d415 = builtin "cmp_ne_Int8"(%r413, %c414) : $Builtin.Int1
+  cond_fail %d415 : $Builtin.Int1, "udiv_Int8(7, 2) is 3"
+  %c416 = integer_literal $Builtin.Int8, 7
+  %c417 = integer_literal $Builtin.Int8, 2
+  %r418 = builtin "urem_Int8"(%c416, %c417) : $Builtin.Int8
+  %c419 = integer_literal $Builtin.Int8, 1
+  %d420 = builtin "cmp_ne_Int8"(%r418, %c419) : $Builtin.Int1
+  cond_fail %d420 : $Builtin.Int1, "urem_Int8(7, 2) is 1"
+  %c421 = integer_literal $Builtin.Int8, -1
+  %c422 = integer_literal $Builtin.Int8, 10
+  %r423 = builtin "udiv_Int8"(%c421, %c422) : $Builtin.Int8
+  %c424 = integer_literal $Builtin.Int8, 25
+  %d425 = builtin "cmp_ne_Int8"(%r423, %c424) : $Builtin.Int1
+  cond_fail %d425 : $Builtin.Int1, "udiv_Int8(-1, 10) is 25"
+  %c426 = integer_literal $Builtin.Int8, -1
+  %c427 = integer_literal $Builtin.Int8, 10
+  %r428 = builtin "urem_Int8"(%c426, %c427) : $Builtin.Int8
+  %c429 = integer_literal $Builtin.Int8, 5
+  %d430 = builtin "cmp_ne_Int8"(%r428, %c429) : $Builtin.Int1
+  cond_fail %d430 : $Builtin.Int1, "urem_Int8(-1, 10) is 5"
+  %c431 = integer_literal $Builtin.Int8, -1
+  %c432 = integer_literal $Builtin.Int8, 2
+  %r433 = builtin "udiv_Int8"(%c431, %c432) : $Builtin.Int8
+  %c434 = integer_literal $Builtin.Int8, 127
+  %d435 = builtin "cmp_ne_Int8"(%r433, %c434) : $Builtin.Int1
+  cond_fail %d435 : $Builtin.Int1, "udiv_Int8(-1, 2) is 127"
+  %c436 = integer_literal $Builtin.Int8, -1
+  %c437 = integer_literal $Builtin.Int8, 2
+  %r438 = builtin "urem_Int8"(%c436, %c437) : $Builtin.Int8
+  %c439 = integer_literal $Builtin.Int8, 1
+  %d440 = builtin "cmp_ne_Int8"(%r438, %c439) : $Builtin.Int1
+  cond_fail %d440 : $Builtin.Int1, "urem_Int8(-1, 2) is 1"
+  %c441 = integer_literal $Builtin.Int8, -1
+  %c442 = integer_literal $Builtin.Int8, -1
+  %r443 = builtin "udiv_Int8"(%c441, %c442) : $Builtin.Int8
+  %c444 = integer_literal $Builtin.Int8, 1
+  %d445 = builtin "cmp_ne_Int8"(%r443, %c444) : $Builtin.Int1
+  cond_fail %d445 : $Builtin.Int1, "udiv_Int8(-1, -1) is 1"
+  %c446 = integer_literal $Builtin.Int8, -1
+  %c447 = integer_literal $Builtin.Int8, -1
+  %r448 = builtin "urem_Int8"(%c446, %c447) : $Builtin.Int8
+  %c449 = integer_literal $Builtin.Int8, 0
+  %d450 = builtin "cmp_ne_Int8"(%r448, %c449) : $Builtin.Int1
+  cond_fail %d450 : $Builtin.Int1, "urem_Int8(-1, -1) is 0"
+  %c451 = integer_literal $Builtin.Int8, -2
+  %c452 = integer_literal $Builtin.Int8, -1
+  %r453 = builtin "udiv_Int8"(%c451, %c452) : $Builtin.Int8
+  %c454 = integer_literal $Builtin.Int8, 0
+  %d455 = builtin "cmp_ne_Int8"(%r453, %c454) : $Builtin.Int1
+  cond_fail %d455 : $Builtin.Int1, "udiv_Int8(-2, -1) is 0"
+  %c456 = integer_literal $Builtin.Int8, -2
+  %c457 = integer_literal $Builtin.Int8, -1
+  %r458 = builtin "urem_Int8"(%c456, %c457) : $Builtin.Int8
+  %c459 = integer_literal $Builtin.Int8, -2
+  %d460 = builtin "cmp_ne_Int8"(%r458, %c459) : $Builtin.Int1
+  cond_fail %d460 : $Builtin.Int1, "urem_Int8(-2, -1) is -2"
+  %c461 = integer_literal $Builtin.Int8, -128
+  %c462 = integer_literal $Builtin.Int8, 3
+  %r463 = builtin "udiv_Int8"(%c461, %c462) : $Builtin.Int8
+  %c464 = integer_literal $Builtin.Int8, 42
+  %d465 = builtin "cmp_ne_Int8"(%r463, %c464) : $Builtin.Int1
+  cond_fail %d465 : $Builtin.Int1, "udiv_Int8(-128, 3) is 42"
+  %c466 = integer_literal $Builtin.Int8, -128
+  %c467 = integer_literal $Builtin.Int8, 3
+  %r468 = builtin "urem_Int8"(%c466, %c467) : $Builtin.Int8
+  %c469 = integer_literal $Builtin.Int8, 2
+  %d470 = builtin "cmp_ne_Int8"(%r468, %c469) : $Builtin.Int1
+  cond_fail %d470 : $Builtin.Int1, "urem_Int8(-128, 3) is 2"
+  %c471 = integer_literal $Builtin.Int8, -128
+  %c472 = integer_literal $Builtin.Int8, 127
+  %r473 = builtin "udiv_Int8"(%c471, %c472) : $Builtin.Int8
+  %c474 = integer_literal $Builtin.Int8, 1
+  %d475 = builtin "cmp_ne_Int8"(%r473, %c474) : $Builtin.Int1
+  cond_fail %d475 : $Builtin.Int1, "udiv_Int8(-128, 127) is 1"
+  %c476 = integer_literal $Builtin.Int8, -128
+  %c477 = integer_literal $Builtin.Int8, 127
+  %r478 = builtin "urem_Int8"(%c476, %c477) : $Builtin.Int8
+  %c479 = integer_literal $Builtin.Int8, 1
+  %d480 = builtin "cmp_ne_Int8"(%r478, %c479) : $Builtin.Int1
+  cond_fail %d480 : $Builtin.Int1, "urem_Int8(-128, 127) is 1"
+  %c481 = integer_literal $Builtin.Int8, 127
+  %c482 = integer_literal $Builtin.Int8, 2
+  %r483 = builtin "udiv_Int8"(%c481, %c482) : $Builtin.Int8
+  %c484 = integer_literal $Builtin.Int8, 63
+  %d485 = builtin "cmp_ne_Int8"(%r483, %c484) : $Builtin.Int1
+  cond_fail %d485 : $Builtin.Int1, "udiv_Int8(127, 2) is 63"
+  %c486 = integer_literal $Builtin.Int8, 127
+  %c487 = integer_literal $Builtin.Int8, 2
+  %r488 = builtin "urem_Int8"(%c486, %c487) : $Builtin.Int8
+  %c489 = integer_literal $Builtin.Int8, 1
+  %d490 = builtin "cmp_ne_Int8"(%r488, %c489) : $Builtin.Int1
+  cond_fail %d490 : $Builtin.Int1, "urem_Int8(127, 2) is 1"
+  %c491 = integer_literal $Builtin.Int8, 0
+  %c492 = integer_literal $Builtin.Int8, 5
+  %r493 = builtin "udiv_Int8"(%c491, %c492) : $Builtin.Int8
+  %c494 = integer_literal $Builtin.Int8, 0
+  %d495 = builtin "cmp_ne_Int8"(%r493, %c494) : $Builtin.Int1
+  cond_fail %d495 : $Builtin.Int1, "udiv_Int8(0, 5) is 0"
+  %c496 = integer_literal $Builtin.Int8, 0
+  %c497 = integer_literal $Builtin.Int8, 5
+  %r498 = builtin "urem_Int8"(%c496, %c497) : $Builtin.Int8
+  %c499 = integer_literal $Builtin.Int8, 0
+  %d500 = builtin "cmp_ne_Int8"(%r498, %c499) : $Builtin.Int1
+  cond_fail %d500 : $Builtin.Int1, "urem_Int8(0, 5) is 0"
+  %c501 = integer_literal $Builtin.Int8, -56
+  %c502 = integer_literal $Builtin.Int8, 7
+  %r503 = builtin "udiv_Int8"(%c501, %c502) : $Builtin.Int8
+  %c504 = integer_literal $Builtin.Int8, 28
+  %d505 = builtin "cmp_ne_Int8"(%r503, %c504) : $Builtin.Int1
+  cond_fail %d505 : $Builtin.Int1, "udiv_Int8(-56, 7) is 28"
+  %c506 = integer_literal $Builtin.Int8, -56
+  %c507 = integer_literal $Builtin.Int8, 7
+  %r508 = builtin "urem_Int8"(%c506, %c507) : $Builtin.Int8
+  %c509 = integer_literal $Builtin.Int8, 4
+  %d510 = builtin "cmp_ne_Int8"(%r508, %c509) : $Builtin.Int1
+  cond_fail %d510 : $Builtin.Int1, "urem_Int8(-56, 7) is 4"
+  %c511 = integer_literal $Builtin.Int8, -56
+  %c512 = integer_literal $Builtin.Int8, -57
+  %r513 = builtin "udiv_Int8"(%c511, %c512) : $Builtin.Int8
+  %c514 = integer_literal $Builtin.Int8, 1
+  %d515 = builtin "cmp_ne_Int8"(%r513, %c514) : $Builtin.Int1
+  cond_fail %d515 : $Builtin.Int1, "udiv_Int8(-56, -57) is 1"
+  %c516 = integer_literal $Builtin.Int8, -56
+  %c517 = integer_literal $Builtin.Int8, -57
+  %r518 = builtin "urem_Int8"(%c516, %c517) : $Builtin.Int8
+  %c519 = integer_literal $Builtin.Int8, 1
+  %d520 = builtin "cmp_ne_Int8"(%r518, %c519) : $Builtin.Int1
+  cond_fail %d520 : $Builtin.Int1, "urem_Int8(-56, -57) is 1"
+  %c521 = integer_literal $Builtin.Int8, 1
+  %c522 = integer_literal $Builtin.Int8, -1
+  %r523 = builtin "udiv_Int8"(%c521, %c522) : $Builtin.Int8
+  %c524 = integer_literal $Builtin.Int8, 0
+  %d525 = builtin "cmp_ne_Int8"(%r523, %c524) : $Builtin.Int1
+  cond_fail %d525 : $Builtin.Int1, "udiv_Int8(1, -1) is 0"
+  %c526 = integer_literal $Builtin.Int8, 1
+  %c527 = integer_literal $Builtin.Int8, -1
+  %r528 = builtin "urem_Int8"(%c526, %c527) : $Builtin.Int8
+  %c529 = integer_literal $Builtin.Int8, 1
+  %d530 = builtin "cmp_ne_Int8"(%r528, %c529) : $Builtin.Int1
+  cond_fail %d530 : $Builtin.Int1, "urem_Int8(1, -1) is 1"
+  %c531 = integer_literal $Builtin.Int8, -128
+  %c532 = integer_literal $Builtin.Int8, -127
+  %r533 = builtin "udiv_Int8"(%c531, %c532) : $Builtin.Int8
+  %c534 = integer_literal $Builtin.Int8, 0
+  %d535 = builtin "cmp_ne_Int8"(%r533, %c534) : $Builtin.Int1
+  cond_fail %d535 : $Builtin.Int1, "udiv_Int8(-128, -127) is 0"
+  %c536 = integer_literal $Builtin.Int8, -128
+  %c537 = integer_literal $Builtin.Int8, -127
+  %r538 = builtin "urem_Int8"(%c536, %c537) : $Builtin.Int8
+  %c539 = integer_literal $Builtin.Int8, -128
+  %d540 = builtin "cmp_ne_Int8"(%r538, %c539) : $Builtin.Int1
+  cond_fail %d540 : $Builtin.Int1, "urem_Int8(-128, -127) is -128"
+  %c541 = integer_literal $Builtin.Int16, 1
+  %c542 = integer_literal $Builtin.Int16, 0
+  %r543 = builtin "shl_Int16"(%c541, %c542) : $Builtin.Int16
+  %c544 = integer_literal $Builtin.Int16, 1
+  %d545 = builtin "cmp_ne_Int16"(%r543, %c544) : $Builtin.Int1
+  cond_fail %d545 : $Builtin.Int1, "shl_Int16(1, 0) is 1"
+  %c546 = integer_literal $Builtin.Int16, 1
+  %c547 = integer_literal $Builtin.Int16, 0
+  %r548 = builtin "lshr_Int16"(%c546, %c547) : $Builtin.Int16
+  %c549 = integer_literal $Builtin.Int16, 1
+  %d550 = builtin "cmp_ne_Int16"(%r548, %c549) : $Builtin.Int1
+  cond_fail %d550 : $Builtin.Int1, "lshr_Int16(1, 0) is 1"
+  %c551 = integer_literal $Builtin.Int16, 1
+  %c552 = integer_literal $Builtin.Int16, 0
+  %r553 = builtin "ashr_Int16"(%c551, %c552) : $Builtin.Int16
+  %c554 = integer_literal $Builtin.Int16, 1
+  %d555 = builtin "cmp_ne_Int16"(%r553, %c554) : $Builtin.Int1
+  cond_fail %d555 : $Builtin.Int1, "ashr_Int16(1, 0) is 1"
+  %c556 = integer_literal $Builtin.Int16, 1
+  %c557 = integer_literal $Builtin.Int16, 1
+  %r558 = builtin "shl_Int16"(%c556, %c557) : $Builtin.Int16
+  %c559 = integer_literal $Builtin.Int16, 2
+  %d560 = builtin "cmp_ne_Int16"(%r558, %c559) : $Builtin.Int1
+  cond_fail %d560 : $Builtin.Int1, "shl_Int16(1, 1) is 2"
+  %c561 = integer_literal $Builtin.Int16, 1
+  %c562 = integer_literal $Builtin.Int16, 1
+  %r563 = builtin "lshr_Int16"(%c561, %c562) : $Builtin.Int16
+  %c564 = integer_literal $Builtin.Int16, 0
+  %d565 = builtin "cmp_ne_Int16"(%r563, %c564) : $Builtin.Int1
+  cond_fail %d565 : $Builtin.Int1, "lshr_Int16(1, 1) is 0"
+  %c566 = integer_literal $Builtin.Int16, 1
+  %c567 = integer_literal $Builtin.Int16, 1
+  %r568 = builtin "ashr_Int16"(%c566, %c567) : $Builtin.Int16
+  %c569 = integer_literal $Builtin.Int16, 0
+  %d570 = builtin "cmp_ne_Int16"(%r568, %c569) : $Builtin.Int1
+  cond_fail %d570 : $Builtin.Int1, "ashr_Int16(1, 1) is 0"
+  %c571 = integer_literal $Builtin.Int16, 1
+  %c572 = integer_literal $Builtin.Int16, 8
+  %r573 = builtin "shl_Int16"(%c571, %c572) : $Builtin.Int16
+  %c574 = integer_literal $Builtin.Int16, 256
+  %d575 = builtin "cmp_ne_Int16"(%r573, %c574) : $Builtin.Int1
+  cond_fail %d575 : $Builtin.Int1, "shl_Int16(1, 8) is 256"
+  %c576 = integer_literal $Builtin.Int16, 1
+  %c577 = integer_literal $Builtin.Int16, 8
+  %r578 = builtin "lshr_Int16"(%c576, %c577) : $Builtin.Int16
+  %c579 = integer_literal $Builtin.Int16, 0
+  %d580 = builtin "cmp_ne_Int16"(%r578, %c579) : $Builtin.Int1
+  cond_fail %d580 : $Builtin.Int1, "lshr_Int16(1, 8) is 0"
+  %c581 = integer_literal $Builtin.Int16, 1
+  %c582 = integer_literal $Builtin.Int16, 8
+  %r583 = builtin "ashr_Int16"(%c581, %c582) : $Builtin.Int16
+  %c584 = integer_literal $Builtin.Int16, 0
+  %d585 = builtin "cmp_ne_Int16"(%r583, %c584) : $Builtin.Int1
+  cond_fail %d585 : $Builtin.Int1, "ashr_Int16(1, 8) is 0"
+  %c586 = integer_literal $Builtin.Int16, 1
+  %c587 = integer_literal $Builtin.Int16, 15
+  %r588 = builtin "shl_Int16"(%c586, %c587) : $Builtin.Int16
+  %c589 = integer_literal $Builtin.Int16, -32768
+  %d590 = builtin "cmp_ne_Int16"(%r588, %c589) : $Builtin.Int1
+  cond_fail %d590 : $Builtin.Int1, "shl_Int16(1, 15) is -32768"
+  %c591 = integer_literal $Builtin.Int16, 1
+  %c592 = integer_literal $Builtin.Int16, 15
+  %r593 = builtin "lshr_Int16"(%c591, %c592) : $Builtin.Int16
+  %c594 = integer_literal $Builtin.Int16, 0
+  %d595 = builtin "cmp_ne_Int16"(%r593, %c594) : $Builtin.Int1
+  cond_fail %d595 : $Builtin.Int1, "lshr_Int16(1, 15) is 0"
+  %c596 = integer_literal $Builtin.Int16, 1
+  %c597 = integer_literal $Builtin.Int16, 15
+  %r598 = builtin "ashr_Int16"(%c596, %c597) : $Builtin.Int16
+  %c599 = integer_literal $Builtin.Int16, 0
+  %d600 = builtin "cmp_ne_Int16"(%r598, %c599) : $Builtin.Int1
+  cond_fail %d600 : $Builtin.Int1, "ashr_Int16(1, 15) is 0"
+  %c601 = integer_literal $Builtin.Int16, -1
+  %c602 = integer_literal $Builtin.Int16, 0
+  %r603 = builtin "shl_Int16"(%c601, %c602) : $Builtin.Int16
+  %c604 = integer_literal $Builtin.Int16, -1
+  %d605 = builtin "cmp_ne_Int16"(%r603, %c604) : $Builtin.Int1
+  cond_fail %d605 : $Builtin.Int1, "shl_Int16(-1, 0) is -1"
+  %c606 = integer_literal $Builtin.Int16, -1
+  %c607 = integer_literal $Builtin.Int16, 0
+  %r608 = builtin "lshr_Int16"(%c606, %c607) : $Builtin.Int16
+  %c609 = integer_literal $Builtin.Int16, -1
+  %d610 = builtin "cmp_ne_Int16"(%r608, %c609) : $Builtin.Int1
+  cond_fail %d610 : $Builtin.Int1, "lshr_Int16(-1, 0) is -1"
+  %c611 = integer_literal $Builtin.Int16, -1
+  %c612 = integer_literal $Builtin.Int16, 0
+  %r613 = builtin "ashr_Int16"(%c611, %c612) : $Builtin.Int16
+  %c614 = integer_literal $Builtin.Int16, -1
+  %d615 = builtin "cmp_ne_Int16"(%r613, %c614) : $Builtin.Int1
+  cond_fail %d615 : $Builtin.Int1, "ashr_Int16(-1, 0) is -1"
+  %c616 = integer_literal $Builtin.Int16, -1
+  %c617 = integer_literal $Builtin.Int16, 1
+  %r618 = builtin "shl_Int16"(%c616, %c617) : $Builtin.Int16
+  %c619 = integer_literal $Builtin.Int16, -2
+  %d620 = builtin "cmp_ne_Int16"(%r618, %c619) : $Builtin.Int1
+  cond_fail %d620 : $Builtin.Int1, "shl_Int16(-1, 1) is -2"
+  %c621 = integer_literal $Builtin.Int16, -1
+  %c622 = integer_literal $Builtin.Int16, 1
+  %r623 = builtin "lshr_Int16"(%c621, %c622) : $Builtin.Int16
+  %c624 = integer_literal $Builtin.Int16, 32767
+  %d625 = builtin "cmp_ne_Int16"(%r623, %c624) : $Builtin.Int1
+  cond_fail %d625 : $Builtin.Int1, "lshr_Int16(-1, 1) is 32767"
+  %c626 = integer_literal $Builtin.Int16, -1
+  %c627 = integer_literal $Builtin.Int16, 1
+  %r628 = builtin "ashr_Int16"(%c626, %c627) : $Builtin.Int16
+  %c629 = integer_literal $Builtin.Int16, -1
+  %d630 = builtin "cmp_ne_Int16"(%r628, %c629) : $Builtin.Int1
+  cond_fail %d630 : $Builtin.Int1, "ashr_Int16(-1, 1) is -1"
+  %c631 = integer_literal $Builtin.Int16, -1
+  %c632 = integer_literal $Builtin.Int16, 8
+  %r633 = builtin "shl_Int16"(%c631, %c632) : $Builtin.Int16
+  %c634 = integer_literal $Builtin.Int16, -256
+  %d635 = builtin "cmp_ne_Int16"(%r633, %c634) : $Builtin.Int1
+  cond_fail %d635 : $Builtin.Int1, "shl_Int16(-1, 8) is -256"
+  %c636 = integer_literal $Builtin.Int16, -1
+  %c637 = integer_literal $Builtin.Int16, 8
+  %r638 = builtin "lshr_Int16"(%c636, %c637) : $Builtin.Int16
+  %c639 = integer_literal $Builtin.Int16, 255
+  %d640 = builtin "cmp_ne_Int16"(%r638, %c639) : $Builtin.Int1
+  cond_fail %d640 : $Builtin.Int1, "lshr_Int16(-1, 8) is 255"
+  %c641 = integer_literal $Builtin.Int16, -1
+  %c642 = integer_literal $Builtin.Int16, 8
+  %r643 = builtin "ashr_Int16"(%c641, %c642) : $Builtin.Int16
+  %c644 = integer_literal $Builtin.Int16, -1
+  %d645 = builtin "cmp_ne_Int16"(%r643, %c644) : $Builtin.Int1
+  cond_fail %d645 : $Builtin.Int1, "ashr_Int16(-1, 8) is -1"
+  %c646 = integer_literal $Builtin.Int16, -1
+  %c647 = integer_literal $Builtin.Int16, 15
+  %r648 = builtin "shl_Int16"(%c646, %c647) : $Builtin.Int16
+  %c649 = integer_literal $Builtin.Int16, -32768
+  %d650 = builtin "cmp_ne_Int16"(%r648, %c649) : $Builtin.Int1
+  cond_fail %d650 : $Builtin.Int1, "shl_Int16(-1, 15) is -32768"
+  %c651 = integer_literal $Builtin.Int16, -1
+  %c652 = integer_literal $Builtin.Int16, 15
+  %r653 = builtin "lshr_Int16"(%c651, %c652) : $Builtin.Int16
+  %c654 = integer_literal $Builtin.Int16, 1
+  %d655 = builtin "cmp_ne_Int16"(%r653, %c654) : $Builtin.Int1
+  cond_fail %d655 : $Builtin.Int1, "lshr_Int16(-1, 15) is 1"
+  %c656 = integer_literal $Builtin.Int16, -1
+  %c657 = integer_literal $Builtin.Int16, 15
+  %r658 = builtin "ashr_Int16"(%c656, %c657) : $Builtin.Int16
+  %c659 = integer_literal $Builtin.Int16, -1
+  %d660 = builtin "cmp_ne_Int16"(%r658, %c659) : $Builtin.Int1
+  cond_fail %d660 : $Builtin.Int1, "ashr_Int16(-1, 15) is -1"
+  %c661 = integer_literal $Builtin.Int16, -32768
+  %c662 = integer_literal $Builtin.Int16, 0
+  %r663 = builtin "shl_Int16"(%c661, %c662) : $Builtin.Int16
+  %c664 = integer_literal $Builtin.Int16, -32768
+  %d665 = builtin "cmp_ne_Int16"(%r663, %c664) : $Builtin.Int1
+  cond_fail %d665 : $Builtin.Int1, "shl_Int16(-32768, 0) is -32768"
+  %c666 = integer_literal $Builtin.Int16, -32768
+  %c667 = integer_literal $Builtin.Int16, 0
+  %r668 = builtin "lshr_Int16"(%c666, %c667) : $Builtin.Int16
+  %c669 = integer_literal $Builtin.Int16, -32768
+  %d670 = builtin "cmp_ne_Int16"(%r668, %c669) : $Builtin.Int1
+  cond_fail %d670 : $Builtin.Int1, "lshr_Int16(-32768, 0) is -32768"
+  %c671 = integer_literal $Builtin.Int16, -32768
+  %c672 = integer_literal $Builtin.Int16, 0
+  %r673 = builtin "ashr_Int16"(%c671, %c672) : $Builtin.Int16
+  %c674 = integer_literal $Builtin.Int16, -32768
+  %d675 = builtin "cmp_ne_Int16"(%r673, %c674) : $Builtin.Int1
+  cond_fail %d675 : $Builtin.Int1, "ashr_Int16(-32768, 0) is -32768"
+  %c676 = integer_literal $Builtin.Int16, -32768
+  %c677 = integer_literal $Builtin.Int16, 1
+  %r678 = builtin "shl_Int16"(%c676, %c677) : $Builtin.Int16
+  %c679 = integer_literal $Builtin.Int16, 0
+  %d680 = builtin "cmp_ne_Int16"(%r678, %c679) : $Builtin.Int1
+  cond_fail %d680 : $Builtin.Int1, "shl_Int16(-32768, 1) is 0"
+  %c681 = integer_literal $Builtin.Int16, -32768
+  %c682 = integer_literal $Builtin.Int16, 1
+  %r683 = builtin "lshr_Int16"(%c681, %c682) : $Builtin.Int16
+  %c684 = integer_literal $Builtin.Int16, 16384
+  %d685 = builtin "cmp_ne_Int16"(%r683, %c684) : $Builtin.Int1
+  cond_fail %d685 : $Builtin.Int1, "lshr_Int16(-32768, 1) is 16384"
+  %c686 = integer_literal $Builtin.Int16, -32768
+  %c687 = integer_literal $Builtin.Int16, 1
+  %r688 = builtin "ashr_Int16"(%c686, %c687) : $Builtin.Int16
+  %c689 = integer_literal $Builtin.Int16, -16384
+  %d690 = builtin "cmp_ne_Int16"(%r688, %c689) : $Builtin.Int1
+  cond_fail %d690 : $Builtin.Int1, "ashr_Int16(-32768, 1) is -16384"
+  %c691 = integer_literal $Builtin.Int16, -32768
+  %c692 = integer_literal $Builtin.Int16, 8
+  %r693 = builtin "shl_Int16"(%c691, %c692) : $Builtin.Int16
+  %c694 = integer_literal $Builtin.Int16, 0
+  %d695 = builtin "cmp_ne_Int16"(%r693, %c694) : $Builtin.Int1
+  cond_fail %d695 : $Builtin.Int1, "shl_Int16(-32768, 8) is 0"
+  %c696 = integer_literal $Builtin.Int16, -32768
+  %c697 = integer_literal $Builtin.Int16, 8
+  %r698 = builtin "lshr_Int16"(%c696, %c697) : $Builtin.Int16
+  %c699 = integer_literal $Builtin.Int16, 128
+  %d700 = builtin "cmp_ne_Int16"(%r698, %c699) : $Builtin.Int1
+  cond_fail %d700 : $Builtin.Int1, "lshr_Int16(-32768, 8) is 128"
+  %c701 = integer_literal $Builtin.Int16, -32768
+  %c702 = integer_literal $Builtin.Int16, 8
+  %r703 = builtin "ashr_Int16"(%c701, %c702) : $Builtin.Int16
+  %c704 = integer_literal $Builtin.Int16, -128
+  %d705 = builtin "cmp_ne_Int16"(%r703, %c704) : $Builtin.Int1
+  cond_fail %d705 : $Builtin.Int1, "ashr_Int16(-32768, 8) is -128"
+  %c706 = integer_literal $Builtin.Int16, -32768
+  %c707 = integer_literal $Builtin.Int16, 15
+  %r708 = builtin "shl_Int16"(%c706, %c707) : $Builtin.Int16
+  %c709 = integer_literal $Builtin.Int16, 0
+  %d710 = builtin "cmp_ne_Int16"(%r708, %c709) : $Builtin.Int1
+  cond_fail %d710 : $Builtin.Int1, "shl_Int16(-32768, 15) is 0"
+  %c711 = integer_literal $Builtin.Int16, -32768
+  %c712 = integer_literal $Builtin.Int16, 15
+  %r713 = builtin "lshr_Int16"(%c711, %c712) : $Builtin.Int16
+  %c714 = integer_literal $Builtin.Int16, 1
+  %d715 = builtin "cmp_ne_Int16"(%r713, %c714) : $Builtin.Int1
+  cond_fail %d715 : $Builtin.Int1, "lshr_Int16(-32768, 15) is 1"
+  %c716 = integer_literal $Builtin.Int16, -32768
+  %c717 = integer_literal $Builtin.Int16, 15
+  %r718 = builtin "ashr_Int16"(%c716, %c717) : $Builtin.Int16
+  %c719 = integer_literal $Builtin.Int16, -1
+  %d720 = builtin "cmp_ne_Int16"(%r718, %c719) : $Builtin.Int1
+  cond_fail %d720 : $Builtin.Int1, "ashr_Int16(-32768, 15) is -1"
+  %c721 = integer_literal $Builtin.Int16, -23131
+  %c722 = integer_literal $Builtin.Int16, 0
+  %r723 = builtin "shl_Int16"(%c721, %c722) : $Builtin.Int16
+  %c724 = integer_literal $Builtin.Int16, -23131
+  %d725 = builtin "cmp_ne_Int16"(%r723, %c724) : $Builtin.Int1
+  cond_fail %d725 : $Builtin.Int1, "shl_Int16(-23131, 0) is -23131"
+  %c726 = integer_literal $Builtin.Int16, -23131
+  %c727 = integer_literal $Builtin.Int16, 0
+  %r728 = builtin "lshr_Int16"(%c726, %c727) : $Builtin.Int16
+  %c729 = integer_literal $Builtin.Int16, -23131
+  %d730 = builtin "cmp_ne_Int16"(%r728, %c729) : $Builtin.Int1
+  cond_fail %d730 : $Builtin.Int1, "lshr_Int16(-23131, 0) is -23131"
+  %c731 = integer_literal $Builtin.Int16, -23131
+  %c732 = integer_literal $Builtin.Int16, 0
+  %r733 = builtin "ashr_Int16"(%c731, %c732) : $Builtin.Int16
+  %c734 = integer_literal $Builtin.Int16, -23131
+  %d735 = builtin "cmp_ne_Int16"(%r733, %c734) : $Builtin.Int1
+  cond_fail %d735 : $Builtin.Int1, "ashr_Int16(-23131, 0) is -23131"
+  %c736 = integer_literal $Builtin.Int16, -23131
+  %c737 = integer_literal $Builtin.Int16, 1
+  %r738 = builtin "shl_Int16"(%c736, %c737) : $Builtin.Int16
+  %c739 = integer_literal $Builtin.Int16, 19274
+  %d740 = builtin "cmp_ne_Int16"(%r738, %c739) : $Builtin.Int1
+  cond_fail %d740 : $Builtin.Int1, "shl_Int16(-23131, 1) is 19274"
+  %c741 = integer_literal $Builtin.Int16, -23131
+  %c742 = integer_literal $Builtin.Int16, 1
+  %r743 = builtin "lshr_Int16"(%c741, %c742) : $Builtin.Int16
+  %c744 = integer_literal $Builtin.Int16, 21202
+  %d745 = builtin "cmp_ne_Int16"(%r743, %c744) : $Builtin.Int1
+  cond_fail %d745 : $Builtin.Int1, "lshr_Int16(-23131, 1) is 21202"
+  %c746 = integer_literal $Builtin.Int16, -23131
+  %c747 = integer_literal $Builtin.Int16, 1
+  %r748 = builtin "ashr_Int16"(%c746, %c747) : $Builtin.Int16
+  %c749 = integer_literal $Builtin.Int16, -11566
+  %d750 = builtin "cmp_ne_Int16"(%r748, %c749) : $Builtin.Int1
+  cond_fail %d750 : $Builtin.Int1, "ashr_Int16(-23131, 1) is -11566"
+  %c751 = integer_literal $Builtin.Int16, -23131
+  %c752 = integer_literal $Builtin.Int16, 8
+  %r753 = builtin "shl_Int16"(%c751, %c752) : $Builtin.Int16
+  %c754 = integer_literal $Builtin.Int16, -23296
+  %d755 = builtin "cmp_ne_Int16"(%r753, %c754) : $Builtin.Int1
+  cond_fail %d755 : $Builtin.Int1, "shl_Int16(-23131, 8) is -23296"
+  %c756 = integer_literal $Builtin.Int16, -23131
+  %c757 = integer_literal $Builtin.Int16, 8
+  %r758 = builtin "lshr_Int16"(%c756, %c757) : $Builtin.Int16
+  %c759 = integer_literal $Builtin.Int16, 165
+  %d760 = builtin "cmp_ne_Int16"(%r758, %c759) : $Builtin.Int1
+  cond_fail %d760 : $Builtin.Int1, "lshr_Int16(-23131, 8) is 165"
+  %c761 = integer_literal $Builtin.Int16, -23131
+  %c762 = integer_literal $Builtin.Int16, 8
+  %r763 = builtin "ashr_Int16"(%c761, %c762) : $Builtin.Int16
+  %c764 = integer_literal $Builtin.Int16, -91
+  %d765 = builtin "cmp_ne_Int16"(%r763, %c764) : $Builtin.Int1
+  cond_fail %d765 : $Builtin.Int1, "ashr_Int16(-23131, 8) is -91"
+  %c766 = integer_literal $Builtin.Int16, -23131
+  %c767 = integer_literal $Builtin.Int16, 15
+  %r768 = builtin "shl_Int16"(%c766, %c767) : $Builtin.Int16
+  %c769 = integer_literal $Builtin.Int16, -32768
+  %d770 = builtin "cmp_ne_Int16"(%r768, %c769) : $Builtin.Int1
+  cond_fail %d770 : $Builtin.Int1, "shl_Int16(-23131, 15) is -32768"
+  %c771 = integer_literal $Builtin.Int16, -23131
+  %c772 = integer_literal $Builtin.Int16, 15
+  %r773 = builtin "lshr_Int16"(%c771, %c772) : $Builtin.Int16
+  %c774 = integer_literal $Builtin.Int16, 1
+  %d775 = builtin "cmp_ne_Int16"(%r773, %c774) : $Builtin.Int1
+  cond_fail %d775 : $Builtin.Int1, "lshr_Int16(-23131, 15) is 1"
+  %c776 = integer_literal $Builtin.Int16, -23131
+  %c777 = integer_literal $Builtin.Int16, 15
+  %r778 = builtin "ashr_Int16"(%c776, %c777) : $Builtin.Int16
+  %c779 = integer_literal $Builtin.Int16, -1
+  %d780 = builtin "cmp_ne_Int16"(%r778, %c779) : $Builtin.Int1
+  cond_fail %d780 : $Builtin.Int1, "ashr_Int16(-23131, 15) is -1"
+  %c781 = integer_literal $Builtin.Int16, 7
+  %c782 = integer_literal $Builtin.Int16, 2
+  %r783 = builtin "sdiv_Int16"(%c781, %c782) : $Builtin.Int16
+  %c784 = integer_literal $Builtin.Int16, 3
+  %d785 = builtin "cmp_ne_Int16"(%r783, %c784) : $Builtin.Int1
+  cond_fail %d785 : $Builtin.Int1, "sdiv_Int16(7, 2) is 3"
+  %c786 = integer_literal $Builtin.Int16, 7
+  %c787 = integer_literal $Builtin.Int16, 2
+  %r788 = builtin "srem_Int16"(%c786, %c787) : $Builtin.Int16
+  %c789 = integer_literal $Builtin.Int16, 1
+  %d790 = builtin "cmp_ne_Int16"(%r788, %c789) : $Builtin.Int1
+  cond_fail %d790 : $Builtin.Int1, "srem_Int16(7, 2) is 1"
+  %c791 = integer_literal $Builtin.Int16, -7
+  %c792 = integer_literal $Builtin.Int16, 2
+  %r793 = builtin "sdiv_Int16"(%c791, %c792) : $Builtin.Int16
+  %c794 = integer_literal $Builtin.Int16, -3
+  %d795 = builtin "cmp_ne_Int16"(%r793, %c794) : $Builtin.Int1
+  cond_fail %d795 : $Builtin.Int1, "sdiv_Int16(-7, 2) is -3"
+  %c796 = integer_literal $Builtin.Int16, -7
+  %c797 = integer_literal $Builtin.Int16, 2
+  %r798 = builtin "srem_Int16"(%c796, %c797) : $Builtin.Int16
+  %c799 = integer_literal $Builtin.Int16, -1
+  %d800 = builtin "cmp_ne_Int16"(%r798, %c799) : $Builtin.Int1
+  cond_fail %d800 : $Builtin.Int1, "srem_Int16(-7, 2) is -1"
+  %c801 = integer_literal $Builtin.Int16, 7
+  %c802 = integer_literal $Builtin.Int16, -2
+  %r803 = builtin "sdiv_Int16"(%c801, %c802) : $Builtin.Int16
+  %c804 = integer_literal $Builtin.Int16, -3
+  %d805 = builtin "cmp_ne_Int16"(%r803, %c804) : $Builtin.Int1
+  cond_fail %d805 : $Builtin.Int1, "sdiv_Int16(7, -2) is -3"
+  %c806 = integer_literal $Builtin.Int16, 7
+  %c807 = integer_literal $Builtin.Int16, -2
+  %r808 = builtin "srem_Int16"(%c806, %c807) : $Builtin.Int16
+  %c809 = integer_literal $Builtin.Int16, 1
+  %d810 = builtin "cmp_ne_Int16"(%r808, %c809) : $Builtin.Int1
+  cond_fail %d810 : $Builtin.Int1, "srem_Int16(7, -2) is 1"
+  %c811 = integer_literal $Builtin.Int16, -7
+  %c812 = integer_literal $Builtin.Int16, -2
+  %r813 = builtin "sdiv_Int16"(%c811, %c812) : $Builtin.Int16
+  %c814 = integer_literal $Builtin.Int16, 3
+  %d815 = builtin "cmp_ne_Int16"(%r813, %c814) : $Builtin.Int1
+  cond_fail %d815 : $Builtin.Int1, "sdiv_Int16(-7, -2) is 3"
+  %c816 = integer_literal $Builtin.Int16, -7
+  %c817 = integer_literal $Builtin.Int16, -2
+  %r818 = builtin "srem_Int16"(%c816, %c817) : $Builtin.Int16
+  %c819 = integer_literal $Builtin.Int16, -1
+  %d820 = builtin "cmp_ne_Int16"(%r818, %c819) : $Builtin.Int1
+  cond_fail %d820 : $Builtin.Int1, "srem_Int16(-7, -2) is -1"
+  %c821 = integer_literal $Builtin.Int16, 6
+  %c822 = integer_literal $Builtin.Int16, 3
+  %r823 = builtin "sdiv_Int16"(%c821, %c822) : $Builtin.Int16
+  %c824 = integer_literal $Builtin.Int16, 2
+  %d825 = builtin "cmp_ne_Int16"(%r823, %c824) : $Builtin.Int1
+  cond_fail %d825 : $Builtin.Int1, "sdiv_Int16(6, 3) is 2"
+  %c826 = integer_literal $Builtin.Int16, 6
+  %c827 = integer_literal $Builtin.Int16, 3
+  %r828 = builtin "srem_Int16"(%c826, %c827) : $Builtin.Int16
+  %c829 = integer_literal $Builtin.Int16, 0
+  %d830 = builtin "cmp_ne_Int16"(%r828, %c829) : $Builtin.Int1
+  cond_fail %d830 : $Builtin.Int1, "srem_Int16(6, 3) is 0"
+  %c831 = integer_literal $Builtin.Int16, -6
+  %c832 = integer_literal $Builtin.Int16, 3
+  %r833 = builtin "sdiv_Int16"(%c831, %c832) : $Builtin.Int16
+  %c834 = integer_literal $Builtin.Int16, -2
+  %d835 = builtin "cmp_ne_Int16"(%r833, %c834) : $Builtin.Int1
+  cond_fail %d835 : $Builtin.Int1, "sdiv_Int16(-6, 3) is -2"
+  %c836 = integer_literal $Builtin.Int16, -6
+  %c837 = integer_literal $Builtin.Int16, 3
+  %r838 = builtin "srem_Int16"(%c836, %c837) : $Builtin.Int16
+  %c839 = integer_literal $Builtin.Int16, 0
+  %d840 = builtin "cmp_ne_Int16"(%r838, %c839) : $Builtin.Int1
+  cond_fail %d840 : $Builtin.Int1, "srem_Int16(-6, 3) is 0"
+  %c841 = integer_literal $Builtin.Int16, 0
+  %c842 = integer_literal $Builtin.Int16, -5
+  %r843 = builtin "sdiv_Int16"(%c841, %c842) : $Builtin.Int16
+  %c844 = integer_literal $Builtin.Int16, 0
+  %d845 = builtin "cmp_ne_Int16"(%r843, %c844) : $Builtin.Int1
+  cond_fail %d845 : $Builtin.Int1, "sdiv_Int16(0, -5) is 0"
+  %c846 = integer_literal $Builtin.Int16, 0
+  %c847 = integer_literal $Builtin.Int16, -5
+  %r848 = builtin "srem_Int16"(%c846, %c847) : $Builtin.Int16
+  %c849 = integer_literal $Builtin.Int16, 0
+  %d850 = builtin "cmp_ne_Int16"(%r848, %c849) : $Builtin.Int1
+  cond_fail %d850 : $Builtin.Int1, "srem_Int16(0, -5) is 0"
+  %c851 = integer_literal $Builtin.Int16, 1
+  %c852 = integer_literal $Builtin.Int16, 5
+  %r853 = builtin "sdiv_Int16"(%c851, %c852) : $Builtin.Int16
+  %c854 = integer_literal $Builtin.Int16, 0
+  %d855 = builtin "cmp_ne_Int16"(%r853, %c854) : $Builtin.Int1
+  cond_fail %d855 : $Builtin.Int1, "sdiv_Int16(1, 5) is 0"
+  %c856 = integer_literal $Builtin.Int16, 1
+  %c857 = integer_literal $Builtin.Int16, 5
+  %r858 = builtin "srem_Int16"(%c856, %c857) : $Builtin.Int16
+  %c859 = integer_literal $Builtin.Int16, 1
+  %d860 = builtin "cmp_ne_Int16"(%r858, %c859) : $Builtin.Int1
+  cond_fail %d860 : $Builtin.Int1, "srem_Int16(1, 5) is 1"
+  %c861 = integer_literal $Builtin.Int16, -1
+  %c862 = integer_literal $Builtin.Int16, 5
+  %r863 = builtin "sdiv_Int16"(%c861, %c862) : $Builtin.Int16
+  %c864 = integer_literal $Builtin.Int16, 0
+  %d865 = builtin "cmp_ne_Int16"(%r863, %c864) : $Builtin.Int1
+  cond_fail %d865 : $Builtin.Int1, "sdiv_Int16(-1, 5) is 0"
+  %c866 = integer_literal $Builtin.Int16, -1
+  %c867 = integer_literal $Builtin.Int16, 5
+  %r868 = builtin "srem_Int16"(%c866, %c867) : $Builtin.Int16
+  %c869 = integer_literal $Builtin.Int16, -1
+  %d870 = builtin "cmp_ne_Int16"(%r868, %c869) : $Builtin.Int1
+  cond_fail %d870 : $Builtin.Int1, "srem_Int16(-1, 5) is -1"
+  %c871 = integer_literal $Builtin.Int16, 5
+  %c872 = integer_literal $Builtin.Int16, -1
+  %r873 = builtin "sdiv_Int16"(%c871, %c872) : $Builtin.Int16
+  %c874 = integer_literal $Builtin.Int16, -5
+  %d875 = builtin "cmp_ne_Int16"(%r873, %c874) : $Builtin.Int1
+  cond_fail %d875 : $Builtin.Int1, "sdiv_Int16(5, -1) is -5"
+  %c876 = integer_literal $Builtin.Int16, 5
+  %c877 = integer_literal $Builtin.Int16, -1
+  %r878 = builtin "srem_Int16"(%c876, %c877) : $Builtin.Int16
+  %c879 = integer_literal $Builtin.Int16, 0
+  %d880 = builtin "cmp_ne_Int16"(%r878, %c879) : $Builtin.Int1
+  cond_fail %d880 : $Builtin.Int1, "srem_Int16(5, -1) is 0"
+  %c881 = integer_literal $Builtin.Int16, 32767
+  %c882 = integer_literal $Builtin.Int16, 2
+  %r883 = builtin "sdiv_Int16"(%c881, %c882) : $Builtin.Int16
+  %c884 = integer_literal $Builtin.Int16, 16383
+  %d885 = builtin "cmp_ne_Int16"(%r883, %c884) : $Builtin.Int1
+  cond_fail %d885 : $Builtin.Int1, "sdiv_Int16(32767, 2) is 16383"
+  %c886 = integer_literal $Builtin.Int16, 32767
+  %c887 = integer_literal $Builtin.Int16, 2
+  %r888 = builtin "srem_Int16"(%c886, %c887) : $Builtin.Int16
+  %c889 = integer_literal $Builtin.Int16, 1
+  %d890 = builtin "cmp_ne_Int16"(%r888, %c889) : $Builtin.Int1
+  cond_fail %d890 : $Builtin.Int1, "srem_Int16(32767, 2) is 1"
+  %c891 = integer_literal $Builtin.Int16, -32768
+  %c892 = integer_literal $Builtin.Int16, 2
+  %r893 = builtin "sdiv_Int16"(%c891, %c892) : $Builtin.Int16
+  %c894 = integer_literal $Builtin.Int16, -16384
+  %d895 = builtin "cmp_ne_Int16"(%r893, %c894) : $Builtin.Int1
+  cond_fail %d895 : $Builtin.Int1, "sdiv_Int16(-32768, 2) is -16384"
+  %c896 = integer_literal $Builtin.Int16, -32768
+  %c897 = integer_literal $Builtin.Int16, 2
+  %r898 = builtin "srem_Int16"(%c896, %c897) : $Builtin.Int16
+  %c899 = integer_literal $Builtin.Int16, 0
+  %d900 = builtin "cmp_ne_Int16"(%r898, %c899) : $Builtin.Int1
+  cond_fail %d900 : $Builtin.Int1, "srem_Int16(-32768, 2) is 0"
+  %c901 = integer_literal $Builtin.Int16, -32768
+  %c902 = integer_literal $Builtin.Int16, -2
+  %r903 = builtin "sdiv_Int16"(%c901, %c902) : $Builtin.Int16
+  %c904 = integer_literal $Builtin.Int16, 16384
+  %d905 = builtin "cmp_ne_Int16"(%r903, %c904) : $Builtin.Int1
+  cond_fail %d905 : $Builtin.Int1, "sdiv_Int16(-32768, -2) is 16384"
+  %c906 = integer_literal $Builtin.Int16, -32768
+  %c907 = integer_literal $Builtin.Int16, -2
+  %r908 = builtin "srem_Int16"(%c906, %c907) : $Builtin.Int16
+  %c909 = integer_literal $Builtin.Int16, 0
+  %d910 = builtin "cmp_ne_Int16"(%r908, %c909) : $Builtin.Int1
+  cond_fail %d910 : $Builtin.Int1, "srem_Int16(-32768, -2) is 0"
+  %c911 = integer_literal $Builtin.Int16, -32767
+  %c912 = integer_literal $Builtin.Int16, -1
+  %r913 = builtin "sdiv_Int16"(%c911, %c912) : $Builtin.Int16
+  %c914 = integer_literal $Builtin.Int16, 32767
+  %d915 = builtin "cmp_ne_Int16"(%r913, %c914) : $Builtin.Int1
+  cond_fail %d915 : $Builtin.Int1, "sdiv_Int16(-32767, -1) is 32767"
+  %c916 = integer_literal $Builtin.Int16, -32767
+  %c917 = integer_literal $Builtin.Int16, -1
+  %r918 = builtin "srem_Int16"(%c916, %c917) : $Builtin.Int16
+  %c919 = integer_literal $Builtin.Int16, 0
+  %d920 = builtin "cmp_ne_Int16"(%r918, %c919) : $Builtin.Int1
+  cond_fail %d920 : $Builtin.Int1, "srem_Int16(-32767, -1) is 0"
+  %c921 = integer_literal $Builtin.Int16, 32767
+  %c922 = integer_literal $Builtin.Int16, 32767
+  %r923 = builtin "sdiv_Int16"(%c921, %c922) : $Builtin.Int16
+  %c924 = integer_literal $Builtin.Int16, 1
+  %d925 = builtin "cmp_ne_Int16"(%r923, %c924) : $Builtin.Int1
+  cond_fail %d925 : $Builtin.Int1, "sdiv_Int16(32767, 32767) is 1"
+  %c926 = integer_literal $Builtin.Int16, 32767
+  %c927 = integer_literal $Builtin.Int16, 32767
+  %r928 = builtin "srem_Int16"(%c926, %c927) : $Builtin.Int16
+  %c929 = integer_literal $Builtin.Int16, 0
+  %d930 = builtin "cmp_ne_Int16"(%r928, %c929) : $Builtin.Int1
+  cond_fail %d930 : $Builtin.Int1, "srem_Int16(32767, 32767) is 0"
+  %c931 = integer_literal $Builtin.Int16, -100
+  %c932 = integer_literal $Builtin.Int16, 7
+  %r933 = builtin "sdiv_Int16"(%c931, %c932) : $Builtin.Int16
+  %c934 = integer_literal $Builtin.Int16, -14
+  %d935 = builtin "cmp_ne_Int16"(%r933, %c934) : $Builtin.Int1
+  cond_fail %d935 : $Builtin.Int1, "sdiv_Int16(-100, 7) is -14"
+  %c936 = integer_literal $Builtin.Int16, -100
+  %c937 = integer_literal $Builtin.Int16, 7
+  %r938 = builtin "srem_Int16"(%c936, %c937) : $Builtin.Int16
+  %c939 = integer_literal $Builtin.Int16, -2
+  %d940 = builtin "cmp_ne_Int16"(%r938, %c939) : $Builtin.Int1
+  cond_fail %d940 : $Builtin.Int1, "srem_Int16(-100, 7) is -2"
+  %c941 = integer_literal $Builtin.Int16, 100
+  %c942 = integer_literal $Builtin.Int16, -7
+  %r943 = builtin "sdiv_Int16"(%c941, %c942) : $Builtin.Int16
+  %c944 = integer_literal $Builtin.Int16, -14
+  %d945 = builtin "cmp_ne_Int16"(%r943, %c944) : $Builtin.Int1
+  cond_fail %d945 : $Builtin.Int1, "sdiv_Int16(100, -7) is -14"
+  %c946 = integer_literal $Builtin.Int16, 100
+  %c947 = integer_literal $Builtin.Int16, -7
+  %r948 = builtin "srem_Int16"(%c946, %c947) : $Builtin.Int16
+  %c949 = integer_literal $Builtin.Int16, 2
+  %d950 = builtin "cmp_ne_Int16"(%r948, %c949) : $Builtin.Int1
+  cond_fail %d950 : $Builtin.Int1, "srem_Int16(100, -7) is 2"
+  %c951 = integer_literal $Builtin.Int16, 1000
+  %c952 = integer_literal $Builtin.Int16, -33
+  %r953 = builtin "sdiv_Int16"(%c951, %c952) : $Builtin.Int16
+  %c954 = integer_literal $Builtin.Int16, -30
+  %d955 = builtin "cmp_ne_Int16"(%r953, %c954) : $Builtin.Int1
+  cond_fail %d955 : $Builtin.Int1, "sdiv_Int16(1000, -33) is -30"
+  %c956 = integer_literal $Builtin.Int16, 1000
+  %c957 = integer_literal $Builtin.Int16, -33
+  %r958 = builtin "srem_Int16"(%c956, %c957) : $Builtin.Int16
+  %c959 = integer_literal $Builtin.Int16, 10
+  %d960 = builtin "cmp_ne_Int16"(%r958, %c959) : $Builtin.Int1
+  cond_fail %d960 : $Builtin.Int1, "srem_Int16(1000, -33) is 10"
+  %c961 = integer_literal $Builtin.Int16, -1000
+  %c962 = integer_literal $Builtin.Int16, 33
+  %r963 = builtin "sdiv_Int16"(%c961, %c962) : $Builtin.Int16
+  %c964 = integer_literal $Builtin.Int16, -30
+  %d965 = builtin "cmp_ne_Int16"(%r963, %c964) : $Builtin.Int1
+  cond_fail %d965 : $Builtin.Int1, "sdiv_Int16(-1000, 33) is -30"
+  %c966 = integer_literal $Builtin.Int16, -1000
+  %c967 = integer_literal $Builtin.Int16, 33
+  %r968 = builtin "srem_Int16"(%c966, %c967) : $Builtin.Int16
+  %c969 = integer_literal $Builtin.Int16, -10
+  %d970 = builtin "cmp_ne_Int16"(%r968, %c969) : $Builtin.Int1
+  cond_fail %d970 : $Builtin.Int1, "srem_Int16(-1000, 33) is -10"
+  %c971 = integer_literal $Builtin.Int16, -1000
+  %c972 = integer_literal $Builtin.Int16, -33
+  %r973 = builtin "sdiv_Int16"(%c971, %c972) : $Builtin.Int16
+  %c974 = integer_literal $Builtin.Int16, 30
+  %d975 = builtin "cmp_ne_Int16"(%r973, %c974) : $Builtin.Int1
+  cond_fail %d975 : $Builtin.Int1, "sdiv_Int16(-1000, -33) is 30"
+  %c976 = integer_literal $Builtin.Int16, -1000
+  %c977 = integer_literal $Builtin.Int16, -33
+  %r978 = builtin "srem_Int16"(%c976, %c977) : $Builtin.Int16
+  %c979 = integer_literal $Builtin.Int16, -10
+  %d980 = builtin "cmp_ne_Int16"(%r978, %c979) : $Builtin.Int1
+  cond_fail %d980 : $Builtin.Int1, "srem_Int16(-1000, -33) is -10"
+  %c981 = integer_literal $Builtin.Int16, 7
+  %c982 = integer_literal $Builtin.Int16, 2
+  %r983 = builtin "udiv_Int16"(%c981, %c982) : $Builtin.Int16
+  %c984 = integer_literal $Builtin.Int16, 3
+  %d985 = builtin "cmp_ne_Int16"(%r983, %c984) : $Builtin.Int1
+  cond_fail %d985 : $Builtin.Int1, "udiv_Int16(7, 2) is 3"
+  %c986 = integer_literal $Builtin.Int16, 7
+  %c987 = integer_literal $Builtin.Int16, 2
+  %r988 = builtin "urem_Int16"(%c986, %c987) : $Builtin.Int16
+  %c989 = integer_literal $Builtin.Int16, 1
+  %d990 = builtin "cmp_ne_Int16"(%r988, %c989) : $Builtin.Int1
+  cond_fail %d990 : $Builtin.Int1, "urem_Int16(7, 2) is 1"
+  %c991 = integer_literal $Builtin.Int16, -1
+  %c992 = integer_literal $Builtin.Int16, 10
+  %r993 = builtin "udiv_Int16"(%c991, %c992) : $Builtin.Int16
+  %c994 = integer_literal $Builtin.Int16, 6553
+  %d995 = builtin "cmp_ne_Int16"(%r993, %c994) : $Builtin.Int1
+  cond_fail %d995 : $Builtin.Int1, "udiv_Int16(-1, 10) is 6553"
+  %c996 = integer_literal $Builtin.Int16, -1
+  %c997 = integer_literal $Builtin.Int16, 10
+  %r998 = builtin "urem_Int16"(%c996, %c997) : $Builtin.Int16
+  %c999 = integer_literal $Builtin.Int16, 5
+  %d1000 = builtin "cmp_ne_Int16"(%r998, %c999) : $Builtin.Int1
+  cond_fail %d1000 : $Builtin.Int1, "urem_Int16(-1, 10) is 5"
+  %c1001 = integer_literal $Builtin.Int16, -1
+  %c1002 = integer_literal $Builtin.Int16, 2
+  %r1003 = builtin "udiv_Int16"(%c1001, %c1002) : $Builtin.Int16
+  %c1004 = integer_literal $Builtin.Int16, 32767
+  %d1005 = builtin "cmp_ne_Int16"(%r1003, %c1004) : $Builtin.Int1
+  cond_fail %d1005 : $Builtin.Int1, "udiv_Int16(-1, 2) is 32767"
+  %c1006 = integer_literal $Builtin.Int16, -1
+  %c1007 = integer_literal $Builtin.Int16, 2
+  %r1008 = builtin "urem_Int16"(%c1006, %c1007) : $Builtin.Int16
+  %c1009 = integer_literal $Builtin.Int16, 1
+  %d1010 = builtin "cmp_ne_Int16"(%r1008, %c1009) : $Builtin.Int1
+  cond_fail %d1010 : $Builtin.Int1, "urem_Int16(-1, 2) is 1"
+  %c1011 = integer_literal $Builtin.Int16, -1
+  %c1012 = integer_literal $Builtin.Int16, -1
+  %r1013 = builtin "udiv_Int16"(%c1011, %c1012) : $Builtin.Int16
+  %c1014 = integer_literal $Builtin.Int16, 1
+  %d1015 = builtin "cmp_ne_Int16"(%r1013, %c1014) : $Builtin.Int1
+  cond_fail %d1015 : $Builtin.Int1, "udiv_Int16(-1, -1) is 1"
+  %c1016 = integer_literal $Builtin.Int16, -1
+  %c1017 = integer_literal $Builtin.Int16, -1
+  %r1018 = builtin "urem_Int16"(%c1016, %c1017) : $Builtin.Int16
+  %c1019 = integer_literal $Builtin.Int16, 0
+  %d1020 = builtin "cmp_ne_Int16"(%r1018, %c1019) : $Builtin.Int1
+  cond_fail %d1020 : $Builtin.Int1, "urem_Int16(-1, -1) is 0"
+  %c1021 = integer_literal $Builtin.Int16, -2
+  %c1022 = integer_literal $Builtin.Int16, -1
+  %r1023 = builtin "udiv_Int16"(%c1021, %c1022) : $Builtin.Int16
+  %c1024 = integer_literal $Builtin.Int16, 0
+  %d1025 = builtin "cmp_ne_Int16"(%r1023, %c1024) : $Builtin.Int1
+  cond_fail %d1025 : $Builtin.Int1, "udiv_Int16(-2, -1) is 0"
+  %c1026 = integer_literal $Builtin.Int16, -2
+  %c1027 = integer_literal $Builtin.Int16, -1
+  %r1028 = builtin "urem_Int16"(%c1026, %c1027) : $Builtin.Int16
+  %c1029 = integer_literal $Builtin.Int16, -2
+  %d1030 = builtin "cmp_ne_Int16"(%r1028, %c1029) : $Builtin.Int1
+  cond_fail %d1030 : $Builtin.Int1, "urem_Int16(-2, -1) is -2"
+  %c1031 = integer_literal $Builtin.Int16, -32768
+  %c1032 = integer_literal $Builtin.Int16, 3
+  %r1033 = builtin "udiv_Int16"(%c1031, %c1032) : $Builtin.Int16
+  %c1034 = integer_literal $Builtin.Int16, 10922
+  %d1035 = builtin "cmp_ne_Int16"(%r1033, %c1034) : $Builtin.Int1
+  cond_fail %d1035 : $Builtin.Int1, "udiv_Int16(-32768, 3) is 10922"
+  %c1036 = integer_literal $Builtin.Int16, -32768
+  %c1037 = integer_literal $Builtin.Int16, 3
+  %r1038 = builtin "urem_Int16"(%c1036, %c1037) : $Builtin.Int16
+  %c1039 = integer_literal $Builtin.Int16, 2
+  %d1040 = builtin "cmp_ne_Int16"(%r1038, %c1039) : $Builtin.Int1
+  cond_fail %d1040 : $Builtin.Int1, "urem_Int16(-32768, 3) is 2"
+  %c1041 = integer_literal $Builtin.Int16, -32768
+  %c1042 = integer_literal $Builtin.Int16, 32767
+  %r1043 = builtin "udiv_Int16"(%c1041, %c1042) : $Builtin.Int16
+  %c1044 = integer_literal $Builtin.Int16, 1
+  %d1045 = builtin "cmp_ne_Int16"(%r1043, %c1044) : $Builtin.Int1
+  cond_fail %d1045 : $Builtin.Int1, "udiv_Int16(-32768, 32767) is 1"
+  %c1046 = integer_literal $Builtin.Int16, -32768
+  %c1047 = integer_literal $Builtin.Int16, 32767
+  %r1048 = builtin "urem_Int16"(%c1046, %c1047) : $Builtin.Int16
+  %c1049 = integer_literal $Builtin.Int16, 1
+  %d1050 = builtin "cmp_ne_Int16"(%r1048, %c1049) : $Builtin.Int1
+  cond_fail %d1050 : $Builtin.Int1, "urem_Int16(-32768, 32767) is 1"
+  %c1051 = integer_literal $Builtin.Int16, 32767
+  %c1052 = integer_literal $Builtin.Int16, 2
+  %r1053 = builtin "udiv_Int16"(%c1051, %c1052) : $Builtin.Int16
+  %c1054 = integer_literal $Builtin.Int16, 16383
+  %d1055 = builtin "cmp_ne_Int16"(%r1053, %c1054) : $Builtin.Int1
+  cond_fail %d1055 : $Builtin.Int1, "udiv_Int16(32767, 2) is 16383"
+  %c1056 = integer_literal $Builtin.Int16, 32767
+  %c1057 = integer_literal $Builtin.Int16, 2
+  %r1058 = builtin "urem_Int16"(%c1056, %c1057) : $Builtin.Int16
+  %c1059 = integer_literal $Builtin.Int16, 1
+  %d1060 = builtin "cmp_ne_Int16"(%r1058, %c1059) : $Builtin.Int1
+  cond_fail %d1060 : $Builtin.Int1, "urem_Int16(32767, 2) is 1"
+  %c1061 = integer_literal $Builtin.Int16, 0
+  %c1062 = integer_literal $Builtin.Int16, 5
+  %r1063 = builtin "udiv_Int16"(%c1061, %c1062) : $Builtin.Int16
+  %c1064 = integer_literal $Builtin.Int16, 0
+  %d1065 = builtin "cmp_ne_Int16"(%r1063, %c1064) : $Builtin.Int1
+  cond_fail %d1065 : $Builtin.Int1, "udiv_Int16(0, 5) is 0"
+  %c1066 = integer_literal $Builtin.Int16, 0
+  %c1067 = integer_literal $Builtin.Int16, 5
+  %r1068 = builtin "urem_Int16"(%c1066, %c1067) : $Builtin.Int16
+  %c1069 = integer_literal $Builtin.Int16, 0
+  %d1070 = builtin "cmp_ne_Int16"(%r1068, %c1069) : $Builtin.Int1
+  cond_fail %d1070 : $Builtin.Int1, "urem_Int16(0, 5) is 0"
+  %c1071 = integer_literal $Builtin.Int16, 200
+  %c1072 = integer_literal $Builtin.Int16, 7
+  %r1073 = builtin "udiv_Int16"(%c1071, %c1072) : $Builtin.Int16
+  %c1074 = integer_literal $Builtin.Int16, 28
+  %d1075 = builtin "cmp_ne_Int16"(%r1073, %c1074) : $Builtin.Int1
+  cond_fail %d1075 : $Builtin.Int1, "udiv_Int16(200, 7) is 28"
+  %c1076 = integer_literal $Builtin.Int16, 200
+  %c1077 = integer_literal $Builtin.Int16, 7
+  %r1078 = builtin "urem_Int16"(%c1076, %c1077) : $Builtin.Int16
+  %c1079 = integer_literal $Builtin.Int16, 4
+  %d1080 = builtin "cmp_ne_Int16"(%r1078, %c1079) : $Builtin.Int1
+  cond_fail %d1080 : $Builtin.Int1, "urem_Int16(200, 7) is 4"
+  %c1081 = integer_literal $Builtin.Int16, -56
+  %c1082 = integer_literal $Builtin.Int16, -57
+  %r1083 = builtin "udiv_Int16"(%c1081, %c1082) : $Builtin.Int16
+  %c1084 = integer_literal $Builtin.Int16, 1
+  %d1085 = builtin "cmp_ne_Int16"(%r1083, %c1084) : $Builtin.Int1
+  cond_fail %d1085 : $Builtin.Int1, "udiv_Int16(-56, -57) is 1"
+  %c1086 = integer_literal $Builtin.Int16, -56
+  %c1087 = integer_literal $Builtin.Int16, -57
+  %r1088 = builtin "urem_Int16"(%c1086, %c1087) : $Builtin.Int16
+  %c1089 = integer_literal $Builtin.Int16, 1
+  %d1090 = builtin "cmp_ne_Int16"(%r1088, %c1089) : $Builtin.Int1
+  cond_fail %d1090 : $Builtin.Int1, "urem_Int16(-56, -57) is 1"
+  %c1091 = integer_literal $Builtin.Int16, 1
+  %c1092 = integer_literal $Builtin.Int16, -1
+  %r1093 = builtin "udiv_Int16"(%c1091, %c1092) : $Builtin.Int16
+  %c1094 = integer_literal $Builtin.Int16, 0
+  %d1095 = builtin "cmp_ne_Int16"(%r1093, %c1094) : $Builtin.Int1
+  cond_fail %d1095 : $Builtin.Int1, "udiv_Int16(1, -1) is 0"
+  %c1096 = integer_literal $Builtin.Int16, 1
+  %c1097 = integer_literal $Builtin.Int16, -1
+  %r1098 = builtin "urem_Int16"(%c1096, %c1097) : $Builtin.Int16
+  %c1099 = integer_literal $Builtin.Int16, 1
+  %d1100 = builtin "cmp_ne_Int16"(%r1098, %c1099) : $Builtin.Int1
+  cond_fail %d1100 : $Builtin.Int1, "urem_Int16(1, -1) is 1"
+  %c1101 = integer_literal $Builtin.Int16, -32768
+  %c1102 = integer_literal $Builtin.Int16, -32767
+  %r1103 = builtin "udiv_Int16"(%c1101, %c1102) : $Builtin.Int16
+  %c1104 = integer_literal $Builtin.Int16, 0
+  %d1105 = builtin "cmp_ne_Int16"(%r1103, %c1104) : $Builtin.Int1
+  cond_fail %d1105 : $Builtin.Int1, "udiv_Int16(-32768, -32767) is 0"
+  %c1106 = integer_literal $Builtin.Int16, -32768
+  %c1107 = integer_literal $Builtin.Int16, -32767
+  %r1108 = builtin "urem_Int16"(%c1106, %c1107) : $Builtin.Int16
+  %c1109 = integer_literal $Builtin.Int16, -32768
+  %d1110 = builtin "cmp_ne_Int16"(%r1108, %c1109) : $Builtin.Int1
+  cond_fail %d1110 : $Builtin.Int1, "urem_Int16(-32768, -32767) is -32768"
+  %c1111 = integer_literal $Builtin.Int32, 1
+  %c1112 = integer_literal $Builtin.Int32, 0
+  %r1113 = builtin "shl_Int32"(%c1111, %c1112) : $Builtin.Int32
+  %c1114 = integer_literal $Builtin.Int32, 1
+  %d1115 = builtin "cmp_ne_Int32"(%r1113, %c1114) : $Builtin.Int1
+  cond_fail %d1115 : $Builtin.Int1, "shl_Int32(1, 0) is 1"
+  %c1116 = integer_literal $Builtin.Int32, 1
+  %c1117 = integer_literal $Builtin.Int32, 0
+  %r1118 = builtin "lshr_Int32"(%c1116, %c1117) : $Builtin.Int32
+  %c1119 = integer_literal $Builtin.Int32, 1
+  %d1120 = builtin "cmp_ne_Int32"(%r1118, %c1119) : $Builtin.Int1
+  cond_fail %d1120 : $Builtin.Int1, "lshr_Int32(1, 0) is 1"
+  %c1121 = integer_literal $Builtin.Int32, 1
+  %c1122 = integer_literal $Builtin.Int32, 0
+  %r1123 = builtin "ashr_Int32"(%c1121, %c1122) : $Builtin.Int32
+  %c1124 = integer_literal $Builtin.Int32, 1
+  %d1125 = builtin "cmp_ne_Int32"(%r1123, %c1124) : $Builtin.Int1
+  cond_fail %d1125 : $Builtin.Int1, "ashr_Int32(1, 0) is 1"
+  %c1126 = integer_literal $Builtin.Int32, 1
+  %c1127 = integer_literal $Builtin.Int32, 1
+  %r1128 = builtin "shl_Int32"(%c1126, %c1127) : $Builtin.Int32
+  %c1129 = integer_literal $Builtin.Int32, 2
+  %d1130 = builtin "cmp_ne_Int32"(%r1128, %c1129) : $Builtin.Int1
+  cond_fail %d1130 : $Builtin.Int1, "shl_Int32(1, 1) is 2"
+  %c1131 = integer_literal $Builtin.Int32, 1
+  %c1132 = integer_literal $Builtin.Int32, 1
+  %r1133 = builtin "lshr_Int32"(%c1131, %c1132) : $Builtin.Int32
+  %c1134 = integer_literal $Builtin.Int32, 0
+  %d1135 = builtin "cmp_ne_Int32"(%r1133, %c1134) : $Builtin.Int1
+  cond_fail %d1135 : $Builtin.Int1, "lshr_Int32(1, 1) is 0"
+  %c1136 = integer_literal $Builtin.Int32, 1
+  %c1137 = integer_literal $Builtin.Int32, 1
+  %r1138 = builtin "ashr_Int32"(%c1136, %c1137) : $Builtin.Int32
+  %c1139 = integer_literal $Builtin.Int32, 0
+  %d1140 = builtin "cmp_ne_Int32"(%r1138, %c1139) : $Builtin.Int1
+  cond_fail %d1140 : $Builtin.Int1, "ashr_Int32(1, 1) is 0"
+  %c1141 = integer_literal $Builtin.Int32, 1
+  %c1142 = integer_literal $Builtin.Int32, 16
+  %r1143 = builtin "shl_Int32"(%c1141, %c1142) : $Builtin.Int32
+  %c1144 = integer_literal $Builtin.Int32, 65536
+  %d1145 = builtin "cmp_ne_Int32"(%r1143, %c1144) : $Builtin.Int1
+  cond_fail %d1145 : $Builtin.Int1, "shl_Int32(1, 16) is 65536"
+  %c1146 = integer_literal $Builtin.Int32, 1
+  %c1147 = integer_literal $Builtin.Int32, 16
+  %r1148 = builtin "lshr_Int32"(%c1146, %c1147) : $Builtin.Int32
+  %c1149 = integer_literal $Builtin.Int32, 0
+  %d1150 = builtin "cmp_ne_Int32"(%r1148, %c1149) : $Builtin.Int1
+  cond_fail %d1150 : $Builtin.Int1, "lshr_Int32(1, 16) is 0"
+  %c1151 = integer_literal $Builtin.Int32, 1
+  %c1152 = integer_literal $Builtin.Int32, 16
+  %r1153 = builtin "ashr_Int32"(%c1151, %c1152) : $Builtin.Int32
+  %c1154 = integer_literal $Builtin.Int32, 0
+  %d1155 = builtin "cmp_ne_Int32"(%r1153, %c1154) : $Builtin.Int1
+  cond_fail %d1155 : $Builtin.Int1, "ashr_Int32(1, 16) is 0"
+  %c1156 = integer_literal $Builtin.Int32, 1
+  %c1157 = integer_literal $Builtin.Int32, 31
+  %r1158 = builtin "shl_Int32"(%c1156, %c1157) : $Builtin.Int32
+  %c1159 = integer_literal $Builtin.Int32, -2147483648
+  %d1160 = builtin "cmp_ne_Int32"(%r1158, %c1159) : $Builtin.Int1
+  cond_fail %d1160 : $Builtin.Int1, "shl_Int32(1, 31) is -2147483648"
+  %c1161 = integer_literal $Builtin.Int32, 1
+  %c1162 = integer_literal $Builtin.Int32, 31
+  %r1163 = builtin "lshr_Int32"(%c1161, %c1162) : $Builtin.Int32
+  %c1164 = integer_literal $Builtin.Int32, 0
+  %d1165 = builtin "cmp_ne_Int32"(%r1163, %c1164) : $Builtin.Int1
+  cond_fail %d1165 : $Builtin.Int1, "lshr_Int32(1, 31) is 0"
+  %c1166 = integer_literal $Builtin.Int32, 1
+  %c1167 = integer_literal $Builtin.Int32, 31
+  %r1168 = builtin "ashr_Int32"(%c1166, %c1167) : $Builtin.Int32
+  %c1169 = integer_literal $Builtin.Int32, 0
+  %d1170 = builtin "cmp_ne_Int32"(%r1168, %c1169) : $Builtin.Int1
+  cond_fail %d1170 : $Builtin.Int1, "ashr_Int32(1, 31) is 0"
+  %c1171 = integer_literal $Builtin.Int32, -1
+  %c1172 = integer_literal $Builtin.Int32, 0
+  %r1173 = builtin "shl_Int32"(%c1171, %c1172) : $Builtin.Int32
+  %c1174 = integer_literal $Builtin.Int32, -1
+  %d1175 = builtin "cmp_ne_Int32"(%r1173, %c1174) : $Builtin.Int1
+  cond_fail %d1175 : $Builtin.Int1, "shl_Int32(-1, 0) is -1"
+  %c1176 = integer_literal $Builtin.Int32, -1
+  %c1177 = integer_literal $Builtin.Int32, 0
+  %r1178 = builtin "lshr_Int32"(%c1176, %c1177) : $Builtin.Int32
+  %c1179 = integer_literal $Builtin.Int32, -1
+  %d1180 = builtin "cmp_ne_Int32"(%r1178, %c1179) : $Builtin.Int1
+  cond_fail %d1180 : $Builtin.Int1, "lshr_Int32(-1, 0) is -1"
+  %c1181 = integer_literal $Builtin.Int32, -1
+  %c1182 = integer_literal $Builtin.Int32, 0
+  %r1183 = builtin "ashr_Int32"(%c1181, %c1182) : $Builtin.Int32
+  %c1184 = integer_literal $Builtin.Int32, -1
+  %d1185 = builtin "cmp_ne_Int32"(%r1183, %c1184) : $Builtin.Int1
+  cond_fail %d1185 : $Builtin.Int1, "ashr_Int32(-1, 0) is -1"
+  %c1186 = integer_literal $Builtin.Int32, -1
+  %c1187 = integer_literal $Builtin.Int32, 1
+  %r1188 = builtin "shl_Int32"(%c1186, %c1187) : $Builtin.Int32
+  %c1189 = integer_literal $Builtin.Int32, -2
+  %d1190 = builtin "cmp_ne_Int32"(%r1188, %c1189) : $Builtin.Int1
+  cond_fail %d1190 : $Builtin.Int1, "shl_Int32(-1, 1) is -2"
+  %c1191 = integer_literal $Builtin.Int32, -1
+  %c1192 = integer_literal $Builtin.Int32, 1
+  %r1193 = builtin "lshr_Int32"(%c1191, %c1192) : $Builtin.Int32
+  %c1194 = integer_literal $Builtin.Int32, 2147483647
+  %d1195 = builtin "cmp_ne_Int32"(%r1193, %c1194) : $Builtin.Int1
+  cond_fail %d1195 : $Builtin.Int1, "lshr_Int32(-1, 1) is 2147483647"
+  %c1196 = integer_literal $Builtin.Int32, -1
+  %c1197 = integer_literal $Builtin.Int32, 1
+  %r1198 = builtin "ashr_Int32"(%c1196, %c1197) : $Builtin.Int32
+  %c1199 = integer_literal $Builtin.Int32, -1
+  %d1200 = builtin "cmp_ne_Int32"(%r1198, %c1199) : $Builtin.Int1
+  cond_fail %d1200 : $Builtin.Int1, "ashr_Int32(-1, 1) is -1"
+  %c1201 = integer_literal $Builtin.Int32, -1
+  %c1202 = integer_literal $Builtin.Int32, 16
+  %r1203 = builtin "shl_Int32"(%c1201, %c1202) : $Builtin.Int32
+  %c1204 = integer_literal $Builtin.Int32, -65536
+  %d1205 = builtin "cmp_ne_Int32"(%r1203, %c1204) : $Builtin.Int1
+  cond_fail %d1205 : $Builtin.Int1, "shl_Int32(-1, 16) is -65536"
+  %c1206 = integer_literal $Builtin.Int32, -1
+  %c1207 = integer_literal $Builtin.Int32, 16
+  %r1208 = builtin "lshr_Int32"(%c1206, %c1207) : $Builtin.Int32
+  %c1209 = integer_literal $Builtin.Int32, 65535
+  %d1210 = builtin "cmp_ne_Int32"(%r1208, %c1209) : $Builtin.Int1
+  cond_fail %d1210 : $Builtin.Int1, "lshr_Int32(-1, 16) is 65535"
+  %c1211 = integer_literal $Builtin.Int32, -1
+  %c1212 = integer_literal $Builtin.Int32, 16
+  %r1213 = builtin "ashr_Int32"(%c1211, %c1212) : $Builtin.Int32
+  %c1214 = integer_literal $Builtin.Int32, -1
+  %d1215 = builtin "cmp_ne_Int32"(%r1213, %c1214) : $Builtin.Int1
+  cond_fail %d1215 : $Builtin.Int1, "ashr_Int32(-1, 16) is -1"
+  %c1216 = integer_literal $Builtin.Int32, -1
+  %c1217 = integer_literal $Builtin.Int32, 31
+  %r1218 = builtin "shl_Int32"(%c1216, %c1217) : $Builtin.Int32
+  %c1219 = integer_literal $Builtin.Int32, -2147483648
+  %d1220 = builtin "cmp_ne_Int32"(%r1218, %c1219) : $Builtin.Int1
+  cond_fail %d1220 : $Builtin.Int1, "shl_Int32(-1, 31) is -2147483648"
+  %c1221 = integer_literal $Builtin.Int32, -1
+  %c1222 = integer_literal $Builtin.Int32, 31
+  %r1223 = builtin "lshr_Int32"(%c1221, %c1222) : $Builtin.Int32
+  %c1224 = integer_literal $Builtin.Int32, 1
+  %d1225 = builtin "cmp_ne_Int32"(%r1223, %c1224) : $Builtin.Int1
+  cond_fail %d1225 : $Builtin.Int1, "lshr_Int32(-1, 31) is 1"
+  %c1226 = integer_literal $Builtin.Int32, -1
+  %c1227 = integer_literal $Builtin.Int32, 31
+  %r1228 = builtin "ashr_Int32"(%c1226, %c1227) : $Builtin.Int32
+  %c1229 = integer_literal $Builtin.Int32, -1
+  %d1230 = builtin "cmp_ne_Int32"(%r1228, %c1229) : $Builtin.Int1
+  cond_fail %d1230 : $Builtin.Int1, "ashr_Int32(-1, 31) is -1"
+  %c1231 = integer_literal $Builtin.Int32, -2147483648
+  %c1232 = integer_literal $Builtin.Int32, 0
+  %r1233 = builtin "shl_Int32"(%c1231, %c1232) : $Builtin.Int32
+  %c1234 = integer_literal $Builtin.Int32, -2147483648
+  %d1235 = builtin "cmp_ne_Int32"(%r1233, %c1234) : $Builtin.Int1
+  cond_fail %d1235 : $Builtin.Int1, "shl_Int32(-2147483648, 0) is -2147483648"
+  %c1236 = integer_literal $Builtin.Int32, -2147483648
+  %c1237 = integer_literal $Builtin.Int32, 0
+  %r1238 = builtin "lshr_Int32"(%c1236, %c1237) : $Builtin.Int32
+  %c1239 = integer_literal $Builtin.Int32, -2147483648
+  %d1240 = builtin "cmp_ne_Int32"(%r1238, %c1239) : $Builtin.Int1
+  cond_fail %d1240 : $Builtin.Int1, "lshr_Int32(-2147483648, 0) is -2147483648"
+  %c1241 = integer_literal $Builtin.Int32, -2147483648
+  %c1242 = integer_literal $Builtin.Int32, 0
+  %r1243 = builtin "ashr_Int32"(%c1241, %c1242) : $Builtin.Int32
+  %c1244 = integer_literal $Builtin.Int32, -2147483648
+  %d1245 = builtin "cmp_ne_Int32"(%r1243, %c1244) : $Builtin.Int1
+  cond_fail %d1245 : $Builtin.Int1, "ashr_Int32(-2147483648, 0) is -2147483648"
+  %c1246 = integer_literal $Builtin.Int32, -2147483648
+  %c1247 = integer_literal $Builtin.Int32, 1
+  %r1248 = builtin "shl_Int32"(%c1246, %c1247) : $Builtin.Int32
+  %c1249 = integer_literal $Builtin.Int32, 0
+  %d1250 = builtin "cmp_ne_Int32"(%r1248, %c1249) : $Builtin.Int1
+  cond_fail %d1250 : $Builtin.Int1, "shl_Int32(-2147483648, 1) is 0"
+  %c1251 = integer_literal $Builtin.Int32, -2147483648
+  %c1252 = integer_literal $Builtin.Int32, 1
+  %r1253 = builtin "lshr_Int32"(%c1251, %c1252) : $Builtin.Int32
+  %c1254 = integer_literal $Builtin.Int32, 1073741824
+  %d1255 = builtin "cmp_ne_Int32"(%r1253, %c1254) : $Builtin.Int1
+  cond_fail %d1255 : $Builtin.Int1, "lshr_Int32(-2147483648, 1) is 1073741824"
+  %c1256 = integer_literal $Builtin.Int32, -2147483648
+  %c1257 = integer_literal $Builtin.Int32, 1
+  %r1258 = builtin "ashr_Int32"(%c1256, %c1257) : $Builtin.Int32
+  %c1259 = integer_literal $Builtin.Int32, -1073741824
+  %d1260 = builtin "cmp_ne_Int32"(%r1258, %c1259) : $Builtin.Int1
+  cond_fail %d1260 : $Builtin.Int1, "ashr_Int32(-2147483648, 1) is -1073741824"
+  %c1261 = integer_literal $Builtin.Int32, -2147483648
+  %c1262 = integer_literal $Builtin.Int32, 16
+  %r1263 = builtin "shl_Int32"(%c1261, %c1262) : $Builtin.Int32
+  %c1264 = integer_literal $Builtin.Int32, 0
+  %d1265 = builtin "cmp_ne_Int32"(%r1263, %c1264) : $Builtin.Int1
+  cond_fail %d1265 : $Builtin.Int1, "shl_Int32(-2147483648, 16) is 0"
+  %c1266 = integer_literal $Builtin.Int32, -2147483648
+  %c1267 = integer_literal $Builtin.Int32, 16
+  %r1268 = builtin "lshr_Int32"(%c1266, %c1267) : $Builtin.Int32
+  %c1269 = integer_literal $Builtin.Int32, 32768
+  %d1270 = builtin "cmp_ne_Int32"(%r1268, %c1269) : $Builtin.Int1
+  cond_fail %d1270 : $Builtin.Int1, "lshr_Int32(-2147483648, 16) is 32768"
+  %c1271 = integer_literal $Builtin.Int32, -2147483648
+  %c1272 = integer_literal $Builtin.Int32, 16
+  %r1273 = builtin "ashr_Int32"(%c1271, %c1272) : $Builtin.Int32
+  %c1274 = integer_literal $Builtin.Int32, -32768
+  %d1275 = builtin "cmp_ne_Int32"(%r1273, %c1274) : $Builtin.Int1
+  cond_fail %d1275 : $Builtin.Int1, "ashr_Int32(-2147483648, 16) is -32768"
+  %c1276 = integer_literal $Builtin.Int32, -2147483648
+  %c1277 = integer_literal $Builtin.Int32, 31
+  %r1278 = builtin "shl_Int32"(%c1276, %c1277) : $Builtin.Int32
+  %c1279 = integer_literal $Builtin.Int32, 0
+  %d1280 = builtin "cmp_ne_Int32"(%r1278, %c1279) : $Builtin.Int1
+  cond_fail %d1280 : $Builtin.Int1, "shl_Int32(-2147483648, 31) is 0"
+  %c1281 = integer_literal $Builtin.Int32, -2147483648
+  %c1282 = integer_literal $Builtin.Int32, 31
+  %r1283 = builtin "lshr_Int32"(%c1281, %c1282) : $Builtin.Int32
+  %c1284 = integer_literal $Builtin.Int32, 1
+  %d1285 = builtin "cmp_ne_Int32"(%r1283, %c1284) : $Builtin.Int1
+  cond_fail %d1285 : $Builtin.Int1, "lshr_Int32(-2147483648, 31) is 1"
+  %c1286 = integer_literal $Builtin.Int32, -2147483648
+  %c1287 = integer_literal $Builtin.Int32, 31
+  %r1288 = builtin "ashr_Int32"(%c1286, %c1287) : $Builtin.Int32
+  %c1289 = integer_literal $Builtin.Int32, -1
+  %d1290 = builtin "cmp_ne_Int32"(%r1288, %c1289) : $Builtin.Int1
+  cond_fail %d1290 : $Builtin.Int1, "ashr_Int32(-2147483648, 31) is -1"
+  %c1291 = integer_literal $Builtin.Int32, -1515870811
+  %c1292 = integer_literal $Builtin.Int32, 0
+  %r1293 = builtin "shl_Int32"(%c1291, %c1292) : $Builtin.Int32
+  %c1294 = integer_literal $Builtin.Int32, -1515870811
+  %d1295 = builtin "cmp_ne_Int32"(%r1293, %c1294) : $Builtin.Int1
+  cond_fail %d1295 : $Builtin.Int1, "shl_Int32(-1515870811, 0) is -1515870811"
+  %c1296 = integer_literal $Builtin.Int32, -1515870811
+  %c1297 = integer_literal $Builtin.Int32, 0
+  %r1298 = builtin "lshr_Int32"(%c1296, %c1297) : $Builtin.Int32
+  %c1299 = integer_literal $Builtin.Int32, -1515870811
+  %d1300 = builtin "cmp_ne_Int32"(%r1298, %c1299) : $Builtin.Int1
+  cond_fail %d1300 : $Builtin.Int1, "lshr_Int32(-1515870811, 0) is -1515870811"
+  %c1301 = integer_literal $Builtin.Int32, -1515870811
+  %c1302 = integer_literal $Builtin.Int32, 0
+  %r1303 = builtin "ashr_Int32"(%c1301, %c1302) : $Builtin.Int32
+  %c1304 = integer_literal $Builtin.Int32, -1515870811
+  %d1305 = builtin "cmp_ne_Int32"(%r1303, %c1304) : $Builtin.Int1
+  cond_fail %d1305 : $Builtin.Int1, "ashr_Int32(-1515870811, 0) is -1515870811"
+  %c1306 = integer_literal $Builtin.Int32, -1515870811
+  %c1307 = integer_literal $Builtin.Int32, 1
+  %r1308 = builtin "shl_Int32"(%c1306, %c1307) : $Builtin.Int32
+  %c1309 = integer_literal $Builtin.Int32, 1263225674
+  %d1310 = builtin "cmp_ne_Int32"(%r1308, %c1309) : $Builtin.Int1
+  cond_fail %d1310 : $Builtin.Int1, "shl_Int32(-1515870811, 1) is 1263225674"
+  %c1311 = integer_literal $Builtin.Int32, -1515870811
+  %c1312 = integer_literal $Builtin.Int32, 1
+  %r1313 = builtin "lshr_Int32"(%c1311, %c1312) : $Builtin.Int32
+  %c1314 = integer_literal $Builtin.Int32, 1389548242
+  %d1315 = builtin "cmp_ne_Int32"(%r1313, %c1314) : $Builtin.Int1
+  cond_fail %d1315 : $Builtin.Int1, "lshr_Int32(-1515870811, 1) is 1389548242"
+  %c1316 = integer_literal $Builtin.Int32, -1515870811
+  %c1317 = integer_literal $Builtin.Int32, 1
+  %r1318 = builtin "ashr_Int32"(%c1316, %c1317) : $Builtin.Int32
+  %c1319 = integer_literal $Builtin.Int32, -757935406
+  %d1320 = builtin "cmp_ne_Int32"(%r1318, %c1319) : $Builtin.Int1
+  cond_fail %d1320 : $Builtin.Int1, "ashr_Int32(-1515870811, 1) is -757935406"
+  %c1321 = integer_literal $Builtin.Int32, -1515870811
+  %c1322 = integer_literal $Builtin.Int32, 16
+  %r1323 = builtin "shl_Int32"(%c1321, %c1322) : $Builtin.Int32
+  %c1324 = integer_literal $Builtin.Int32, -1515913216
+  %d1325 = builtin "cmp_ne_Int32"(%r1323, %c1324) : $Builtin.Int1
+  cond_fail %d1325 : $Builtin.Int1, "shl_Int32(-1515870811, 16) is -1515913216"
+  %c1326 = integer_literal $Builtin.Int32, -1515870811
+  %c1327 = integer_literal $Builtin.Int32, 16
+  %r1328 = builtin "lshr_Int32"(%c1326, %c1327) : $Builtin.Int32
+  %c1329 = integer_literal $Builtin.Int32, 42405
+  %d1330 = builtin "cmp_ne_Int32"(%r1328, %c1329) : $Builtin.Int1
+  cond_fail %d1330 : $Builtin.Int1, "lshr_Int32(-1515870811, 16) is 42405"
+  %c1331 = integer_literal $Builtin.Int32, -1515870811
+  %c1332 = integer_literal $Builtin.Int32, 16
+  %r1333 = builtin "ashr_Int32"(%c1331, %c1332) : $Builtin.Int32
+  %c1334 = integer_literal $Builtin.Int32, -23131
+  %d1335 = builtin "cmp_ne_Int32"(%r1333, %c1334) : $Builtin.Int1
+  cond_fail %d1335 : $Builtin.Int1, "ashr_Int32(-1515870811, 16) is -23131"
+  %c1336 = integer_literal $Builtin.Int32, -1515870811
+  %c1337 = integer_literal $Builtin.Int32, 31
+  %r1338 = builtin "shl_Int32"(%c1336, %c1337) : $Builtin.Int32
+  %c1339 = integer_literal $Builtin.Int32, -2147483648
+  %d1340 = builtin "cmp_ne_Int32"(%r1338, %c1339) : $Builtin.Int1
+  cond_fail %d1340 : $Builtin.Int1, "shl_Int32(-1515870811, 31) is -2147483648"
+  %c1341 = integer_literal $Builtin.Int32, -1515870811
+  %c1342 = integer_literal $Builtin.Int32, 31
+  %r1343 = builtin "lshr_Int32"(%c1341, %c1342) : $Builtin.Int32
+  %c1344 = integer_literal $Builtin.Int32, 1
+  %d1345 = builtin "cmp_ne_Int32"(%r1343, %c1344) : $Builtin.Int1
+  cond_fail %d1345 : $Builtin.Int1, "lshr_Int32(-1515870811, 31) is 1"
+  %c1346 = integer_literal $Builtin.Int32, -1515870811
+  %c1347 = integer_literal $Builtin.Int32, 31
+  %r1348 = builtin "ashr_Int32"(%c1346, %c1347) : $Builtin.Int32
+  %c1349 = integer_literal $Builtin.Int32, -1
+  %d1350 = builtin "cmp_ne_Int32"(%r1348, %c1349) : $Builtin.Int1
+  cond_fail %d1350 : $Builtin.Int1, "ashr_Int32(-1515870811, 31) is -1"
+  %c1351 = integer_literal $Builtin.Int32, 7
+  %c1352 = integer_literal $Builtin.Int32, 2
+  %r1353 = builtin "sdiv_Int32"(%c1351, %c1352) : $Builtin.Int32
+  %c1354 = integer_literal $Builtin.Int32, 3
+  %d1355 = builtin "cmp_ne_Int32"(%r1353, %c1354) : $Builtin.Int1
+  cond_fail %d1355 : $Builtin.Int1, "sdiv_Int32(7, 2) is 3"
+  %c1356 = integer_literal $Builtin.Int32, 7
+  %c1357 = integer_literal $Builtin.Int32, 2
+  %r1358 = builtin "srem_Int32"(%c1356, %c1357) : $Builtin.Int32
+  %c1359 = integer_literal $Builtin.Int32, 1
+  %d1360 = builtin "cmp_ne_Int32"(%r1358, %c1359) : $Builtin.Int1
+  cond_fail %d1360 : $Builtin.Int1, "srem_Int32(7, 2) is 1"
+  %c1361 = integer_literal $Builtin.Int32, -7
+  %c1362 = integer_literal $Builtin.Int32, 2
+  %r1363 = builtin "sdiv_Int32"(%c1361, %c1362) : $Builtin.Int32
+  %c1364 = integer_literal $Builtin.Int32, -3
+  %d1365 = builtin "cmp_ne_Int32"(%r1363, %c1364) : $Builtin.Int1
+  cond_fail %d1365 : $Builtin.Int1, "sdiv_Int32(-7, 2) is -3"
+  %c1366 = integer_literal $Builtin.Int32, -7
+  %c1367 = integer_literal $Builtin.Int32, 2
+  %r1368 = builtin "srem_Int32"(%c1366, %c1367) : $Builtin.Int32
+  %c1369 = integer_literal $Builtin.Int32, -1
+  %d1370 = builtin "cmp_ne_Int32"(%r1368, %c1369) : $Builtin.Int1
+  cond_fail %d1370 : $Builtin.Int1, "srem_Int32(-7, 2) is -1"
+  %c1371 = integer_literal $Builtin.Int32, 7
+  %c1372 = integer_literal $Builtin.Int32, -2
+  %r1373 = builtin "sdiv_Int32"(%c1371, %c1372) : $Builtin.Int32
+  %c1374 = integer_literal $Builtin.Int32, -3
+  %d1375 = builtin "cmp_ne_Int32"(%r1373, %c1374) : $Builtin.Int1
+  cond_fail %d1375 : $Builtin.Int1, "sdiv_Int32(7, -2) is -3"
+  %c1376 = integer_literal $Builtin.Int32, 7
+  %c1377 = integer_literal $Builtin.Int32, -2
+  %r1378 = builtin "srem_Int32"(%c1376, %c1377) : $Builtin.Int32
+  %c1379 = integer_literal $Builtin.Int32, 1
+  %d1380 = builtin "cmp_ne_Int32"(%r1378, %c1379) : $Builtin.Int1
+  cond_fail %d1380 : $Builtin.Int1, "srem_Int32(7, -2) is 1"
+  %c1381 = integer_literal $Builtin.Int32, -7
+  %c1382 = integer_literal $Builtin.Int32, -2
+  %r1383 = builtin "sdiv_Int32"(%c1381, %c1382) : $Builtin.Int32
+  %c1384 = integer_literal $Builtin.Int32, 3
+  %d1385 = builtin "cmp_ne_Int32"(%r1383, %c1384) : $Builtin.Int1
+  cond_fail %d1385 : $Builtin.Int1, "sdiv_Int32(-7, -2) is 3"
+  %c1386 = integer_literal $Builtin.Int32, -7
+  %c1387 = integer_literal $Builtin.Int32, -2
+  %r1388 = builtin "srem_Int32"(%c1386, %c1387) : $Builtin.Int32
+  %c1389 = integer_literal $Builtin.Int32, -1
+  %d1390 = builtin "cmp_ne_Int32"(%r1388, %c1389) : $Builtin.Int1
+  cond_fail %d1390 : $Builtin.Int1, "srem_Int32(-7, -2) is -1"
+  %c1391 = integer_literal $Builtin.Int32, 6
+  %c1392 = integer_literal $Builtin.Int32, 3
+  %r1393 = builtin "sdiv_Int32"(%c1391, %c1392) : $Builtin.Int32
+  %c1394 = integer_literal $Builtin.Int32, 2
+  %d1395 = builtin "cmp_ne_Int32"(%r1393, %c1394) : $Builtin.Int1
+  cond_fail %d1395 : $Builtin.Int1, "sdiv_Int32(6, 3) is 2"
+  %c1396 = integer_literal $Builtin.Int32, 6
+  %c1397 = integer_literal $Builtin.Int32, 3
+  %r1398 = builtin "srem_Int32"(%c1396, %c1397) : $Builtin.Int32
+  %c1399 = integer_literal $Builtin.Int32, 0
+  %d1400 = builtin "cmp_ne_Int32"(%r1398, %c1399) : $Builtin.Int1
+  cond_fail %d1400 : $Builtin.Int1, "srem_Int32(6, 3) is 0"
+  %c1401 = integer_literal $Builtin.Int32, -6
+  %c1402 = integer_literal $Builtin.Int32, 3
+  %r1403 = builtin "sdiv_Int32"(%c1401, %c1402) : $Builtin.Int32
+  %c1404 = integer_literal $Builtin.Int32, -2
+  %d1405 = builtin "cmp_ne_Int32"(%r1403, %c1404) : $Builtin.Int1
+  cond_fail %d1405 : $Builtin.Int1, "sdiv_Int32(-6, 3) is -2"
+  %c1406 = integer_literal $Builtin.Int32, -6
+  %c1407 = integer_literal $Builtin.Int32, 3
+  %r1408 = builtin "srem_Int32"(%c1406, %c1407) : $Builtin.Int32
+  %c1409 = integer_literal $Builtin.Int32, 0
+  %d1410 = builtin "cmp_ne_Int32"(%r1408, %c1409) : $Builtin.Int1
+  cond_fail %d1410 : $Builtin.Int1, "srem_Int32(-6, 3) is 0"
+  %c1411 = integer_literal $Builtin.Int32, 0
+  %c1412 = integer_literal $Builtin.Int32, -5
+  %r1413 = builtin "sdiv_Int32"(%c1411, %c1412) : $Builtin.Int32
+  %c1414 = integer_literal $Builtin.Int32, 0
+  %d1415 = builtin "cmp_ne_Int32"(%r1413, %c1414) : $Builtin.Int1
+  cond_fail %d1415 : $Builtin.Int1, "sdiv_Int32(0, -5) is 0"
+  %c1416 = integer_literal $Builtin.Int32, 0
+  %c1417 = integer_literal $Builtin.Int32, -5
+  %r1418 = builtin "srem_Int32"(%c1416, %c1417) : $Builtin.Int32
+  %c1419 = integer_literal $Builtin.Int32, 0
+  %d1420 = builtin "cmp_ne_Int32"(%r1418, %c1419) : $Builtin.Int1
+  cond_fail %d1420 : $Builtin.Int1, "srem_Int32(0, -5) is 0"
+  %c1421 = integer_literal $Builtin.Int32, 1
+  %c1422 = integer_literal $Builtin.Int32, 5
+  %r1423 = builtin "sdiv_Int32"(%c1421, %c1422) : $Builtin.Int32
+  %c1424 = integer_literal $Builtin.Int32, 0
+  %d1425 = builtin "cmp_ne_Int32"(%r1423, %c1424) : $Builtin.Int1
+  cond_fail %d1425 : $Builtin.Int1, "sdiv_Int32(1, 5) is 0"
+  %c1426 = integer_literal $Builtin.Int32, 1
+  %c1427 = integer_literal $Builtin.Int32, 5
+  %r1428 = builtin "srem_Int32"(%c1426, %c1427) : $Builtin.Int32
+  %c1429 = integer_literal $Builtin.Int32, 1
+  %d1430 = builtin "cmp_ne_Int32"(%r1428, %c1429) : $Builtin.Int1
+  cond_fail %d1430 : $Builtin.Int1, "srem_Int32(1, 5) is 1"
+  %c1431 = integer_literal $Builtin.Int32, -1
+  %c1432 = integer_literal $Builtin.Int32, 5
+  %r1433 = builtin "sdiv_Int32"(%c1431, %c1432) : $Builtin.Int32
+  %c1434 = integer_literal $Builtin.Int32, 0
+  %d1435 = builtin "cmp_ne_Int32"(%r1433, %c1434) : $Builtin.Int1
+  cond_fail %d1435 : $Builtin.Int1, "sdiv_Int32(-1, 5) is 0"
+  %c1436 = integer_literal $Builtin.Int32, -1
+  %c1437 = integer_literal $Builtin.Int32, 5
+  %r1438 = builtin "srem_Int32"(%c1436, %c1437) : $Builtin.Int32
+  %c1439 = integer_literal $Builtin.Int32, -1
+  %d1440 = builtin "cmp_ne_Int32"(%r1438, %c1439) : $Builtin.Int1
+  cond_fail %d1440 : $Builtin.Int1, "srem_Int32(-1, 5) is -1"
+  %c1441 = integer_literal $Builtin.Int32, 5
+  %c1442 = integer_literal $Builtin.Int32, -1
+  %r1443 = builtin "sdiv_Int32"(%c1441, %c1442) : $Builtin.Int32
+  %c1444 = integer_literal $Builtin.Int32, -5
+  %d1445 = builtin "cmp_ne_Int32"(%r1443, %c1444) : $Builtin.Int1
+  cond_fail %d1445 : $Builtin.Int1, "sdiv_Int32(5, -1) is -5"
+  %c1446 = integer_literal $Builtin.Int32, 5
+  %c1447 = integer_literal $Builtin.Int32, -1
+  %r1448 = builtin "srem_Int32"(%c1446, %c1447) : $Builtin.Int32
+  %c1449 = integer_literal $Builtin.Int32, 0
+  %d1450 = builtin "cmp_ne_Int32"(%r1448, %c1449) : $Builtin.Int1
+  cond_fail %d1450 : $Builtin.Int1, "srem_Int32(5, -1) is 0"
+  %c1451 = integer_literal $Builtin.Int32, 2147483647
+  %c1452 = integer_literal $Builtin.Int32, 2
+  %r1453 = builtin "sdiv_Int32"(%c1451, %c1452) : $Builtin.Int32
+  %c1454 = integer_literal $Builtin.Int32, 1073741823
+  %d1455 = builtin "cmp_ne_Int32"(%r1453, %c1454) : $Builtin.Int1
+  cond_fail %d1455 : $Builtin.Int1, "sdiv_Int32(2147483647, 2) is 1073741823"
+  %c1456 = integer_literal $Builtin.Int32, 2147483647
+  %c1457 = integer_literal $Builtin.Int32, 2
+  %r1458 = builtin "srem_Int32"(%c1456, %c1457) : $Builtin.Int32
+  %c1459 = integer_literal $Builtin.Int32, 1
+  %d1460 = builtin "cmp_ne_Int32"(%r1458, %c1459) : $Builtin.Int1
+  cond_fail %d1460 : $Builtin.Int1, "srem_Int32(2147483647, 2) is 1"
+  %c1461 = integer_literal $Builtin.Int32, -2147483648
+  %c1462 = integer_literal $Builtin.Int32, 2
+  %r1463 = builtin "sdiv_Int32"(%c1461, %c1462) : $Builtin.Int32
+  %c1464 = integer_literal $Builtin.Int32, -1073741824
+  %d1465 = builtin "cmp_ne_Int32"(%r1463, %c1464) : $Builtin.Int1
+  cond_fail %d1465 : $Builtin.Int1, "sdiv_Int32(-2147483648, 2) is -1073741824"
+  %c1466 = integer_literal $Builtin.Int32, -2147483648
+  %c1467 = integer_literal $Builtin.Int32, 2
+  %r1468 = builtin "srem_Int32"(%c1466, %c1467) : $Builtin.Int32
+  %c1469 = integer_literal $Builtin.Int32, 0
+  %d1470 = builtin "cmp_ne_Int32"(%r1468, %c1469) : $Builtin.Int1
+  cond_fail %d1470 : $Builtin.Int1, "srem_Int32(-2147483648, 2) is 0"
+  %c1471 = integer_literal $Builtin.Int32, -2147483648
+  %c1472 = integer_literal $Builtin.Int32, -2
+  %r1473 = builtin "sdiv_Int32"(%c1471, %c1472) : $Builtin.Int32
+  %c1474 = integer_literal $Builtin.Int32, 1073741824
+  %d1475 = builtin "cmp_ne_Int32"(%r1473, %c1474) : $Builtin.Int1
+  cond_fail %d1475 : $Builtin.Int1, "sdiv_Int32(-2147483648, -2) is 1073741824"
+  %c1476 = integer_literal $Builtin.Int32, -2147483648
+  %c1477 = integer_literal $Builtin.Int32, -2
+  %r1478 = builtin "srem_Int32"(%c1476, %c1477) : $Builtin.Int32
+  %c1479 = integer_literal $Builtin.Int32, 0
+  %d1480 = builtin "cmp_ne_Int32"(%r1478, %c1479) : $Builtin.Int1
+  cond_fail %d1480 : $Builtin.Int1, "srem_Int32(-2147483648, -2) is 0"
+  %c1481 = integer_literal $Builtin.Int32, -2147483647
+  %c1482 = integer_literal $Builtin.Int32, -1
+  %r1483 = builtin "sdiv_Int32"(%c1481, %c1482) : $Builtin.Int32
+  %c1484 = integer_literal $Builtin.Int32, 2147483647
+  %d1485 = builtin "cmp_ne_Int32"(%r1483, %c1484) : $Builtin.Int1
+  cond_fail %d1485 : $Builtin.Int1, "sdiv_Int32(-2147483647, -1) is 2147483647"
+  %c1486 = integer_literal $Builtin.Int32, -2147483647
+  %c1487 = integer_literal $Builtin.Int32, -1
+  %r1488 = builtin "srem_Int32"(%c1486, %c1487) : $Builtin.Int32
+  %c1489 = integer_literal $Builtin.Int32, 0
+  %d1490 = builtin "cmp_ne_Int32"(%r1488, %c1489) : $Builtin.Int1
+  cond_fail %d1490 : $Builtin.Int1, "srem_Int32(-2147483647, -1) is 0"
+  %c1491 = integer_literal $Builtin.Int32, 2147483647
+  %c1492 = integer_literal $Builtin.Int32, 2147483647
+  %r1493 = builtin "sdiv_Int32"(%c1491, %c1492) : $Builtin.Int32
+  %c1494 = integer_literal $Builtin.Int32, 1
+  %d1495 = builtin "cmp_ne_Int32"(%r1493, %c1494) : $Builtin.Int1
+  cond_fail %d1495 : $Builtin.Int1, "sdiv_Int32(2147483647, 2147483647) is 1"
+  %c1496 = integer_literal $Builtin.Int32, 2147483647
+  %c1497 = integer_literal $Builtin.Int32, 2147483647
+  %r1498 = builtin "srem_Int32"(%c1496, %c1497) : $Builtin.Int32
+  %c1499 = integer_literal $Builtin.Int32, 0
+  %d1500 = builtin "cmp_ne_Int32"(%r1498, %c1499) : $Builtin.Int1
+  cond_fail %d1500 : $Builtin.Int1, "srem_Int32(2147483647, 2147483647) is 0"
+  %c1501 = integer_literal $Builtin.Int32, -100
+  %c1502 = integer_literal $Builtin.Int32, 7
+  %r1503 = builtin "sdiv_Int32"(%c1501, %c1502) : $Builtin.Int32
+  %c1504 = integer_literal $Builtin.Int32, -14
+  %d1505 = builtin "cmp_ne_Int32"(%r1503, %c1504) : $Builtin.Int1
+  cond_fail %d1505 : $Builtin.Int1, "sdiv_Int32(-100, 7) is -14"
+  %c1506 = integer_literal $Builtin.Int32, -100
+  %c1507 = integer_literal $Builtin.Int32, 7
+  %r1508 = builtin "srem_Int32"(%c1506, %c1507) : $Builtin.Int32
+  %c1509 = integer_literal $Builtin.Int32, -2
+  %d1510 = builtin "cmp_ne_Int32"(%r1508, %c1509) : $Builtin.Int1
+  cond_fail %d1510 : $Builtin.Int1, "srem_Int32(-100, 7) is -2"
+  %c1511 = integer_literal $Builtin.Int32, 100
+  %c1512 = integer_literal $Builtin.Int32, -7
+  %r1513 = builtin "sdiv_Int32"(%c1511, %c1512) : $Builtin.Int32
+  %c1514 = integer_literal $Builtin.Int32, -14
+  %d1515 = builtin "cmp_ne_Int32"(%r1513, %c1514) : $Builtin.Int1
+  cond_fail %d1515 : $Builtin.Int1, "sdiv_Int32(100, -7) is -14"
+  %c1516 = integer_literal $Builtin.Int32, 100
+  %c1517 = integer_literal $Builtin.Int32, -7
+  %r1518 = builtin "srem_Int32"(%c1516, %c1517) : $Builtin.Int32
+  %c1519 = integer_literal $Builtin.Int32, 2
+  %d1520 = builtin "cmp_ne_Int32"(%r1518, %c1519) : $Builtin.Int1
+  cond_fail %d1520 : $Builtin.Int1, "srem_Int32(100, -7) is 2"
+  %c1521 = integer_literal $Builtin.Int32, 1000
+  %c1522 = integer_literal $Builtin.Int32, -33
+  %r1523 = builtin "sdiv_Int32"(%c1521, %c1522) : $Builtin.Int32
+  %c1524 = integer_literal $Builtin.Int32, -30
+  %d1525 = builtin "cmp_ne_Int32"(%r1523, %c1524) : $Builtin.Int1
+  cond_fail %d1525 : $Builtin.Int1, "sdiv_Int32(1000, -33) is -30"
+  %c1526 = integer_literal $Builtin.Int32, 1000
+  %c1527 = integer_literal $Builtin.Int32, -33
+  %r1528 = builtin "srem_Int32"(%c1526, %c1527) : $Builtin.Int32
+  %c1529 = integer_literal $Builtin.Int32, 10
+  %d1530 = builtin "cmp_ne_Int32"(%r1528, %c1529) : $Builtin.Int1
+  cond_fail %d1530 : $Builtin.Int1, "srem_Int32(1000, -33) is 10"
+  %c1531 = integer_literal $Builtin.Int32, -1000
+  %c1532 = integer_literal $Builtin.Int32, 33
+  %r1533 = builtin "sdiv_Int32"(%c1531, %c1532) : $Builtin.Int32
+  %c1534 = integer_literal $Builtin.Int32, -30
+  %d1535 = builtin "cmp_ne_Int32"(%r1533, %c1534) : $Builtin.Int1
+  cond_fail %d1535 : $Builtin.Int1, "sdiv_Int32(-1000, 33) is -30"
+  %c1536 = integer_literal $Builtin.Int32, -1000
+  %c1537 = integer_literal $Builtin.Int32, 33
+  %r1538 = builtin "srem_Int32"(%c1536, %c1537) : $Builtin.Int32
+  %c1539 = integer_literal $Builtin.Int32, -10
+  %d1540 = builtin "cmp_ne_Int32"(%r1538, %c1539) : $Builtin.Int1
+  cond_fail %d1540 : $Builtin.Int1, "srem_Int32(-1000, 33) is -10"
+  %c1541 = integer_literal $Builtin.Int32, -1000
+  %c1542 = integer_literal $Builtin.Int32, -33
+  %r1543 = builtin "sdiv_Int32"(%c1541, %c1542) : $Builtin.Int32
+  %c1544 = integer_literal $Builtin.Int32, 30
+  %d1545 = builtin "cmp_ne_Int32"(%r1543, %c1544) : $Builtin.Int1
+  cond_fail %d1545 : $Builtin.Int1, "sdiv_Int32(-1000, -33) is 30"
+  %c1546 = integer_literal $Builtin.Int32, -1000
+  %c1547 = integer_literal $Builtin.Int32, -33
+  %r1548 = builtin "srem_Int32"(%c1546, %c1547) : $Builtin.Int32
+  %c1549 = integer_literal $Builtin.Int32, -10
+  %d1550 = builtin "cmp_ne_Int32"(%r1548, %c1549) : $Builtin.Int1
+  cond_fail %d1550 : $Builtin.Int1, "srem_Int32(-1000, -33) is -10"
+  %c1551 = integer_literal $Builtin.Int32, 7
+  %c1552 = integer_literal $Builtin.Int32, 2
+  %r1553 = builtin "udiv_Int32"(%c1551, %c1552) : $Builtin.Int32
+  %c1554 = integer_literal $Builtin.Int32, 3
+  %d1555 = builtin "cmp_ne_Int32"(%r1553, %c1554) : $Builtin.Int1
+  cond_fail %d1555 : $Builtin.Int1, "udiv_Int32(7, 2) is 3"
+  %c1556 = integer_literal $Builtin.Int32, 7
+  %c1557 = integer_literal $Builtin.Int32, 2
+  %r1558 = builtin "urem_Int32"(%c1556, %c1557) : $Builtin.Int32
+  %c1559 = integer_literal $Builtin.Int32, 1
+  %d1560 = builtin "cmp_ne_Int32"(%r1558, %c1559) : $Builtin.Int1
+  cond_fail %d1560 : $Builtin.Int1, "urem_Int32(7, 2) is 1"
+  %c1561 = integer_literal $Builtin.Int32, -1
+  %c1562 = integer_literal $Builtin.Int32, 10
+  %r1563 = builtin "udiv_Int32"(%c1561, %c1562) : $Builtin.Int32
+  %c1564 = integer_literal $Builtin.Int32, 429496729
+  %d1565 = builtin "cmp_ne_Int32"(%r1563, %c1564) : $Builtin.Int1
+  cond_fail %d1565 : $Builtin.Int1, "udiv_Int32(-1, 10) is 429496729"
+  %c1566 = integer_literal $Builtin.Int32, -1
+  %c1567 = integer_literal $Builtin.Int32, 10
+  %r1568 = builtin "urem_Int32"(%c1566, %c1567) : $Builtin.Int32
+  %c1569 = integer_literal $Builtin.Int32, 5
+  %d1570 = builtin "cmp_ne_Int32"(%r1568, %c1569) : $Builtin.Int1
+  cond_fail %d1570 : $Builtin.Int1, "urem_Int32(-1, 10) is 5"
+  %c1571 = integer_literal $Builtin.Int32, -1
+  %c1572 = integer_literal $Builtin.Int32, 2
+  %r1573 = builtin "udiv_Int32"(%c1571, %c1572) : $Builtin.Int32
+  %c1574 = integer_literal $Builtin.Int32, 2147483647
+  %d1575 = builtin "cmp_ne_Int32"(%r1573, %c1574) : $Builtin.Int1
+  cond_fail %d1575 : $Builtin.Int1, "udiv_Int32(-1, 2) is 2147483647"
+  %c1576 = integer_literal $Builtin.Int32, -1
+  %c1577 = integer_literal $Builtin.Int32, 2
+  %r1578 = builtin "urem_Int32"(%c1576, %c1577) : $Builtin.Int32
+  %c1579 = integer_literal $Builtin.Int32, 1
+  %d1580 = builtin "cmp_ne_Int32"(%r1578, %c1579) : $Builtin.Int1
+  cond_fail %d1580 : $Builtin.Int1, "urem_Int32(-1, 2) is 1"
+  %c1581 = integer_literal $Builtin.Int32, -1
+  %c1582 = integer_literal $Builtin.Int32, -1
+  %r1583 = builtin "udiv_Int32"(%c1581, %c1582) : $Builtin.Int32
+  %c1584 = integer_literal $Builtin.Int32, 1
+  %d1585 = builtin "cmp_ne_Int32"(%r1583, %c1584) : $Builtin.Int1
+  cond_fail %d1585 : $Builtin.Int1, "udiv_Int32(-1, -1) is 1"
+  %c1586 = integer_literal $Builtin.Int32, -1
+  %c1587 = integer_literal $Builtin.Int32, -1
+  %r1588 = builtin "urem_Int32"(%c1586, %c1587) : $Builtin.Int32
+  %c1589 = integer_literal $Builtin.Int32, 0
+  %d1590 = builtin "cmp_ne_Int32"(%r1588, %c1589) : $Builtin.Int1
+  cond_fail %d1590 : $Builtin.Int1, "urem_Int32(-1, -1) is 0"
+  %c1591 = integer_literal $Builtin.Int32, -2
+  %c1592 = integer_literal $Builtin.Int32, -1
+  %r1593 = builtin "udiv_Int32"(%c1591, %c1592) : $Builtin.Int32
+  %c1594 = integer_literal $Builtin.Int32, 0
+  %d1595 = builtin "cmp_ne_Int32"(%r1593, %c1594) : $Builtin.Int1
+  cond_fail %d1595 : $Builtin.Int1, "udiv_Int32(-2, -1) is 0"
+  %c1596 = integer_literal $Builtin.Int32, -2
+  %c1597 = integer_literal $Builtin.Int32, -1
+  %r1598 = builtin "urem_Int32"(%c1596, %c1597) : $Builtin.Int32
+  %c1599 = integer_literal $Builtin.Int32, -2
+  %d1600 = builtin "cmp_ne_Int32"(%r1598, %c1599) : $Builtin.Int1
+  cond_fail %d1600 : $Builtin.Int1, "urem_Int32(-2, -1) is -2"
+  %c1601 = integer_literal $Builtin.Int32, -2147483648
+  %c1602 = integer_literal $Builtin.Int32, 3
+  %r1603 = builtin "udiv_Int32"(%c1601, %c1602) : $Builtin.Int32
+  %c1604 = integer_literal $Builtin.Int32, 715827882
+  %d1605 = builtin "cmp_ne_Int32"(%r1603, %c1604) : $Builtin.Int1
+  cond_fail %d1605 : $Builtin.Int1, "udiv_Int32(-2147483648, 3) is 715827882"
+  %c1606 = integer_literal $Builtin.Int32, -2147483648
+  %c1607 = integer_literal $Builtin.Int32, 3
+  %r1608 = builtin "urem_Int32"(%c1606, %c1607) : $Builtin.Int32
+  %c1609 = integer_literal $Builtin.Int32, 2
+  %d1610 = builtin "cmp_ne_Int32"(%r1608, %c1609) : $Builtin.Int1
+  cond_fail %d1610 : $Builtin.Int1, "urem_Int32(-2147483648, 3) is 2"
+  %c1611 = integer_literal $Builtin.Int32, -2147483648
+  %c1612 = integer_literal $Builtin.Int32, 2147483647
+  %r1613 = builtin "udiv_Int32"(%c1611, %c1612) : $Builtin.Int32
+  %c1614 = integer_literal $Builtin.Int32, 1
+  %d1615 = builtin "cmp_ne_Int32"(%r1613, %c1614) : $Builtin.Int1
+  cond_fail %d1615 : $Builtin.Int1, "udiv_Int32(-2147483648, 2147483647) is 1"
+  %c1616 = integer_literal $Builtin.Int32, -2147483648
+  %c1617 = integer_literal $Builtin.Int32, 2147483647
+  %r1618 = builtin "urem_Int32"(%c1616, %c1617) : $Builtin.Int32
+  %c1619 = integer_literal $Builtin.Int32, 1
+  %d1620 = builtin "cmp_ne_Int32"(%r1618, %c1619) : $Builtin.Int1
+  cond_fail %d1620 : $Builtin.Int1, "urem_Int32(-2147483648, 2147483647) is 1"
+  %c1621 = integer_literal $Builtin.Int32, 2147483647
+  %c1622 = integer_literal $Builtin.Int32, 2
+  %r1623 = builtin "udiv_Int32"(%c1621, %c1622) : $Builtin.Int32
+  %c1624 = integer_literal $Builtin.Int32, 1073741823
+  %d1625 = builtin "cmp_ne_Int32"(%r1623, %c1624) : $Builtin.Int1
+  cond_fail %d1625 : $Builtin.Int1, "udiv_Int32(2147483647, 2) is 1073741823"
+  %c1626 = integer_literal $Builtin.Int32, 2147483647
+  %c1627 = integer_literal $Builtin.Int32, 2
+  %r1628 = builtin "urem_Int32"(%c1626, %c1627) : $Builtin.Int32
+  %c1629 = integer_literal $Builtin.Int32, 1
+  %d1630 = builtin "cmp_ne_Int32"(%r1628, %c1629) : $Builtin.Int1
+  cond_fail %d1630 : $Builtin.Int1, "urem_Int32(2147483647, 2) is 1"
+  %c1631 = integer_literal $Builtin.Int32, 0
+  %c1632 = integer_literal $Builtin.Int32, 5
+  %r1633 = builtin "udiv_Int32"(%c1631, %c1632) : $Builtin.Int32
+  %c1634 = integer_literal $Builtin.Int32, 0
+  %d1635 = builtin "cmp_ne_Int32"(%r1633, %c1634) : $Builtin.Int1
+  cond_fail %d1635 : $Builtin.Int1, "udiv_Int32(0, 5) is 0"
+  %c1636 = integer_literal $Builtin.Int32, 0
+  %c1637 = integer_literal $Builtin.Int32, 5
+  %r1638 = builtin "urem_Int32"(%c1636, %c1637) : $Builtin.Int32
+  %c1639 = integer_literal $Builtin.Int32, 0
+  %d1640 = builtin "cmp_ne_Int32"(%r1638, %c1639) : $Builtin.Int1
+  cond_fail %d1640 : $Builtin.Int1, "urem_Int32(0, 5) is 0"
+  %c1641 = integer_literal $Builtin.Int32, 200
+  %c1642 = integer_literal $Builtin.Int32, 7
+  %r1643 = builtin "udiv_Int32"(%c1641, %c1642) : $Builtin.Int32
+  %c1644 = integer_literal $Builtin.Int32, 28
+  %d1645 = builtin "cmp_ne_Int32"(%r1643, %c1644) : $Builtin.Int1
+  cond_fail %d1645 : $Builtin.Int1, "udiv_Int32(200, 7) is 28"
+  %c1646 = integer_literal $Builtin.Int32, 200
+  %c1647 = integer_literal $Builtin.Int32, 7
+  %r1648 = builtin "urem_Int32"(%c1646, %c1647) : $Builtin.Int32
+  %c1649 = integer_literal $Builtin.Int32, 4
+  %d1650 = builtin "cmp_ne_Int32"(%r1648, %c1649) : $Builtin.Int1
+  cond_fail %d1650 : $Builtin.Int1, "urem_Int32(200, 7) is 4"
+  %c1651 = integer_literal $Builtin.Int32, -56
+  %c1652 = integer_literal $Builtin.Int32, -57
+  %r1653 = builtin "udiv_Int32"(%c1651, %c1652) : $Builtin.Int32
+  %c1654 = integer_literal $Builtin.Int32, 1
+  %d1655 = builtin "cmp_ne_Int32"(%r1653, %c1654) : $Builtin.Int1
+  cond_fail %d1655 : $Builtin.Int1, "udiv_Int32(-56, -57) is 1"
+  %c1656 = integer_literal $Builtin.Int32, -56
+  %c1657 = integer_literal $Builtin.Int32, -57
+  %r1658 = builtin "urem_Int32"(%c1656, %c1657) : $Builtin.Int32
+  %c1659 = integer_literal $Builtin.Int32, 1
+  %d1660 = builtin "cmp_ne_Int32"(%r1658, %c1659) : $Builtin.Int1
+  cond_fail %d1660 : $Builtin.Int1, "urem_Int32(-56, -57) is 1"
+  %c1661 = integer_literal $Builtin.Int32, 1
+  %c1662 = integer_literal $Builtin.Int32, -1
+  %r1663 = builtin "udiv_Int32"(%c1661, %c1662) : $Builtin.Int32
+  %c1664 = integer_literal $Builtin.Int32, 0
+  %d1665 = builtin "cmp_ne_Int32"(%r1663, %c1664) : $Builtin.Int1
+  cond_fail %d1665 : $Builtin.Int1, "udiv_Int32(1, -1) is 0"
+  %c1666 = integer_literal $Builtin.Int32, 1
+  %c1667 = integer_literal $Builtin.Int32, -1
+  %r1668 = builtin "urem_Int32"(%c1666, %c1667) : $Builtin.Int32
+  %c1669 = integer_literal $Builtin.Int32, 1
+  %d1670 = builtin "cmp_ne_Int32"(%r1668, %c1669) : $Builtin.Int1
+  cond_fail %d1670 : $Builtin.Int1, "urem_Int32(1, -1) is 1"
+  %c1671 = integer_literal $Builtin.Int32, -2147483648
+  %c1672 = integer_literal $Builtin.Int32, -2147483647
+  %r1673 = builtin "udiv_Int32"(%c1671, %c1672) : $Builtin.Int32
+  %c1674 = integer_literal $Builtin.Int32, 0
+  %d1675 = builtin "cmp_ne_Int32"(%r1673, %c1674) : $Builtin.Int1
+  cond_fail %d1675 : $Builtin.Int1, "udiv_Int32(-2147483648, -2147483647) is 0"
+  %c1676 = integer_literal $Builtin.Int32, -2147483648
+  %c1677 = integer_literal $Builtin.Int32, -2147483647
+  %r1678 = builtin "urem_Int32"(%c1676, %c1677) : $Builtin.Int32
+  %c1679 = integer_literal $Builtin.Int32, -2147483648
+  %d1680 = builtin "cmp_ne_Int32"(%r1678, %c1679) : $Builtin.Int1
+  cond_fail %d1680 : $Builtin.Int1, "urem_Int32(-2147483648, -2147483647) is -2147483648"
+  %c1681 = integer_literal $Builtin.Int64, 1
+  %c1682 = integer_literal $Builtin.Int64, 0
+  %r1683 = builtin "shl_Int64"(%c1681, %c1682) : $Builtin.Int64
+  %c1684 = integer_literal $Builtin.Int64, 1
+  %d1685 = builtin "cmp_ne_Int64"(%r1683, %c1684) : $Builtin.Int1
+  cond_fail %d1685 : $Builtin.Int1, "shl_Int64(1, 0) is 1"
+  %c1686 = integer_literal $Builtin.Int64, 1
+  %c1687 = integer_literal $Builtin.Int64, 0
+  %r1688 = builtin "lshr_Int64"(%c1686, %c1687) : $Builtin.Int64
+  %c1689 = integer_literal $Builtin.Int64, 1
+  %d1690 = builtin "cmp_ne_Int64"(%r1688, %c1689) : $Builtin.Int1
+  cond_fail %d1690 : $Builtin.Int1, "lshr_Int64(1, 0) is 1"
+  %c1691 = integer_literal $Builtin.Int64, 1
+  %c1692 = integer_literal $Builtin.Int64, 0
+  %r1693 = builtin "ashr_Int64"(%c1691, %c1692) : $Builtin.Int64
+  %c1694 = integer_literal $Builtin.Int64, 1
+  %d1695 = builtin "cmp_ne_Int64"(%r1693, %c1694) : $Builtin.Int1
+  cond_fail %d1695 : $Builtin.Int1, "ashr_Int64(1, 0) is 1"
+  %c1696 = integer_literal $Builtin.Int64, 1
+  %c1697 = integer_literal $Builtin.Int64, 1
+  %r1698 = builtin "shl_Int64"(%c1696, %c1697) : $Builtin.Int64
+  %c1699 = integer_literal $Builtin.Int64, 2
+  %d1700 = builtin "cmp_ne_Int64"(%r1698, %c1699) : $Builtin.Int1
+  cond_fail %d1700 : $Builtin.Int1, "shl_Int64(1, 1) is 2"
+  %c1701 = integer_literal $Builtin.Int64, 1
+  %c1702 = integer_literal $Builtin.Int64, 1
+  %r1703 = builtin "lshr_Int64"(%c1701, %c1702) : $Builtin.Int64
+  %c1704 = integer_literal $Builtin.Int64, 0
+  %d1705 = builtin "cmp_ne_Int64"(%r1703, %c1704) : $Builtin.Int1
+  cond_fail %d1705 : $Builtin.Int1, "lshr_Int64(1, 1) is 0"
+  %c1706 = integer_literal $Builtin.Int64, 1
+  %c1707 = integer_literal $Builtin.Int64, 1
+  %r1708 = builtin "ashr_Int64"(%c1706, %c1707) : $Builtin.Int64
+  %c1709 = integer_literal $Builtin.Int64, 0
+  %d1710 = builtin "cmp_ne_Int64"(%r1708, %c1709) : $Builtin.Int1
+  cond_fail %d1710 : $Builtin.Int1, "ashr_Int64(1, 1) is 0"
+  %c1711 = integer_literal $Builtin.Int64, 1
+  %c1712 = integer_literal $Builtin.Int64, 32
+  %r1713 = builtin "shl_Int64"(%c1711, %c1712) : $Builtin.Int64
+  %c1714 = integer_literal $Builtin.Int64, 4294967296
+  %d1715 = builtin "cmp_ne_Int64"(%r1713, %c1714) : $Builtin.Int1
+  cond_fail %d1715 : $Builtin.Int1, "shl_Int64(1, 32) is 4294967296"
+  %c1716 = integer_literal $Builtin.Int64, 1
+  %c1717 = integer_literal $Builtin.Int64, 32
+  %r1718 = builtin "lshr_Int64"(%c1716, %c1717) : $Builtin.Int64
+  %c1719 = integer_literal $Builtin.Int64, 0
+  %d1720 = builtin "cmp_ne_Int64"(%r1718, %c1719) : $Builtin.Int1
+  cond_fail %d1720 : $Builtin.Int1, "lshr_Int64(1, 32) is 0"
+  %c1721 = integer_literal $Builtin.Int64, 1
+  %c1722 = integer_literal $Builtin.Int64, 32
+  %r1723 = builtin "ashr_Int64"(%c1721, %c1722) : $Builtin.Int64
+  %c1724 = integer_literal $Builtin.Int64, 0
+  %d1725 = builtin "cmp_ne_Int64"(%r1723, %c1724) : $Builtin.Int1
+  cond_fail %d1725 : $Builtin.Int1, "ashr_Int64(1, 32) is 0"
+  %c1726 = integer_literal $Builtin.Int64, 1
+  %c1727 = integer_literal $Builtin.Int64, 63
+  %r1728 = builtin "shl_Int64"(%c1726, %c1727) : $Builtin.Int64
+  %c1729 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1730 = builtin "cmp_ne_Int64"(%r1728, %c1729) : $Builtin.Int1
+  cond_fail %d1730 : $Builtin.Int1, "shl_Int64(1, 63) is -9223372036854775808"
+  %c1731 = integer_literal $Builtin.Int64, 1
+  %c1732 = integer_literal $Builtin.Int64, 63
+  %r1733 = builtin "lshr_Int64"(%c1731, %c1732) : $Builtin.Int64
+  %c1734 = integer_literal $Builtin.Int64, 0
+  %d1735 = builtin "cmp_ne_Int64"(%r1733, %c1734) : $Builtin.Int1
+  cond_fail %d1735 : $Builtin.Int1, "lshr_Int64(1, 63) is 0"
+  %c1736 = integer_literal $Builtin.Int64, 1
+  %c1737 = integer_literal $Builtin.Int64, 63
+  %r1738 = builtin "ashr_Int64"(%c1736, %c1737) : $Builtin.Int64
+  %c1739 = integer_literal $Builtin.Int64, 0
+  %d1740 = builtin "cmp_ne_Int64"(%r1738, %c1739) : $Builtin.Int1
+  cond_fail %d1740 : $Builtin.Int1, "ashr_Int64(1, 63) is 0"
+  %c1741 = integer_literal $Builtin.Int64, -1
+  %c1742 = integer_literal $Builtin.Int64, 0
+  %r1743 = builtin "shl_Int64"(%c1741, %c1742) : $Builtin.Int64
+  %c1744 = integer_literal $Builtin.Int64, -1
+  %d1745 = builtin "cmp_ne_Int64"(%r1743, %c1744) : $Builtin.Int1
+  cond_fail %d1745 : $Builtin.Int1, "shl_Int64(-1, 0) is -1"
+  %c1746 = integer_literal $Builtin.Int64, -1
+  %c1747 = integer_literal $Builtin.Int64, 0
+  %r1748 = builtin "lshr_Int64"(%c1746, %c1747) : $Builtin.Int64
+  %c1749 = integer_literal $Builtin.Int64, -1
+  %d1750 = builtin "cmp_ne_Int64"(%r1748, %c1749) : $Builtin.Int1
+  cond_fail %d1750 : $Builtin.Int1, "lshr_Int64(-1, 0) is -1"
+  %c1751 = integer_literal $Builtin.Int64, -1
+  %c1752 = integer_literal $Builtin.Int64, 0
+  %r1753 = builtin "ashr_Int64"(%c1751, %c1752) : $Builtin.Int64
+  %c1754 = integer_literal $Builtin.Int64, -1
+  %d1755 = builtin "cmp_ne_Int64"(%r1753, %c1754) : $Builtin.Int1
+  cond_fail %d1755 : $Builtin.Int1, "ashr_Int64(-1, 0) is -1"
+  %c1756 = integer_literal $Builtin.Int64, -1
+  %c1757 = integer_literal $Builtin.Int64, 1
+  %r1758 = builtin "shl_Int64"(%c1756, %c1757) : $Builtin.Int64
+  %c1759 = integer_literal $Builtin.Int64, -2
+  %d1760 = builtin "cmp_ne_Int64"(%r1758, %c1759) : $Builtin.Int1
+  cond_fail %d1760 : $Builtin.Int1, "shl_Int64(-1, 1) is -2"
+  %c1761 = integer_literal $Builtin.Int64, -1
+  %c1762 = integer_literal $Builtin.Int64, 1
+  %r1763 = builtin "lshr_Int64"(%c1761, %c1762) : $Builtin.Int64
+  %c1764 = integer_literal $Builtin.Int64, 9223372036854775807
+  %d1765 = builtin "cmp_ne_Int64"(%r1763, %c1764) : $Builtin.Int1
+  cond_fail %d1765 : $Builtin.Int1, "lshr_Int64(-1, 1) is 9223372036854775807"
+  %c1766 = integer_literal $Builtin.Int64, -1
+  %c1767 = integer_literal $Builtin.Int64, 1
+  %r1768 = builtin "ashr_Int64"(%c1766, %c1767) : $Builtin.Int64
+  %c1769 = integer_literal $Builtin.Int64, -1
+  %d1770 = builtin "cmp_ne_Int64"(%r1768, %c1769) : $Builtin.Int1
+  cond_fail %d1770 : $Builtin.Int1, "ashr_Int64(-1, 1) is -1"
+  %c1771 = integer_literal $Builtin.Int64, -1
+  %c1772 = integer_literal $Builtin.Int64, 32
+  %r1773 = builtin "shl_Int64"(%c1771, %c1772) : $Builtin.Int64
+  %c1774 = integer_literal $Builtin.Int64, -4294967296
+  %d1775 = builtin "cmp_ne_Int64"(%r1773, %c1774) : $Builtin.Int1
+  cond_fail %d1775 : $Builtin.Int1, "shl_Int64(-1, 32) is -4294967296"
+  %c1776 = integer_literal $Builtin.Int64, -1
+  %c1777 = integer_literal $Builtin.Int64, 32
+  %r1778 = builtin "lshr_Int64"(%c1776, %c1777) : $Builtin.Int64
+  %c1779 = integer_literal $Builtin.Int64, 4294967295
+  %d1780 = builtin "cmp_ne_Int64"(%r1778, %c1779) : $Builtin.Int1
+  cond_fail %d1780 : $Builtin.Int1, "lshr_Int64(-1, 32) is 4294967295"
+  %c1781 = integer_literal $Builtin.Int64, -1
+  %c1782 = integer_literal $Builtin.Int64, 32
+  %r1783 = builtin "ashr_Int64"(%c1781, %c1782) : $Builtin.Int64
+  %c1784 = integer_literal $Builtin.Int64, -1
+  %d1785 = builtin "cmp_ne_Int64"(%r1783, %c1784) : $Builtin.Int1
+  cond_fail %d1785 : $Builtin.Int1, "ashr_Int64(-1, 32) is -1"
+  %c1786 = integer_literal $Builtin.Int64, -1
+  %c1787 = integer_literal $Builtin.Int64, 63
+  %r1788 = builtin "shl_Int64"(%c1786, %c1787) : $Builtin.Int64
+  %c1789 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1790 = builtin "cmp_ne_Int64"(%r1788, %c1789) : $Builtin.Int1
+  cond_fail %d1790 : $Builtin.Int1, "shl_Int64(-1, 63) is -9223372036854775808"
+  %c1791 = integer_literal $Builtin.Int64, -1
+  %c1792 = integer_literal $Builtin.Int64, 63
+  %r1793 = builtin "lshr_Int64"(%c1791, %c1792) : $Builtin.Int64
+  %c1794 = integer_literal $Builtin.Int64, 1
+  %d1795 = builtin "cmp_ne_Int64"(%r1793, %c1794) : $Builtin.Int1
+  cond_fail %d1795 : $Builtin.Int1, "lshr_Int64(-1, 63) is 1"
+  %c1796 = integer_literal $Builtin.Int64, -1
+  %c1797 = integer_literal $Builtin.Int64, 63
+  %r1798 = builtin "ashr_Int64"(%c1796, %c1797) : $Builtin.Int64
+  %c1799 = integer_literal $Builtin.Int64, -1
+  %d1800 = builtin "cmp_ne_Int64"(%r1798, %c1799) : $Builtin.Int1
+  cond_fail %d1800 : $Builtin.Int1, "ashr_Int64(-1, 63) is -1"
+  %c1801 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1802 = integer_literal $Builtin.Int64, 0
+  %r1803 = builtin "shl_Int64"(%c1801, %c1802) : $Builtin.Int64
+  %c1804 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1805 = builtin "cmp_ne_Int64"(%r1803, %c1804) : $Builtin.Int1
+  cond_fail %d1805 : $Builtin.Int1, "shl_Int64(-9223372036854775808, 0) is -9223372036854775808"
+  %c1806 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1807 = integer_literal $Builtin.Int64, 0
+  %r1808 = builtin "lshr_Int64"(%c1806, %c1807) : $Builtin.Int64
+  %c1809 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1810 = builtin "cmp_ne_Int64"(%r1808, %c1809) : $Builtin.Int1
+  cond_fail %d1810 : $Builtin.Int1, "lshr_Int64(-9223372036854775808, 0) is -9223372036854775808"
+  %c1811 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1812 = integer_literal $Builtin.Int64, 0
+  %r1813 = builtin "ashr_Int64"(%c1811, %c1812) : $Builtin.Int64
+  %c1814 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1815 = builtin "cmp_ne_Int64"(%r1813, %c1814) : $Builtin.Int1
+  cond_fail %d1815 : $Builtin.Int1, "ashr_Int64(-9223372036854775808, 0) is -9223372036854775808"
+  %c1816 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1817 = integer_literal $Builtin.Int64, 1
+  %r1818 = builtin "shl_Int64"(%c1816, %c1817) : $Builtin.Int64
+  %c1819 = integer_literal $Builtin.Int64, 0
+  %d1820 = builtin "cmp_ne_Int64"(%r1818, %c1819) : $Builtin.Int1
+  cond_fail %d1820 : $Builtin.Int1, "shl_Int64(-9223372036854775808, 1) is 0"
+  %c1821 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1822 = integer_literal $Builtin.Int64, 1
+  %r1823 = builtin "lshr_Int64"(%c1821, %c1822) : $Builtin.Int64
+  %c1824 = integer_literal $Builtin.Int64, 4611686018427387904
+  %d1825 = builtin "cmp_ne_Int64"(%r1823, %c1824) : $Builtin.Int1
+  cond_fail %d1825 : $Builtin.Int1, "lshr_Int64(-9223372036854775808, 1) is 4611686018427387904"
+  %c1826 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1827 = integer_literal $Builtin.Int64, 1
+  %r1828 = builtin "ashr_Int64"(%c1826, %c1827) : $Builtin.Int64
+  %c1829 = integer_literal $Builtin.Int64, -4611686018427387904
+  %d1830 = builtin "cmp_ne_Int64"(%r1828, %c1829) : $Builtin.Int1
+  cond_fail %d1830 : $Builtin.Int1, "ashr_Int64(-9223372036854775808, 1) is -4611686018427387904"
+  %c1831 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1832 = integer_literal $Builtin.Int64, 32
+  %r1833 = builtin "shl_Int64"(%c1831, %c1832) : $Builtin.Int64
+  %c1834 = integer_literal $Builtin.Int64, 0
+  %d1835 = builtin "cmp_ne_Int64"(%r1833, %c1834) : $Builtin.Int1
+  cond_fail %d1835 : $Builtin.Int1, "shl_Int64(-9223372036854775808, 32) is 0"
+  %c1836 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1837 = integer_literal $Builtin.Int64, 32
+  %r1838 = builtin "lshr_Int64"(%c1836, %c1837) : $Builtin.Int64
+  %c1839 = integer_literal $Builtin.Int64, 2147483648
+  %d1840 = builtin "cmp_ne_Int64"(%r1838, %c1839) : $Builtin.Int1
+  cond_fail %d1840 : $Builtin.Int1, "lshr_Int64(-9223372036854775808, 32) is 2147483648"
+  %c1841 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1842 = integer_literal $Builtin.Int64, 32
+  %r1843 = builtin "ashr_Int64"(%c1841, %c1842) : $Builtin.Int64
+  %c1844 = integer_literal $Builtin.Int64, -2147483648
+  %d1845 = builtin "cmp_ne_Int64"(%r1843, %c1844) : $Builtin.Int1
+  cond_fail %d1845 : $Builtin.Int1, "ashr_Int64(-9223372036854775808, 32) is -2147483648"
+  %c1846 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1847 = integer_literal $Builtin.Int64, 63
+  %r1848 = builtin "shl_Int64"(%c1846, %c1847) : $Builtin.Int64
+  %c1849 = integer_literal $Builtin.Int64, 0
+  %d1850 = builtin "cmp_ne_Int64"(%r1848, %c1849) : $Builtin.Int1
+  cond_fail %d1850 : $Builtin.Int1, "shl_Int64(-9223372036854775808, 63) is 0"
+  %c1851 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1852 = integer_literal $Builtin.Int64, 63
+  %r1853 = builtin "lshr_Int64"(%c1851, %c1852) : $Builtin.Int64
+  %c1854 = integer_literal $Builtin.Int64, 1
+  %d1855 = builtin "cmp_ne_Int64"(%r1853, %c1854) : $Builtin.Int1
+  cond_fail %d1855 : $Builtin.Int1, "lshr_Int64(-9223372036854775808, 63) is 1"
+  %c1856 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c1857 = integer_literal $Builtin.Int64, 63
+  %r1858 = builtin "ashr_Int64"(%c1856, %c1857) : $Builtin.Int64
+  %c1859 = integer_literal $Builtin.Int64, -1
+  %d1860 = builtin "cmp_ne_Int64"(%r1858, %c1859) : $Builtin.Int1
+  cond_fail %d1860 : $Builtin.Int1, "ashr_Int64(-9223372036854775808, 63) is -1"
+  %c1861 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1862 = integer_literal $Builtin.Int64, 0
+  %r1863 = builtin "shl_Int64"(%c1861, %c1862) : $Builtin.Int64
+  %c1864 = integer_literal $Builtin.Int64, -6510615555426900571
+  %d1865 = builtin "cmp_ne_Int64"(%r1863, %c1864) : $Builtin.Int1
+  cond_fail %d1865 : $Builtin.Int1, "shl_Int64(-6510615555426900571, 0) is -6510615555426900571"
+  %c1866 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1867 = integer_literal $Builtin.Int64, 0
+  %r1868 = builtin "lshr_Int64"(%c1866, %c1867) : $Builtin.Int64
+  %c1869 = integer_literal $Builtin.Int64, -6510615555426900571
+  %d1870 = builtin "cmp_ne_Int64"(%r1868, %c1869) : $Builtin.Int1
+  cond_fail %d1870 : $Builtin.Int1, "lshr_Int64(-6510615555426900571, 0) is -6510615555426900571"
+  %c1871 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1872 = integer_literal $Builtin.Int64, 0
+  %r1873 = builtin "ashr_Int64"(%c1871, %c1872) : $Builtin.Int64
+  %c1874 = integer_literal $Builtin.Int64, -6510615555426900571
+  %d1875 = builtin "cmp_ne_Int64"(%r1873, %c1874) : $Builtin.Int1
+  cond_fail %d1875 : $Builtin.Int1, "ashr_Int64(-6510615555426900571, 0) is -6510615555426900571"
+  %c1876 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1877 = integer_literal $Builtin.Int64, 1
+  %r1878 = builtin "shl_Int64"(%c1876, %c1877) : $Builtin.Int64
+  %c1879 = integer_literal $Builtin.Int64, 5425512962855750474
+  %d1880 = builtin "cmp_ne_Int64"(%r1878, %c1879) : $Builtin.Int1
+  cond_fail %d1880 : $Builtin.Int1, "shl_Int64(-6510615555426900571, 1) is 5425512962855750474"
+  %c1881 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1882 = integer_literal $Builtin.Int64, 1
+  %r1883 = builtin "lshr_Int64"(%c1881, %c1882) : $Builtin.Int64
+  %c1884 = integer_literal $Builtin.Int64, 5968064259141325522
+  %d1885 = builtin "cmp_ne_Int64"(%r1883, %c1884) : $Builtin.Int1
+  cond_fail %d1885 : $Builtin.Int1, "lshr_Int64(-6510615555426900571, 1) is 5968064259141325522"
+  %c1886 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1887 = integer_literal $Builtin.Int64, 1
+  %r1888 = builtin "ashr_Int64"(%c1886, %c1887) : $Builtin.Int64
+  %c1889 = integer_literal $Builtin.Int64, -3255307777713450286
+  %d1890 = builtin "cmp_ne_Int64"(%r1888, %c1889) : $Builtin.Int1
+  cond_fail %d1890 : $Builtin.Int1, "ashr_Int64(-6510615555426900571, 1) is -3255307777713450286"
+  %c1891 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1892 = integer_literal $Builtin.Int64, 32
+  %r1893 = builtin "shl_Int64"(%c1891, %c1892) : $Builtin.Int64
+  %c1894 = integer_literal $Builtin.Int64, -6510615558205997056
+  %d1895 = builtin "cmp_ne_Int64"(%r1893, %c1894) : $Builtin.Int1
+  cond_fail %d1895 : $Builtin.Int1, "shl_Int64(-6510615555426900571, 32) is -6510615558205997056"
+  %c1896 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1897 = integer_literal $Builtin.Int64, 32
+  %r1898 = builtin "lshr_Int64"(%c1896, %c1897) : $Builtin.Int64
+  %c1899 = integer_literal $Builtin.Int64, 2779096485
+  %d1900 = builtin "cmp_ne_Int64"(%r1898, %c1899) : $Builtin.Int1
+  cond_fail %d1900 : $Builtin.Int1, "lshr_Int64(-6510615555426900571, 32) is 2779096485"
+  %c1901 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1902 = integer_literal $Builtin.Int64, 32
+  %r1903 = builtin "ashr_Int64"(%c1901, %c1902) : $Builtin.Int64
+  %c1904 = integer_literal $Builtin.Int64, -1515870811
+  %d1905 = builtin "cmp_ne_Int64"(%r1903, %c1904) : $Builtin.Int1
+  cond_fail %d1905 : $Builtin.Int1, "ashr_Int64(-6510615555426900571, 32) is -1515870811"
+  %c1906 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1907 = integer_literal $Builtin.Int64, 63
+  %r1908 = builtin "shl_Int64"(%c1906, %c1907) : $Builtin.Int64
+  %c1909 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1910 = builtin "cmp_ne_Int64"(%r1908, %c1909) : $Builtin.Int1
+  cond_fail %d1910 : $Builtin.Int1, "shl_Int64(-6510615555426900571, 63) is -9223372036854775808"
+  %c1911 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1912 = integer_literal $Builtin.Int64, 63
+  %r1913 = builtin "lshr_Int64"(%c1911, %c1912) : $Builtin.Int64
+  %c1914 = integer_literal $Builtin.Int64, 1
+  %d1915 = builtin "cmp_ne_Int64"(%r1913, %c1914) : $Builtin.Int1
+  cond_fail %d1915 : $Builtin.Int1, "lshr_Int64(-6510615555426900571, 63) is 1"
+  %c1916 = integer_literal $Builtin.Int64, -6510615555426900571
+  %c1917 = integer_literal $Builtin.Int64, 63
+  %r1918 = builtin "ashr_Int64"(%c1916, %c1917) : $Builtin.Int64
+  %c1919 = integer_literal $Builtin.Int64, -1
+  %d1920 = builtin "cmp_ne_Int64"(%r1918, %c1919) : $Builtin.Int1
+  cond_fail %d1920 : $Builtin.Int1, "ashr_Int64(-6510615555426900571, 63) is -1"
+  %c1921 = integer_literal $Builtin.Int64, 7
+  %c1922 = integer_literal $Builtin.Int64, 2
+  %r1923 = builtin "sdiv_Int64"(%c1921, %c1922) : $Builtin.Int64
+  %c1924 = integer_literal $Builtin.Int64, 3
+  %d1925 = builtin "cmp_ne_Int64"(%r1923, %c1924) : $Builtin.Int1
+  cond_fail %d1925 : $Builtin.Int1, "sdiv_Int64(7, 2) is 3"
+  %c1926 = integer_literal $Builtin.Int64, 7
+  %c1927 = integer_literal $Builtin.Int64, 2
+  %r1928 = builtin "srem_Int64"(%c1926, %c1927) : $Builtin.Int64
+  %c1929 = integer_literal $Builtin.Int64, 1
+  %d1930 = builtin "cmp_ne_Int64"(%r1928, %c1929) : $Builtin.Int1
+  cond_fail %d1930 : $Builtin.Int1, "srem_Int64(7, 2) is 1"
+  %c1931 = integer_literal $Builtin.Int64, -7
+  %c1932 = integer_literal $Builtin.Int64, 2
+  %r1933 = builtin "sdiv_Int64"(%c1931, %c1932) : $Builtin.Int64
+  %c1934 = integer_literal $Builtin.Int64, -3
+  %d1935 = builtin "cmp_ne_Int64"(%r1933, %c1934) : $Builtin.Int1
+  cond_fail %d1935 : $Builtin.Int1, "sdiv_Int64(-7, 2) is -3"
+  %c1936 = integer_literal $Builtin.Int64, -7
+  %c1937 = integer_literal $Builtin.Int64, 2
+  %r1938 = builtin "srem_Int64"(%c1936, %c1937) : $Builtin.Int64
+  %c1939 = integer_literal $Builtin.Int64, -1
+  %d1940 = builtin "cmp_ne_Int64"(%r1938, %c1939) : $Builtin.Int1
+  cond_fail %d1940 : $Builtin.Int1, "srem_Int64(-7, 2) is -1"
+  %c1941 = integer_literal $Builtin.Int64, 7
+  %c1942 = integer_literal $Builtin.Int64, -2
+  %r1943 = builtin "sdiv_Int64"(%c1941, %c1942) : $Builtin.Int64
+  %c1944 = integer_literal $Builtin.Int64, -3
+  %d1945 = builtin "cmp_ne_Int64"(%r1943, %c1944) : $Builtin.Int1
+  cond_fail %d1945 : $Builtin.Int1, "sdiv_Int64(7, -2) is -3"
+  %c1946 = integer_literal $Builtin.Int64, 7
+  %c1947 = integer_literal $Builtin.Int64, -2
+  %r1948 = builtin "srem_Int64"(%c1946, %c1947) : $Builtin.Int64
+  %c1949 = integer_literal $Builtin.Int64, 1
+  %d1950 = builtin "cmp_ne_Int64"(%r1948, %c1949) : $Builtin.Int1
+  cond_fail %d1950 : $Builtin.Int1, "srem_Int64(7, -2) is 1"
+  %c1951 = integer_literal $Builtin.Int64, -7
+  %c1952 = integer_literal $Builtin.Int64, -2
+  %r1953 = builtin "sdiv_Int64"(%c1951, %c1952) : $Builtin.Int64
+  %c1954 = integer_literal $Builtin.Int64, 3
+  %d1955 = builtin "cmp_ne_Int64"(%r1953, %c1954) : $Builtin.Int1
+  cond_fail %d1955 : $Builtin.Int1, "sdiv_Int64(-7, -2) is 3"
+  %c1956 = integer_literal $Builtin.Int64, -7
+  %c1957 = integer_literal $Builtin.Int64, -2
+  %r1958 = builtin "srem_Int64"(%c1956, %c1957) : $Builtin.Int64
+  %c1959 = integer_literal $Builtin.Int64, -1
+  %d1960 = builtin "cmp_ne_Int64"(%r1958, %c1959) : $Builtin.Int1
+  cond_fail %d1960 : $Builtin.Int1, "srem_Int64(-7, -2) is -1"
+  %c1961 = integer_literal $Builtin.Int64, 6
+  %c1962 = integer_literal $Builtin.Int64, 3
+  %r1963 = builtin "sdiv_Int64"(%c1961, %c1962) : $Builtin.Int64
+  %c1964 = integer_literal $Builtin.Int64, 2
+  %d1965 = builtin "cmp_ne_Int64"(%r1963, %c1964) : $Builtin.Int1
+  cond_fail %d1965 : $Builtin.Int1, "sdiv_Int64(6, 3) is 2"
+  %c1966 = integer_literal $Builtin.Int64, 6
+  %c1967 = integer_literal $Builtin.Int64, 3
+  %r1968 = builtin "srem_Int64"(%c1966, %c1967) : $Builtin.Int64
+  %c1969 = integer_literal $Builtin.Int64, 0
+  %d1970 = builtin "cmp_ne_Int64"(%r1968, %c1969) : $Builtin.Int1
+  cond_fail %d1970 : $Builtin.Int1, "srem_Int64(6, 3) is 0"
+  %c1971 = integer_literal $Builtin.Int64, -6
+  %c1972 = integer_literal $Builtin.Int64, 3
+  %r1973 = builtin "sdiv_Int64"(%c1971, %c1972) : $Builtin.Int64
+  %c1974 = integer_literal $Builtin.Int64, -2
+  %d1975 = builtin "cmp_ne_Int64"(%r1973, %c1974) : $Builtin.Int1
+  cond_fail %d1975 : $Builtin.Int1, "sdiv_Int64(-6, 3) is -2"
+  %c1976 = integer_literal $Builtin.Int64, -6
+  %c1977 = integer_literal $Builtin.Int64, 3
+  %r1978 = builtin "srem_Int64"(%c1976, %c1977) : $Builtin.Int64
+  %c1979 = integer_literal $Builtin.Int64, 0
+  %d1980 = builtin "cmp_ne_Int64"(%r1978, %c1979) : $Builtin.Int1
+  cond_fail %d1980 : $Builtin.Int1, "srem_Int64(-6, 3) is 0"
+  %c1981 = integer_literal $Builtin.Int64, 0
+  %c1982 = integer_literal $Builtin.Int64, -5
+  %r1983 = builtin "sdiv_Int64"(%c1981, %c1982) : $Builtin.Int64
+  %c1984 = integer_literal $Builtin.Int64, 0
+  %d1985 = builtin "cmp_ne_Int64"(%r1983, %c1984) : $Builtin.Int1
+  cond_fail %d1985 : $Builtin.Int1, "sdiv_Int64(0, -5) is 0"
+  %c1986 = integer_literal $Builtin.Int64, 0
+  %c1987 = integer_literal $Builtin.Int64, -5
+  %r1988 = builtin "srem_Int64"(%c1986, %c1987) : $Builtin.Int64
+  %c1989 = integer_literal $Builtin.Int64, 0
+  %d1990 = builtin "cmp_ne_Int64"(%r1988, %c1989) : $Builtin.Int1
+  cond_fail %d1990 : $Builtin.Int1, "srem_Int64(0, -5) is 0"
+  %c1991 = integer_literal $Builtin.Int64, 1
+  %c1992 = integer_literal $Builtin.Int64, 5
+  %r1993 = builtin "sdiv_Int64"(%c1991, %c1992) : $Builtin.Int64
+  %c1994 = integer_literal $Builtin.Int64, 0
+  %d1995 = builtin "cmp_ne_Int64"(%r1993, %c1994) : $Builtin.Int1
+  cond_fail %d1995 : $Builtin.Int1, "sdiv_Int64(1, 5) is 0"
+  %c1996 = integer_literal $Builtin.Int64, 1
+  %c1997 = integer_literal $Builtin.Int64, 5
+  %r1998 = builtin "srem_Int64"(%c1996, %c1997) : $Builtin.Int64
+  %c1999 = integer_literal $Builtin.Int64, 1
+  %d2000 = builtin "cmp_ne_Int64"(%r1998, %c1999) : $Builtin.Int1
+  cond_fail %d2000 : $Builtin.Int1, "srem_Int64(1, 5) is 1"
+  %c2001 = integer_literal $Builtin.Int64, -1
+  %c2002 = integer_literal $Builtin.Int64, 5
+  %r2003 = builtin "sdiv_Int64"(%c2001, %c2002) : $Builtin.Int64
+  %c2004 = integer_literal $Builtin.Int64, 0
+  %d2005 = builtin "cmp_ne_Int64"(%r2003, %c2004) : $Builtin.Int1
+  cond_fail %d2005 : $Builtin.Int1, "sdiv_Int64(-1, 5) is 0"
+  %c2006 = integer_literal $Builtin.Int64, -1
+  %c2007 = integer_literal $Builtin.Int64, 5
+  %r2008 = builtin "srem_Int64"(%c2006, %c2007) : $Builtin.Int64
+  %c2009 = integer_literal $Builtin.Int64, -1
+  %d2010 = builtin "cmp_ne_Int64"(%r2008, %c2009) : $Builtin.Int1
+  cond_fail %d2010 : $Builtin.Int1, "srem_Int64(-1, 5) is -1"
+  %c2011 = integer_literal $Builtin.Int64, 5
+  %c2012 = integer_literal $Builtin.Int64, -1
+  %r2013 = builtin "sdiv_Int64"(%c2011, %c2012) : $Builtin.Int64
+  %c2014 = integer_literal $Builtin.Int64, -5
+  %d2015 = builtin "cmp_ne_Int64"(%r2013, %c2014) : $Builtin.Int1
+  cond_fail %d2015 : $Builtin.Int1, "sdiv_Int64(5, -1) is -5"
+  %c2016 = integer_literal $Builtin.Int64, 5
+  %c2017 = integer_literal $Builtin.Int64, -1
+  %r2018 = builtin "srem_Int64"(%c2016, %c2017) : $Builtin.Int64
+  %c2019 = integer_literal $Builtin.Int64, 0
+  %d2020 = builtin "cmp_ne_Int64"(%r2018, %c2019) : $Builtin.Int1
+  cond_fail %d2020 : $Builtin.Int1, "srem_Int64(5, -1) is 0"
+  %c2021 = integer_literal $Builtin.Int64, 9223372036854775807
+  %c2022 = integer_literal $Builtin.Int64, 2
+  %r2023 = builtin "sdiv_Int64"(%c2021, %c2022) : $Builtin.Int64
+  %c2024 = integer_literal $Builtin.Int64, 4611686018427387903
+  %d2025 = builtin "cmp_ne_Int64"(%r2023, %c2024) : $Builtin.Int1
+  cond_fail %d2025 : $Builtin.Int1, "sdiv_Int64(9223372036854775807, 2) is 4611686018427387903"
+  %c2026 = integer_literal $Builtin.Int64, 9223372036854775807
+  %c2027 = integer_literal $Builtin.Int64, 2
+  %r2028 = builtin "srem_Int64"(%c2026, %c2027) : $Builtin.Int64
+  %c2029 = integer_literal $Builtin.Int64, 1
+  %d2030 = builtin "cmp_ne_Int64"(%r2028, %c2029) : $Builtin.Int1
+  cond_fail %d2030 : $Builtin.Int1, "srem_Int64(9223372036854775807, 2) is 1"
+  %c2031 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2032 = integer_literal $Builtin.Int64, 2
+  %r2033 = builtin "sdiv_Int64"(%c2031, %c2032) : $Builtin.Int64
+  %c2034 = integer_literal $Builtin.Int64, -4611686018427387904
+  %d2035 = builtin "cmp_ne_Int64"(%r2033, %c2034) : $Builtin.Int1
+  cond_fail %d2035 : $Builtin.Int1, "sdiv_Int64(-9223372036854775808, 2) is -4611686018427387904"
+  %c2036 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2037 = integer_literal $Builtin.Int64, 2
+  %r2038 = builtin "srem_Int64"(%c2036, %c2037) : $Builtin.Int64
+  %c2039 = integer_literal $Builtin.Int64, 0
+  %d2040 = builtin "cmp_ne_Int64"(%r2038, %c2039) : $Builtin.Int1
+  cond_fail %d2040 : $Builtin.Int1, "srem_Int64(-9223372036854775808, 2) is 0"
+  %c2041 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2042 = integer_literal $Builtin.Int64, -2
+  %r2043 = builtin "sdiv_Int64"(%c2041, %c2042) : $Builtin.Int64
+  %c2044 = integer_literal $Builtin.Int64, 4611686018427387904
+  %d2045 = builtin "cmp_ne_Int64"(%r2043, %c2044) : $Builtin.Int1
+  cond_fail %d2045 : $Builtin.Int1, "sdiv_Int64(-9223372036854775808, -2) is 4611686018427387904"
+  %c2046 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2047 = integer_literal $Builtin.Int64, -2
+  %r2048 = builtin "srem_Int64"(%c2046, %c2047) : $Builtin.Int64
+  %c2049 = integer_literal $Builtin.Int64, 0
+  %d2050 = builtin "cmp_ne_Int64"(%r2048, %c2049) : $Builtin.Int1
+  cond_fail %d2050 : $Builtin.Int1, "srem_Int64(-9223372036854775808, -2) is 0"
+  %c2051 = integer_literal $Builtin.Int64, -9223372036854775807
+  %c2052 = integer_literal $Builtin.Int64, -1
+  %r2053 = builtin "sdiv_Int64"(%c2051, %c2052) : $Builtin.Int64
+  %c2054 = integer_literal $Builtin.Int64, 9223372036854775807
+  %d2055 = builtin "cmp_ne_Int64"(%r2053, %c2054) : $Builtin.Int1
+  cond_fail %d2055 : $Builtin.Int1, "sdiv_Int64(-9223372036854775807, -1) is 9223372036854775807"
+  %c2056 = integer_literal $Builtin.Int64, -9223372036854775807
+  %c2057 = integer_literal $Builtin.Int64, -1
+  %r2058 = builtin "srem_Int64"(%c2056, %c2057) : $Builtin.Int64
+  %c2059 = integer_literal $Builtin.Int64, 0
+  %d2060 = builtin "cmp_ne_Int64"(%r2058, %c2059) : $Builtin.Int1
+  cond_fail %d2060 : $Builtin.Int1, "srem_Int64(-9223372036854775807, -1) is 0"
+  %c2061 = integer_literal $Builtin.Int64, 9223372036854775807
+  %c2062 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r2063 = builtin "sdiv_Int64"(%c2061, %c2062) : $Builtin.Int64
+  %c2064 = integer_literal $Builtin.Int64, 1
+  %d2065 = builtin "cmp_ne_Int64"(%r2063, %c2064) : $Builtin.Int1
+  cond_fail %d2065 : $Builtin.Int1, "sdiv_Int64(9223372036854775807, 9223372036854775807) is 1"
+  %c2066 = integer_literal $Builtin.Int64, 9223372036854775807
+  %c2067 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r2068 = builtin "srem_Int64"(%c2066, %c2067) : $Builtin.Int64
+  %c2069 = integer_literal $Builtin.Int64, 0
+  %d2070 = builtin "cmp_ne_Int64"(%r2068, %c2069) : $Builtin.Int1
+  cond_fail %d2070 : $Builtin.Int1, "srem_Int64(9223372036854775807, 9223372036854775807) is 0"
+  %c2071 = integer_literal $Builtin.Int64, -100
+  %c2072 = integer_literal $Builtin.Int64, 7
+  %r2073 = builtin "sdiv_Int64"(%c2071, %c2072) : $Builtin.Int64
+  %c2074 = integer_literal $Builtin.Int64, -14
+  %d2075 = builtin "cmp_ne_Int64"(%r2073, %c2074) : $Builtin.Int1
+  cond_fail %d2075 : $Builtin.Int1, "sdiv_Int64(-100, 7) is -14"
+  %c2076 = integer_literal $Builtin.Int64, -100
+  %c2077 = integer_literal $Builtin.Int64, 7
+  %r2078 = builtin "srem_Int64"(%c2076, %c2077) : $Builtin.Int64
+  %c2079 = integer_literal $Builtin.Int64, -2
+  %d2080 = builtin "cmp_ne_Int64"(%r2078, %c2079) : $Builtin.Int1
+  cond_fail %d2080 : $Builtin.Int1, "srem_Int64(-100, 7) is -2"
+  %c2081 = integer_literal $Builtin.Int64, 100
+  %c2082 = integer_literal $Builtin.Int64, -7
+  %r2083 = builtin "sdiv_Int64"(%c2081, %c2082) : $Builtin.Int64
+  %c2084 = integer_literal $Builtin.Int64, -14
+  %d2085 = builtin "cmp_ne_Int64"(%r2083, %c2084) : $Builtin.Int1
+  cond_fail %d2085 : $Builtin.Int1, "sdiv_Int64(100, -7) is -14"
+  %c2086 = integer_literal $Builtin.Int64, 100
+  %c2087 = integer_literal $Builtin.Int64, -7
+  %r2088 = builtin "srem_Int64"(%c2086, %c2087) : $Builtin.Int64
+  %c2089 = integer_literal $Builtin.Int64, 2
+  %d2090 = builtin "cmp_ne_Int64"(%r2088, %c2089) : $Builtin.Int1
+  cond_fail %d2090 : $Builtin.Int1, "srem_Int64(100, -7) is 2"
+  %c2091 = integer_literal $Builtin.Int64, 1000
+  %c2092 = integer_literal $Builtin.Int64, -33
+  %r2093 = builtin "sdiv_Int64"(%c2091, %c2092) : $Builtin.Int64
+  %c2094 = integer_literal $Builtin.Int64, -30
+  %d2095 = builtin "cmp_ne_Int64"(%r2093, %c2094) : $Builtin.Int1
+  cond_fail %d2095 : $Builtin.Int1, "sdiv_Int64(1000, -33) is -30"
+  %c2096 = integer_literal $Builtin.Int64, 1000
+  %c2097 = integer_literal $Builtin.Int64, -33
+  %r2098 = builtin "srem_Int64"(%c2096, %c2097) : $Builtin.Int64
+  %c2099 = integer_literal $Builtin.Int64, 10
+  %d2100 = builtin "cmp_ne_Int64"(%r2098, %c2099) : $Builtin.Int1
+  cond_fail %d2100 : $Builtin.Int1, "srem_Int64(1000, -33) is 10"
+  %c2101 = integer_literal $Builtin.Int64, -1000
+  %c2102 = integer_literal $Builtin.Int64, 33
+  %r2103 = builtin "sdiv_Int64"(%c2101, %c2102) : $Builtin.Int64
+  %c2104 = integer_literal $Builtin.Int64, -30
+  %d2105 = builtin "cmp_ne_Int64"(%r2103, %c2104) : $Builtin.Int1
+  cond_fail %d2105 : $Builtin.Int1, "sdiv_Int64(-1000, 33) is -30"
+  %c2106 = integer_literal $Builtin.Int64, -1000
+  %c2107 = integer_literal $Builtin.Int64, 33
+  %r2108 = builtin "srem_Int64"(%c2106, %c2107) : $Builtin.Int64
+  %c2109 = integer_literal $Builtin.Int64, -10
+  %d2110 = builtin "cmp_ne_Int64"(%r2108, %c2109) : $Builtin.Int1
+  cond_fail %d2110 : $Builtin.Int1, "srem_Int64(-1000, 33) is -10"
+  %c2111 = integer_literal $Builtin.Int64, -1000
+  %c2112 = integer_literal $Builtin.Int64, -33
+  %r2113 = builtin "sdiv_Int64"(%c2111, %c2112) : $Builtin.Int64
+  %c2114 = integer_literal $Builtin.Int64, 30
+  %d2115 = builtin "cmp_ne_Int64"(%r2113, %c2114) : $Builtin.Int1
+  cond_fail %d2115 : $Builtin.Int1, "sdiv_Int64(-1000, -33) is 30"
+  %c2116 = integer_literal $Builtin.Int64, -1000
+  %c2117 = integer_literal $Builtin.Int64, -33
+  %r2118 = builtin "srem_Int64"(%c2116, %c2117) : $Builtin.Int64
+  %c2119 = integer_literal $Builtin.Int64, -10
+  %d2120 = builtin "cmp_ne_Int64"(%r2118, %c2119) : $Builtin.Int1
+  cond_fail %d2120 : $Builtin.Int1, "srem_Int64(-1000, -33) is -10"
+  %c2121 = integer_literal $Builtin.Int64, 7
+  %c2122 = integer_literal $Builtin.Int64, 2
+  %r2123 = builtin "udiv_Int64"(%c2121, %c2122) : $Builtin.Int64
+  %c2124 = integer_literal $Builtin.Int64, 3
+  %d2125 = builtin "cmp_ne_Int64"(%r2123, %c2124) : $Builtin.Int1
+  cond_fail %d2125 : $Builtin.Int1, "udiv_Int64(7, 2) is 3"
+  %c2126 = integer_literal $Builtin.Int64, 7
+  %c2127 = integer_literal $Builtin.Int64, 2
+  %r2128 = builtin "urem_Int64"(%c2126, %c2127) : $Builtin.Int64
+  %c2129 = integer_literal $Builtin.Int64, 1
+  %d2130 = builtin "cmp_ne_Int64"(%r2128, %c2129) : $Builtin.Int1
+  cond_fail %d2130 : $Builtin.Int1, "urem_Int64(7, 2) is 1"
+  %c2131 = integer_literal $Builtin.Int64, -1
+  %c2132 = integer_literal $Builtin.Int64, 10
+  %r2133 = builtin "udiv_Int64"(%c2131, %c2132) : $Builtin.Int64
+  %c2134 = integer_literal $Builtin.Int64, 1844674407370955161
+  %d2135 = builtin "cmp_ne_Int64"(%r2133, %c2134) : $Builtin.Int1
+  cond_fail %d2135 : $Builtin.Int1, "udiv_Int64(-1, 10) is 1844674407370955161"
+  %c2136 = integer_literal $Builtin.Int64, -1
+  %c2137 = integer_literal $Builtin.Int64, 10
+  %r2138 = builtin "urem_Int64"(%c2136, %c2137) : $Builtin.Int64
+  %c2139 = integer_literal $Builtin.Int64, 5
+  %d2140 = builtin "cmp_ne_Int64"(%r2138, %c2139) : $Builtin.Int1
+  cond_fail %d2140 : $Builtin.Int1, "urem_Int64(-1, 10) is 5"
+  %c2141 = integer_literal $Builtin.Int64, -1
+  %c2142 = integer_literal $Builtin.Int64, 2
+  %r2143 = builtin "udiv_Int64"(%c2141, %c2142) : $Builtin.Int64
+  %c2144 = integer_literal $Builtin.Int64, 9223372036854775807
+  %d2145 = builtin "cmp_ne_Int64"(%r2143, %c2144) : $Builtin.Int1
+  cond_fail %d2145 : $Builtin.Int1, "udiv_Int64(-1, 2) is 9223372036854775807"
+  %c2146 = integer_literal $Builtin.Int64, -1
+  %c2147 = integer_literal $Builtin.Int64, 2
+  %r2148 = builtin "urem_Int64"(%c2146, %c2147) : $Builtin.Int64
+  %c2149 = integer_literal $Builtin.Int64, 1
+  %d2150 = builtin "cmp_ne_Int64"(%r2148, %c2149) : $Builtin.Int1
+  cond_fail %d2150 : $Builtin.Int1, "urem_Int64(-1, 2) is 1"
+  %c2151 = integer_literal $Builtin.Int64, -1
+  %c2152 = integer_literal $Builtin.Int64, -1
+  %r2153 = builtin "udiv_Int64"(%c2151, %c2152) : $Builtin.Int64
+  %c2154 = integer_literal $Builtin.Int64, 1
+  %d2155 = builtin "cmp_ne_Int64"(%r2153, %c2154) : $Builtin.Int1
+  cond_fail %d2155 : $Builtin.Int1, "udiv_Int64(-1, -1) is 1"
+  %c2156 = integer_literal $Builtin.Int64, -1
+  %c2157 = integer_literal $Builtin.Int64, -1
+  %r2158 = builtin "urem_Int64"(%c2156, %c2157) : $Builtin.Int64
+  %c2159 = integer_literal $Builtin.Int64, 0
+  %d2160 = builtin "cmp_ne_Int64"(%r2158, %c2159) : $Builtin.Int1
+  cond_fail %d2160 : $Builtin.Int1, "urem_Int64(-1, -1) is 0"
+  %c2161 = integer_literal $Builtin.Int64, -2
+  %c2162 = integer_literal $Builtin.Int64, -1
+  %r2163 = builtin "udiv_Int64"(%c2161, %c2162) : $Builtin.Int64
+  %c2164 = integer_literal $Builtin.Int64, 0
+  %d2165 = builtin "cmp_ne_Int64"(%r2163, %c2164) : $Builtin.Int1
+  cond_fail %d2165 : $Builtin.Int1, "udiv_Int64(-2, -1) is 0"
+  %c2166 = integer_literal $Builtin.Int64, -2
+  %c2167 = integer_literal $Builtin.Int64, -1
+  %r2168 = builtin "urem_Int64"(%c2166, %c2167) : $Builtin.Int64
+  %c2169 = integer_literal $Builtin.Int64, -2
+  %d2170 = builtin "cmp_ne_Int64"(%r2168, %c2169) : $Builtin.Int1
+  cond_fail %d2170 : $Builtin.Int1, "urem_Int64(-2, -1) is -2"
+  %c2171 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2172 = integer_literal $Builtin.Int64, 3
+  %r2173 = builtin "udiv_Int64"(%c2171, %c2172) : $Builtin.Int64
+  %c2174 = integer_literal $Builtin.Int64, 3074457345618258602
+  %d2175 = builtin "cmp_ne_Int64"(%r2173, %c2174) : $Builtin.Int1
+  cond_fail %d2175 : $Builtin.Int1, "udiv_Int64(-9223372036854775808, 3) is 3074457345618258602"
+  %c2176 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2177 = integer_literal $Builtin.Int64, 3
+  %r2178 = builtin "urem_Int64"(%c2176, %c2177) : $Builtin.Int64
+  %c2179 = integer_literal $Builtin.Int64, 2
+  %d2180 = builtin "cmp_ne_Int64"(%r2178, %c2179) : $Builtin.Int1
+  cond_fail %d2180 : $Builtin.Int1, "urem_Int64(-9223372036854775808, 3) is 2"
+  %c2181 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2182 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r2183 = builtin "udiv_Int64"(%c2181, %c2182) : $Builtin.Int64
+  %c2184 = integer_literal $Builtin.Int64, 1
+  %d2185 = builtin "cmp_ne_Int64"(%r2183, %c2184) : $Builtin.Int1
+  cond_fail %d2185 : $Builtin.Int1, "udiv_Int64(-9223372036854775808, 9223372036854775807) is 1"
+  %c2186 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2187 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r2188 = builtin "urem_Int64"(%c2186, %c2187) : $Builtin.Int64
+  %c2189 = integer_literal $Builtin.Int64, 1
+  %d2190 = builtin "cmp_ne_Int64"(%r2188, %c2189) : $Builtin.Int1
+  cond_fail %d2190 : $Builtin.Int1, "urem_Int64(-9223372036854775808, 9223372036854775807) is 1"
+  %c2191 = integer_literal $Builtin.Int64, 9223372036854775807
+  %c2192 = integer_literal $Builtin.Int64, 2
+  %r2193 = builtin "udiv_Int64"(%c2191, %c2192) : $Builtin.Int64
+  %c2194 = integer_literal $Builtin.Int64, 4611686018427387903
+  %d2195 = builtin "cmp_ne_Int64"(%r2193, %c2194) : $Builtin.Int1
+  cond_fail %d2195 : $Builtin.Int1, "udiv_Int64(9223372036854775807, 2) is 4611686018427387903"
+  %c2196 = integer_literal $Builtin.Int64, 9223372036854775807
+  %c2197 = integer_literal $Builtin.Int64, 2
+  %r2198 = builtin "urem_Int64"(%c2196, %c2197) : $Builtin.Int64
+  %c2199 = integer_literal $Builtin.Int64, 1
+  %d2200 = builtin "cmp_ne_Int64"(%r2198, %c2199) : $Builtin.Int1
+  cond_fail %d2200 : $Builtin.Int1, "urem_Int64(9223372036854775807, 2) is 1"
+  %c2201 = integer_literal $Builtin.Int64, 0
+  %c2202 = integer_literal $Builtin.Int64, 5
+  %r2203 = builtin "udiv_Int64"(%c2201, %c2202) : $Builtin.Int64
+  %c2204 = integer_literal $Builtin.Int64, 0
+  %d2205 = builtin "cmp_ne_Int64"(%r2203, %c2204) : $Builtin.Int1
+  cond_fail %d2205 : $Builtin.Int1, "udiv_Int64(0, 5) is 0"
+  %c2206 = integer_literal $Builtin.Int64, 0
+  %c2207 = integer_literal $Builtin.Int64, 5
+  %r2208 = builtin "urem_Int64"(%c2206, %c2207) : $Builtin.Int64
+  %c2209 = integer_literal $Builtin.Int64, 0
+  %d2210 = builtin "cmp_ne_Int64"(%r2208, %c2209) : $Builtin.Int1
+  cond_fail %d2210 : $Builtin.Int1, "urem_Int64(0, 5) is 0"
+  %c2211 = integer_literal $Builtin.Int64, 200
+  %c2212 = integer_literal $Builtin.Int64, 7
+  %r2213 = builtin "udiv_Int64"(%c2211, %c2212) : $Builtin.Int64
+  %c2214 = integer_literal $Builtin.Int64, 28
+  %d2215 = builtin "cmp_ne_Int64"(%r2213, %c2214) : $Builtin.Int1
+  cond_fail %d2215 : $Builtin.Int1, "udiv_Int64(200, 7) is 28"
+  %c2216 = integer_literal $Builtin.Int64, 200
+  %c2217 = integer_literal $Builtin.Int64, 7
+  %r2218 = builtin "urem_Int64"(%c2216, %c2217) : $Builtin.Int64
+  %c2219 = integer_literal $Builtin.Int64, 4
+  %d2220 = builtin "cmp_ne_Int64"(%r2218, %c2219) : $Builtin.Int1
+  cond_fail %d2220 : $Builtin.Int1, "urem_Int64(200, 7) is 4"
+  %c2221 = integer_literal $Builtin.Int64, -56
+  %c2222 = integer_literal $Builtin.Int64, -57
+  %r2223 = builtin "udiv_Int64"(%c2221, %c2222) : $Builtin.Int64
+  %c2224 = integer_literal $Builtin.Int64, 1
+  %d2225 = builtin "cmp_ne_Int64"(%r2223, %c2224) : $Builtin.Int1
+  cond_fail %d2225 : $Builtin.Int1, "udiv_Int64(-56, -57) is 1"
+  %c2226 = integer_literal $Builtin.Int64, -56
+  %c2227 = integer_literal $Builtin.Int64, -57
+  %r2228 = builtin "urem_Int64"(%c2226, %c2227) : $Builtin.Int64
+  %c2229 = integer_literal $Builtin.Int64, 1
+  %d2230 = builtin "cmp_ne_Int64"(%r2228, %c2229) : $Builtin.Int1
+  cond_fail %d2230 : $Builtin.Int1, "urem_Int64(-56, -57) is 1"
+  %c2231 = integer_literal $Builtin.Int64, 1
+  %c2232 = integer_literal $Builtin.Int64, -1
+  %r2233 = builtin "udiv_Int64"(%c2231, %c2232) : $Builtin.Int64
+  %c2234 = integer_literal $Builtin.Int64, 0
+  %d2235 = builtin "cmp_ne_Int64"(%r2233, %c2234) : $Builtin.Int1
+  cond_fail %d2235 : $Builtin.Int1, "udiv_Int64(1, -1) is 0"
+  %c2236 = integer_literal $Builtin.Int64, 1
+  %c2237 = integer_literal $Builtin.Int64, -1
+  %r2238 = builtin "urem_Int64"(%c2236, %c2237) : $Builtin.Int64
+  %c2239 = integer_literal $Builtin.Int64, 1
+  %d2240 = builtin "cmp_ne_Int64"(%r2238, %c2239) : $Builtin.Int1
+  cond_fail %d2240 : $Builtin.Int1, "urem_Int64(1, -1) is 1"
+  %c2241 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2242 = integer_literal $Builtin.Int64, -9223372036854775807
+  %r2243 = builtin "udiv_Int64"(%c2241, %c2242) : $Builtin.Int64
+  %c2244 = integer_literal $Builtin.Int64, 0
+  %d2245 = builtin "cmp_ne_Int64"(%r2243, %c2244) : $Builtin.Int1
+  cond_fail %d2245 : $Builtin.Int1, "udiv_Int64(-9223372036854775808, -9223372036854775807) is 0"
+  %c2246 = integer_literal $Builtin.Int64, -9223372036854775808
+  %c2247 = integer_literal $Builtin.Int64, -9223372036854775807
+  %r2248 = builtin "urem_Int64"(%c2246, %c2247) : $Builtin.Int64
+  %c2249 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d2250 = builtin "cmp_ne_Int64"(%r2248, %c2249) : $Builtin.Int1
+  cond_fail %d2250 : $Builtin.Int1, "urem_Int64(-9223372036854775808, -9223372036854775807) is -9223372036854775808"
+  %zero = integer_literal $Builtin.Int32, 0
+  return %zero
+}

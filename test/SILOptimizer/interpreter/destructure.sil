@@ -41,7 +41,8 @@ bb0:
 // Pair(1, 2) gives 1 * 10 + 2; Holder's closure gives 7 and its n 3; the
 // tuple's closure gives 7 and its other element 4.
 // 12 + (7 + 3) * 100 + (7 + 4) * 10000
-// OWNED: sil-interpreter: main returned 111012
+// OWNED: {{^}}sil-interpreter: main returned 111012{{$}}
+// OWNED-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 1
@@ -118,7 +119,8 @@ bb0(%0 : @guaranteed $Holder):
   return %7
 }
 
-// GUARANTEED: sil-interpreter: main returned 20
+// GUARANTEED: {{^}}sil-interpreter: main returned 20{{$}}
+// GUARANTEED-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = function_ref @seven : $@convention(thin) () -> Int32
@@ -155,7 +157,8 @@ struct Empty {
 // With no results, each takes a number of its own, as the printer gives
 // it, so the trace names bb1's argument %7.
 // EMPTY: bb1(%7 = (5))
-// EMPTY: sil-interpreter: main returned 5
+// EMPTY: {{^}}sil-interpreter: main returned 5{{$}}
+// EMPTY-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = struct $Empty ()
@@ -185,7 +188,8 @@ struct Outer {
 }
 
 // Outer((Inner(1, 2), 3), 4), taken apart level by level: 1234
-// NESTED: sil-interpreter: main returned 1234
+// NESTED: {{^}}sil-interpreter: main returned 1234{{$}}
+// NESTED-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 1

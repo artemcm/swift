@@ -13,7 +13,8 @@
 // unsigned integer that does not fit is undefined behaviour in LLVM, which
 // stops the interpreter.
 
-// CHECKS:       sil-interpreter: main returned 0
+// CHECKS: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECKS-NOT: {{.}}
 // FPTOUI:       error: cannot interpret program: fptoui of -1.0, which does not fit in UInt32: the result is undefined
 // FPTOUI-LARGE: error: cannot interpret program: fptoui of 1.8446744073709552e+19, which does not fit in UInt64: the result is undefined
 

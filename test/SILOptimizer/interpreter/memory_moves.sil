@@ -1,0 +1,163 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/destroy_addr.sil -o /dev/null 2>&1 | %FileCheck %t/destroy_addr.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/load_take.sil -o /dev/null 2>&1 | %FileCheck %t/load_take.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/copy_addr_take.sil -o /dev/null 2>&1 | %FileCheck %t/copy_addr_take.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/partial_apply.sil -o /dev/null 2>&1 | %FileCheck %t/partial_apply.sil
+// RUN: %target-sil-opt -sil-interpreter %t/moved_values.sil -o /dev/null | %FileCheck %t/moved_values.sil
+
+// Instructions that end the value in memory leave the memory uninitialized,
+// so a later read stops rather than giving the old value: destroy_addr,
+// load [take], copy_addr [take], and a partial_apply whose context owns an
+// @in address (an escaping closure consumes every capture but an inout one,
+// docs/SIL/Instructions.md, partial_apply, "Captured Value Ownership
+// Semantics"; the context takes the value).
+// SIL's documentation leaves each later read undefined; the memory lifetime
+// verifier rejects those programs, so they run with -sil-verify-none. The
+// last program checks that each move gives the value it took.
+
+//--- destroy_addr.sil
+sil_stage canonical
+import Builtin
+
+// CHECK: destroy_addr.sil:[[@LINE+7]]:8: error: cannot interpret program: read of uninitialized memory at <stack allocation>{{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = integer_literal $Builtin.Int64, 5
+  store %1 to [trivial] %0
+  destroy_addr %0
+  %4 = load [trivial] %0
+  dealloc_stack %0
+  return %4
+}
+
+//--- load_take.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// load [take] needs a non-trivial type; a noncopyable struct with no deinit
+// is one, and destroying it does nothing.
+struct NC: ~Copyable {
+  var i: Builtin.Int64
+}
+
+// CHECK: load_take.sil:[[@LINE+8]]:8: error: cannot interpret program: read of uninitialized memory at <stack allocation>{{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $NC
+  %1 = integer_literal $Builtin.Int64, 5
+  %2 = struct $NC (%1)
+  store %2 to [init] %0
+  %4 = load [take] %0
+  %5 = load [take] %0
+  %6 = destructure_struct %5
+  destroy_value %4
+  dealloc_stack %0
+  return %6
+}
+
+//--- copy_addr_take.sil
+sil_stage canonical
+import Builtin
+
+// CHECK: copy_addr_take.sil:[[@LINE+8]]:8: error: cannot interpret program: read of uninitialized memory at <stack allocation>{{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = alloc_stack $Builtin.Int64
+  %2 = integer_literal $Builtin.Int64, 5
+  store %2 to [trivial] %0
+  copy_addr [take] %0 to [init] %1
+  %5 = load [trivial] %0
+  dealloc_stack %1
+  dealloc_stack %0
+  return %5
+}
+
+//--- partial_apply.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @callee : $@convention(thin) (@in Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $*Builtin.Int64):
+  %1 = load [trivial] %0
+  return %1
+}
+
+// CHECK: partial_apply.sil:[[@LINE+8]]:8: error: cannot interpret program: read of uninitialized memory at <stack allocation>{{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = integer_literal $Builtin.Int64, 5
+  store %1 to [trivial] %0
+  %3 = function_ref @callee : $@convention(thin) (@in Builtin.Int64) -> Builtin.Int64
+  %4 = partial_apply [callee_guaranteed] %3(%0) : $@convention(thin) (@in Builtin.Int64) -> Builtin.Int64
+  %5 = load [trivial] %0
+  destroy_value %4
+  dealloc_stack %0
+  return %5
+}
+
+//--- moved_values.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct NC: ~Copyable {
+  var i: Builtin.Int64
+}
+
+sil [ossa] @callee : $@convention(thin) (@in Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $*Builtin.Int64):
+  %1 = load [trivial] %0
+  return %1
+}
+
+// Each move gives the value it took, and the memory it left can be written
+// again: 1 from load [take], 20 from copy_addr [take], 300 from the closure's
+// call, and 4000 stored after destroy_addr, summed.
+// CHECK: sil-interpreter: main returned 4321
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %c1 = integer_literal $Builtin.Int64, 1
+  %c20 = integer_literal $Builtin.Int64, 20
+  %c300 = integer_literal $Builtin.Int64, 300
+  %c4000 = integer_literal $Builtin.Int64, 4000
+
+  %nc = alloc_stack $NC
+  %s = struct $NC (%c1)
+  store %s to [init] %nc
+  %taken = load [take] %nc
+  %a = destructure_struct %taken
+  dealloc_stack %nc
+
+  %src = alloc_stack $Builtin.Int64
+  %dst = alloc_stack $Builtin.Int64
+  store %c20 to [trivial] %src
+  copy_addr [take] %src to [init] %dst
+  %b = load [trivial] %dst
+  dealloc_stack %dst
+  dealloc_stack %src
+
+  %cap = alloc_stack $Builtin.Int64
+  store %c300 to [trivial] %cap
+  %f = function_ref @callee : $@convention(thin) (@in Builtin.Int64) -> Builtin.Int64
+  %pa = partial_apply [callee_guaranteed] %f(%cap) : $@convention(thin) (@in Builtin.Int64) -> Builtin.Int64
+  %c = apply %pa() : $@callee_guaranteed () -> Builtin.Int64
+  destroy_value %pa
+  dealloc_stack %cap
+
+  %d = alloc_stack $Builtin.Int64
+  store %c1 to [trivial] %d
+  destroy_addr %d
+  store %c4000 to [trivial] %d
+  %dv = load [trivial] %d
+  dealloc_stack %d
+
+  %ab = builtin "add_Int64"(%a, %b) : $Builtin.Int64
+  %abc = builtin "add_Int64"(%ab, %c) : $Builtin.Int64
+  %r = builtin "add_Int64"(%abc, %dv) : $Builtin.Int64
+  return %r
+}

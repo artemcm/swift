@@ -13,7 +13,7 @@
 // program is valid SIL. (An error thrown where no try_apply catches it is
 // undefined, not a trap: undefined_results.sil.)
 
-// STATUS: exit status: [[TRAP_STATUS]]
+// STATUS: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 
 //--- cond_fail.sil
 sil_stage canonical

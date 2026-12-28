@@ -18,8 +18,9 @@ enum SG {
   static var x: Int? = 7
 }
 
-// CHECK: 7
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}7{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 _ = putchar(Int32(48 + (SG.x ?? 0)))
 _ = putchar(10)

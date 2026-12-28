@@ -36,7 +36,8 @@ sil_witness_table hidden S: P module M {
   method #P.f: <Self where Self : P> (Self) -> () -> Int64 : @S_f
 }
 
-// FOUND: sil-interpreter: main returned 7
+// FOUND: {{^}}sil-interpreter: main returned 7{{$}}
+// FOUND-NOT: {{.}}
 sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
 bb0:
   %0 = witness_method $S, #P.f : <Self where Self : P> (Self) -> () -> Int64 : $@convention(witness_method: P) <τ_0_0 where τ_0_0 : P> (@in_guaranteed τ_0_0) -> Int64

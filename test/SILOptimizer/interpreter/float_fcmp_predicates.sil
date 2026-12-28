@@ -1,0 +1,692 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/double.sil -o /dev/null | %FileCheck %s --check-prefix=DOUBLE
+// RUN: %target-sil-opt -sil-interpreter %t/float.sil -o /dev/null | %FileCheck %s --check-prefix=FLOAT
+
+// Each fcmp_<predicate> builtin at Double and Float, over nine operand pairs, one row
+// of nine digits per predicate. The pairs, in order: (1,1) (1,2) (2,1) (NaN,1) (1,NaN)
+// (NaN,NaN) (+0,-0) (+inf,+inf) (-inf,+inf). The expected rows follow LangRef's fcmp:
+// an ordered predicate is false when either operand is NaN; an unordered one is true;
+// ord/uno are true when neither/either is NaN. Rows are in the order oeq one olt ole ogt
+// oge ord ueq une ult ule ugt uge uno.
+
+// oeq
+// DOUBLE: 100000110{{$}}
+// one
+// DOUBLE-NEXT: 011000001{{$}}
+// olt
+// DOUBLE-NEXT: 010000001{{$}}
+// ole
+// DOUBLE-NEXT: 110000111{{$}}
+// ogt
+// DOUBLE-NEXT: 001000000{{$}}
+// oge
+// DOUBLE-NEXT: 101000110{{$}}
+// ord
+// DOUBLE-NEXT: 111000111{{$}}
+// ueq
+// DOUBLE-NEXT: 100111110{{$}}
+// une
+// DOUBLE-NEXT: 011111001{{$}}
+// ult
+// DOUBLE-NEXT: 010111001{{$}}
+// ule
+// DOUBLE-NEXT: 110111111{{$}}
+// ugt
+// DOUBLE-NEXT: 001111000{{$}}
+// uge
+// DOUBLE-NEXT: 101111110{{$}}
+// uno
+// DOUBLE-NEXT: 000111000{{$}}
+
+// oeq
+// FLOAT: 100000110{{$}}
+// one
+// FLOAT-NEXT: 011000001{{$}}
+// olt
+// FLOAT-NEXT: 010000001{{$}}
+// ole
+// FLOAT-NEXT: 110000111{{$}}
+// ogt
+// FLOAT-NEXT: 001000000{{$}}
+// oge
+// FLOAT-NEXT: 101000110{{$}}
+// ord
+// FLOAT-NEXT: 111000111{{$}}
+// ueq
+// FLOAT-NEXT: 100111110{{$}}
+// une
+// FLOAT-NEXT: 011111001{{$}}
+// ult
+// FLOAT-NEXT: 010111001{{$}}
+// ule
+// FLOAT-NEXT: 110111111{{$}}
+// ugt
+// FLOAT-NEXT: 001111000{{$}}
+// uge
+// FLOAT-NEXT: 101111110{{$}}
+// uno
+// FLOAT-NEXT: 000111000{{$}}
+
+//--- double.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Writes one byte.
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @digit : $@convention(thin) (Builtin.Int1) -> () {
+bb0(%0 : $Builtin.Int1):
+  %1 = builtin "zext_Int1_Int64"(%0) : $Builtin.Int64
+  %2 = integer_literal $Builtin.Int64, 48
+  %3 = builtin "add_Int64"(%1, %2) : $Builtin.Int64
+  %4 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = apply %4(%3) : $@convention(thin) (Builtin.Int64) -> ()
+  %6 = tuple ()
+  return %6
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %digit = function_ref @digit : $@convention(thin) (Builtin.Int1) -> ()
+  %put = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %nlc = integer_literal $Builtin.Int64, 10
+  %one = float_literal $Builtin.FPIEEE64, 0x3FF0000000000000
+  %two = float_literal $Builtin.FPIEEE64, 0x4000000000000000
+  %nan = float_literal $Builtin.FPIEEE64, 0x7FF8000000000000
+  %zero = float_literal $Builtin.FPIEEE64, 0x0000000000000000
+  %negZero = float_literal $Builtin.FPIEEE64, 0x8000000000000000
+  %inf = float_literal $Builtin.FPIEEE64, 0x7FF0000000000000
+  %negInf = float_literal $Builtin.FPIEEE64, 0xFFF0000000000000
+  %r_oeq_0 = builtin "fcmp_oeq_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_oeq_0 = apply %digit(%r_oeq_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_1 = builtin "fcmp_oeq_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_oeq_1 = apply %digit(%r_oeq_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_2 = builtin "fcmp_oeq_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_oeq_2 = apply %digit(%r_oeq_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_3 = builtin "fcmp_oeq_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_oeq_3 = apply %digit(%r_oeq_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_4 = builtin "fcmp_oeq_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_oeq_4 = apply %digit(%r_oeq_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_5 = builtin "fcmp_oeq_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_oeq_5 = apply %digit(%r_oeq_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_6 = builtin "fcmp_oeq_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_oeq_6 = apply %digit(%r_oeq_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_7 = builtin "fcmp_oeq_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_oeq_7 = apply %digit(%r_oeq_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_8 = builtin "fcmp_oeq_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_oeq_8 = apply %digit(%r_oeq_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_oeq = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_one_0 = builtin "fcmp_one_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_one_0 = apply %digit(%r_one_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_1 = builtin "fcmp_one_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_one_1 = apply %digit(%r_one_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_2 = builtin "fcmp_one_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_one_2 = apply %digit(%r_one_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_3 = builtin "fcmp_one_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_one_3 = apply %digit(%r_one_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_4 = builtin "fcmp_one_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_one_4 = apply %digit(%r_one_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_5 = builtin "fcmp_one_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_one_5 = apply %digit(%r_one_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_6 = builtin "fcmp_one_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_one_6 = apply %digit(%r_one_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_7 = builtin "fcmp_one_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_one_7 = apply %digit(%r_one_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_8 = builtin "fcmp_one_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_one_8 = apply %digit(%r_one_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_one = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_olt_0 = builtin "fcmp_olt_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_olt_0 = apply %digit(%r_olt_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_1 = builtin "fcmp_olt_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_olt_1 = apply %digit(%r_olt_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_2 = builtin "fcmp_olt_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_olt_2 = apply %digit(%r_olt_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_3 = builtin "fcmp_olt_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_olt_3 = apply %digit(%r_olt_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_4 = builtin "fcmp_olt_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_olt_4 = apply %digit(%r_olt_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_5 = builtin "fcmp_olt_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_olt_5 = apply %digit(%r_olt_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_6 = builtin "fcmp_olt_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_olt_6 = apply %digit(%r_olt_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_7 = builtin "fcmp_olt_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_olt_7 = apply %digit(%r_olt_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_8 = builtin "fcmp_olt_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_olt_8 = apply %digit(%r_olt_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_olt = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ole_0 = builtin "fcmp_ole_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ole_0 = apply %digit(%r_ole_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_1 = builtin "fcmp_ole_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ole_1 = apply %digit(%r_ole_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_2 = builtin "fcmp_ole_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ole_2 = apply %digit(%r_ole_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_3 = builtin "fcmp_ole_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ole_3 = apply %digit(%r_ole_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_4 = builtin "fcmp_ole_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ole_4 = apply %digit(%r_ole_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_5 = builtin "fcmp_ole_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ole_5 = apply %digit(%r_ole_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_6 = builtin "fcmp_ole_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ole_6 = apply %digit(%r_ole_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_7 = builtin "fcmp_ole_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ole_7 = apply %digit(%r_ole_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_8 = builtin "fcmp_ole_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ole_8 = apply %digit(%r_ole_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ole = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ogt_0 = builtin "fcmp_ogt_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ogt_0 = apply %digit(%r_ogt_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_1 = builtin "fcmp_ogt_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ogt_1 = apply %digit(%r_ogt_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_2 = builtin "fcmp_ogt_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ogt_2 = apply %digit(%r_ogt_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_3 = builtin "fcmp_ogt_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ogt_3 = apply %digit(%r_ogt_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_4 = builtin "fcmp_ogt_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ogt_4 = apply %digit(%r_ogt_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_5 = builtin "fcmp_ogt_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ogt_5 = apply %digit(%r_ogt_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_6 = builtin "fcmp_ogt_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ogt_6 = apply %digit(%r_ogt_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_7 = builtin "fcmp_ogt_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ogt_7 = apply %digit(%r_ogt_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_8 = builtin "fcmp_ogt_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ogt_8 = apply %digit(%r_ogt_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ogt = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_oge_0 = builtin "fcmp_oge_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_oge_0 = apply %digit(%r_oge_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_1 = builtin "fcmp_oge_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_oge_1 = apply %digit(%r_oge_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_2 = builtin "fcmp_oge_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_oge_2 = apply %digit(%r_oge_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_3 = builtin "fcmp_oge_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_oge_3 = apply %digit(%r_oge_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_4 = builtin "fcmp_oge_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_oge_4 = apply %digit(%r_oge_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_5 = builtin "fcmp_oge_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_oge_5 = apply %digit(%r_oge_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_6 = builtin "fcmp_oge_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_oge_6 = apply %digit(%r_oge_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_7 = builtin "fcmp_oge_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_oge_7 = apply %digit(%r_oge_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_8 = builtin "fcmp_oge_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_oge_8 = apply %digit(%r_oge_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_oge = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ord_0 = builtin "fcmp_ord_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ord_0 = apply %digit(%r_ord_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_1 = builtin "fcmp_ord_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ord_1 = apply %digit(%r_ord_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_2 = builtin "fcmp_ord_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ord_2 = apply %digit(%r_ord_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_3 = builtin "fcmp_ord_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ord_3 = apply %digit(%r_ord_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_4 = builtin "fcmp_ord_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ord_4 = apply %digit(%r_ord_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_5 = builtin "fcmp_ord_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ord_5 = apply %digit(%r_ord_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_6 = builtin "fcmp_ord_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ord_6 = apply %digit(%r_ord_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_7 = builtin "fcmp_ord_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ord_7 = apply %digit(%r_ord_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_8 = builtin "fcmp_ord_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ord_8 = apply %digit(%r_ord_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ord = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ueq_0 = builtin "fcmp_ueq_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ueq_0 = apply %digit(%r_ueq_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_1 = builtin "fcmp_ueq_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ueq_1 = apply %digit(%r_ueq_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_2 = builtin "fcmp_ueq_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ueq_2 = apply %digit(%r_ueq_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_3 = builtin "fcmp_ueq_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ueq_3 = apply %digit(%r_ueq_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_4 = builtin "fcmp_ueq_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ueq_4 = apply %digit(%r_ueq_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_5 = builtin "fcmp_ueq_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ueq_5 = apply %digit(%r_ueq_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_6 = builtin "fcmp_ueq_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ueq_6 = apply %digit(%r_ueq_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_7 = builtin "fcmp_ueq_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ueq_7 = apply %digit(%r_ueq_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_8 = builtin "fcmp_ueq_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ueq_8 = apply %digit(%r_ueq_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ueq = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_une_0 = builtin "fcmp_une_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_une_0 = apply %digit(%r_une_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_1 = builtin "fcmp_une_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_une_1 = apply %digit(%r_une_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_2 = builtin "fcmp_une_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_une_2 = apply %digit(%r_une_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_3 = builtin "fcmp_une_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_une_3 = apply %digit(%r_une_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_4 = builtin "fcmp_une_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_une_4 = apply %digit(%r_une_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_5 = builtin "fcmp_une_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_une_5 = apply %digit(%r_une_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_6 = builtin "fcmp_une_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_une_6 = apply %digit(%r_une_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_7 = builtin "fcmp_une_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_une_7 = apply %digit(%r_une_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_8 = builtin "fcmp_une_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_une_8 = apply %digit(%r_une_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_une = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ult_0 = builtin "fcmp_ult_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ult_0 = apply %digit(%r_ult_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_1 = builtin "fcmp_ult_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ult_1 = apply %digit(%r_ult_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_2 = builtin "fcmp_ult_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ult_2 = apply %digit(%r_ult_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_3 = builtin "fcmp_ult_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ult_3 = apply %digit(%r_ult_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_4 = builtin "fcmp_ult_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ult_4 = apply %digit(%r_ult_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_5 = builtin "fcmp_ult_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ult_5 = apply %digit(%r_ult_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_6 = builtin "fcmp_ult_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ult_6 = apply %digit(%r_ult_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_7 = builtin "fcmp_ult_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ult_7 = apply %digit(%r_ult_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_8 = builtin "fcmp_ult_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ult_8 = apply %digit(%r_ult_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ult = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ule_0 = builtin "fcmp_ule_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ule_0 = apply %digit(%r_ule_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_1 = builtin "fcmp_ule_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ule_1 = apply %digit(%r_ule_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_2 = builtin "fcmp_ule_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ule_2 = apply %digit(%r_ule_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_3 = builtin "fcmp_ule_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ule_3 = apply %digit(%r_ule_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_4 = builtin "fcmp_ule_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ule_4 = apply %digit(%r_ule_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_5 = builtin "fcmp_ule_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ule_5 = apply %digit(%r_ule_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_6 = builtin "fcmp_ule_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ule_6 = apply %digit(%r_ule_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_7 = builtin "fcmp_ule_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ule_7 = apply %digit(%r_ule_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_8 = builtin "fcmp_ule_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ule_8 = apply %digit(%r_ule_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ule = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ugt_0 = builtin "fcmp_ugt_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_ugt_0 = apply %digit(%r_ugt_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_1 = builtin "fcmp_ugt_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_ugt_1 = apply %digit(%r_ugt_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_2 = builtin "fcmp_ugt_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_ugt_2 = apply %digit(%r_ugt_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_3 = builtin "fcmp_ugt_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_ugt_3 = apply %digit(%r_ugt_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_4 = builtin "fcmp_ugt_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_ugt_4 = apply %digit(%r_ugt_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_5 = builtin "fcmp_ugt_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_ugt_5 = apply %digit(%r_ugt_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_6 = builtin "fcmp_ugt_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_ugt_6 = apply %digit(%r_ugt_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_7 = builtin "fcmp_ugt_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_ugt_7 = apply %digit(%r_ugt_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_8 = builtin "fcmp_ugt_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_ugt_8 = apply %digit(%r_ugt_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ugt = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_uge_0 = builtin "fcmp_uge_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_uge_0 = apply %digit(%r_uge_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_1 = builtin "fcmp_uge_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_uge_1 = apply %digit(%r_uge_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_2 = builtin "fcmp_uge_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_uge_2 = apply %digit(%r_uge_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_3 = builtin "fcmp_uge_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_uge_3 = apply %digit(%r_uge_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_4 = builtin "fcmp_uge_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_uge_4 = apply %digit(%r_uge_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_5 = builtin "fcmp_uge_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_uge_5 = apply %digit(%r_uge_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_6 = builtin "fcmp_uge_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_uge_6 = apply %digit(%r_uge_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_7 = builtin "fcmp_uge_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_uge_7 = apply %digit(%r_uge_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_8 = builtin "fcmp_uge_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_uge_8 = apply %digit(%r_uge_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_uge = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_uno_0 = builtin "fcmp_uno_FPIEEE64"(%one, %one) : $Builtin.Int1
+  %x_uno_0 = apply %digit(%r_uno_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_1 = builtin "fcmp_uno_FPIEEE64"(%one, %two) : $Builtin.Int1
+  %x_uno_1 = apply %digit(%r_uno_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_2 = builtin "fcmp_uno_FPIEEE64"(%two, %one) : $Builtin.Int1
+  %x_uno_2 = apply %digit(%r_uno_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_3 = builtin "fcmp_uno_FPIEEE64"(%nan, %one) : $Builtin.Int1
+  %x_uno_3 = apply %digit(%r_uno_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_4 = builtin "fcmp_uno_FPIEEE64"(%one, %nan) : $Builtin.Int1
+  %x_uno_4 = apply %digit(%r_uno_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_5 = builtin "fcmp_uno_FPIEEE64"(%nan, %nan) : $Builtin.Int1
+  %x_uno_5 = apply %digit(%r_uno_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_6 = builtin "fcmp_uno_FPIEEE64"(%zero, %negZero) : $Builtin.Int1
+  %x_uno_6 = apply %digit(%r_uno_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_7 = builtin "fcmp_uno_FPIEEE64"(%inf, %inf) : $Builtin.Int1
+  %x_uno_7 = apply %digit(%r_uno_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_8 = builtin "fcmp_uno_FPIEEE64"(%negInf, %inf) : $Builtin.Int1
+  %x_uno_8 = apply %digit(%r_uno_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_uno = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %z = integer_literal $Builtin.Int32, 0
+  %r = struct $Int32 (%z)
+  return %r
+}
+//--- float.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Writes one byte.
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @digit : $@convention(thin) (Builtin.Int1) -> () {
+bb0(%0 : $Builtin.Int1):
+  %1 = builtin "zext_Int1_Int64"(%0) : $Builtin.Int64
+  %2 = integer_literal $Builtin.Int64, 48
+  %3 = builtin "add_Int64"(%1, %2) : $Builtin.Int64
+  %4 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = apply %4(%3) : $@convention(thin) (Builtin.Int64) -> ()
+  %6 = tuple ()
+  return %6
+}
+
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %digit = function_ref @digit : $@convention(thin) (Builtin.Int1) -> ()
+  %put = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %nlc = integer_literal $Builtin.Int64, 10
+  %one = float_literal $Builtin.FPIEEE32, 0x3F800000
+  %two = float_literal $Builtin.FPIEEE32, 0x40000000
+  %nan = float_literal $Builtin.FPIEEE32, 0x7FC00000
+  %zero = float_literal $Builtin.FPIEEE32, 0x00000000
+  %negZero = float_literal $Builtin.FPIEEE32, 0x80000000
+  %inf = float_literal $Builtin.FPIEEE32, 0x7F800000
+  %negInf = float_literal $Builtin.FPIEEE32, 0xFF800000
+  %r_oeq_0 = builtin "fcmp_oeq_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_oeq_0 = apply %digit(%r_oeq_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_1 = builtin "fcmp_oeq_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_oeq_1 = apply %digit(%r_oeq_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_2 = builtin "fcmp_oeq_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_oeq_2 = apply %digit(%r_oeq_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_3 = builtin "fcmp_oeq_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_oeq_3 = apply %digit(%r_oeq_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_4 = builtin "fcmp_oeq_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_oeq_4 = apply %digit(%r_oeq_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_5 = builtin "fcmp_oeq_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_oeq_5 = apply %digit(%r_oeq_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_6 = builtin "fcmp_oeq_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_oeq_6 = apply %digit(%r_oeq_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_7 = builtin "fcmp_oeq_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_oeq_7 = apply %digit(%r_oeq_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oeq_8 = builtin "fcmp_oeq_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_oeq_8 = apply %digit(%r_oeq_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_oeq = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_one_0 = builtin "fcmp_one_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_one_0 = apply %digit(%r_one_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_1 = builtin "fcmp_one_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_one_1 = apply %digit(%r_one_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_2 = builtin "fcmp_one_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_one_2 = apply %digit(%r_one_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_3 = builtin "fcmp_one_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_one_3 = apply %digit(%r_one_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_4 = builtin "fcmp_one_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_one_4 = apply %digit(%r_one_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_5 = builtin "fcmp_one_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_one_5 = apply %digit(%r_one_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_6 = builtin "fcmp_one_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_one_6 = apply %digit(%r_one_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_7 = builtin "fcmp_one_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_one_7 = apply %digit(%r_one_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_one_8 = builtin "fcmp_one_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_one_8 = apply %digit(%r_one_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_one = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_olt_0 = builtin "fcmp_olt_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_olt_0 = apply %digit(%r_olt_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_1 = builtin "fcmp_olt_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_olt_1 = apply %digit(%r_olt_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_2 = builtin "fcmp_olt_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_olt_2 = apply %digit(%r_olt_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_3 = builtin "fcmp_olt_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_olt_3 = apply %digit(%r_olt_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_4 = builtin "fcmp_olt_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_olt_4 = apply %digit(%r_olt_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_5 = builtin "fcmp_olt_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_olt_5 = apply %digit(%r_olt_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_6 = builtin "fcmp_olt_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_olt_6 = apply %digit(%r_olt_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_7 = builtin "fcmp_olt_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_olt_7 = apply %digit(%r_olt_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_olt_8 = builtin "fcmp_olt_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_olt_8 = apply %digit(%r_olt_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_olt = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ole_0 = builtin "fcmp_ole_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ole_0 = apply %digit(%r_ole_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_1 = builtin "fcmp_ole_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ole_1 = apply %digit(%r_ole_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_2 = builtin "fcmp_ole_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ole_2 = apply %digit(%r_ole_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_3 = builtin "fcmp_ole_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ole_3 = apply %digit(%r_ole_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_4 = builtin "fcmp_ole_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ole_4 = apply %digit(%r_ole_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_5 = builtin "fcmp_ole_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ole_5 = apply %digit(%r_ole_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_6 = builtin "fcmp_ole_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ole_6 = apply %digit(%r_ole_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_7 = builtin "fcmp_ole_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ole_7 = apply %digit(%r_ole_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ole_8 = builtin "fcmp_ole_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ole_8 = apply %digit(%r_ole_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ole = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ogt_0 = builtin "fcmp_ogt_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ogt_0 = apply %digit(%r_ogt_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_1 = builtin "fcmp_ogt_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ogt_1 = apply %digit(%r_ogt_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_2 = builtin "fcmp_ogt_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ogt_2 = apply %digit(%r_ogt_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_3 = builtin "fcmp_ogt_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ogt_3 = apply %digit(%r_ogt_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_4 = builtin "fcmp_ogt_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ogt_4 = apply %digit(%r_ogt_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_5 = builtin "fcmp_ogt_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ogt_5 = apply %digit(%r_ogt_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_6 = builtin "fcmp_ogt_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ogt_6 = apply %digit(%r_ogt_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_7 = builtin "fcmp_ogt_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ogt_7 = apply %digit(%r_ogt_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ogt_8 = builtin "fcmp_ogt_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ogt_8 = apply %digit(%r_ogt_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ogt = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_oge_0 = builtin "fcmp_oge_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_oge_0 = apply %digit(%r_oge_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_1 = builtin "fcmp_oge_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_oge_1 = apply %digit(%r_oge_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_2 = builtin "fcmp_oge_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_oge_2 = apply %digit(%r_oge_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_3 = builtin "fcmp_oge_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_oge_3 = apply %digit(%r_oge_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_4 = builtin "fcmp_oge_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_oge_4 = apply %digit(%r_oge_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_5 = builtin "fcmp_oge_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_oge_5 = apply %digit(%r_oge_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_6 = builtin "fcmp_oge_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_oge_6 = apply %digit(%r_oge_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_7 = builtin "fcmp_oge_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_oge_7 = apply %digit(%r_oge_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_oge_8 = builtin "fcmp_oge_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_oge_8 = apply %digit(%r_oge_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_oge = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ord_0 = builtin "fcmp_ord_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ord_0 = apply %digit(%r_ord_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_1 = builtin "fcmp_ord_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ord_1 = apply %digit(%r_ord_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_2 = builtin "fcmp_ord_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ord_2 = apply %digit(%r_ord_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_3 = builtin "fcmp_ord_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ord_3 = apply %digit(%r_ord_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_4 = builtin "fcmp_ord_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ord_4 = apply %digit(%r_ord_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_5 = builtin "fcmp_ord_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ord_5 = apply %digit(%r_ord_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_6 = builtin "fcmp_ord_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ord_6 = apply %digit(%r_ord_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_7 = builtin "fcmp_ord_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ord_7 = apply %digit(%r_ord_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ord_8 = builtin "fcmp_ord_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ord_8 = apply %digit(%r_ord_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ord = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ueq_0 = builtin "fcmp_ueq_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ueq_0 = apply %digit(%r_ueq_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_1 = builtin "fcmp_ueq_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ueq_1 = apply %digit(%r_ueq_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_2 = builtin "fcmp_ueq_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ueq_2 = apply %digit(%r_ueq_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_3 = builtin "fcmp_ueq_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ueq_3 = apply %digit(%r_ueq_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_4 = builtin "fcmp_ueq_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ueq_4 = apply %digit(%r_ueq_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_5 = builtin "fcmp_ueq_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ueq_5 = apply %digit(%r_ueq_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_6 = builtin "fcmp_ueq_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ueq_6 = apply %digit(%r_ueq_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_7 = builtin "fcmp_ueq_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ueq_7 = apply %digit(%r_ueq_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ueq_8 = builtin "fcmp_ueq_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ueq_8 = apply %digit(%r_ueq_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ueq = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_une_0 = builtin "fcmp_une_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_une_0 = apply %digit(%r_une_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_1 = builtin "fcmp_une_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_une_1 = apply %digit(%r_une_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_2 = builtin "fcmp_une_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_une_2 = apply %digit(%r_une_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_3 = builtin "fcmp_une_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_une_3 = apply %digit(%r_une_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_4 = builtin "fcmp_une_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_une_4 = apply %digit(%r_une_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_5 = builtin "fcmp_une_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_une_5 = apply %digit(%r_une_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_6 = builtin "fcmp_une_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_une_6 = apply %digit(%r_une_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_7 = builtin "fcmp_une_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_une_7 = apply %digit(%r_une_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_une_8 = builtin "fcmp_une_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_une_8 = apply %digit(%r_une_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_une = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ult_0 = builtin "fcmp_ult_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ult_0 = apply %digit(%r_ult_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_1 = builtin "fcmp_ult_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ult_1 = apply %digit(%r_ult_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_2 = builtin "fcmp_ult_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ult_2 = apply %digit(%r_ult_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_3 = builtin "fcmp_ult_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ult_3 = apply %digit(%r_ult_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_4 = builtin "fcmp_ult_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ult_4 = apply %digit(%r_ult_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_5 = builtin "fcmp_ult_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ult_5 = apply %digit(%r_ult_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_6 = builtin "fcmp_ult_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ult_6 = apply %digit(%r_ult_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_7 = builtin "fcmp_ult_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ult_7 = apply %digit(%r_ult_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ult_8 = builtin "fcmp_ult_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ult_8 = apply %digit(%r_ult_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ult = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ule_0 = builtin "fcmp_ule_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ule_0 = apply %digit(%r_ule_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_1 = builtin "fcmp_ule_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ule_1 = apply %digit(%r_ule_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_2 = builtin "fcmp_ule_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ule_2 = apply %digit(%r_ule_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_3 = builtin "fcmp_ule_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ule_3 = apply %digit(%r_ule_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_4 = builtin "fcmp_ule_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ule_4 = apply %digit(%r_ule_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_5 = builtin "fcmp_ule_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ule_5 = apply %digit(%r_ule_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_6 = builtin "fcmp_ule_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ule_6 = apply %digit(%r_ule_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_7 = builtin "fcmp_ule_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ule_7 = apply %digit(%r_ule_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ule_8 = builtin "fcmp_ule_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ule_8 = apply %digit(%r_ule_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ule = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_ugt_0 = builtin "fcmp_ugt_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_ugt_0 = apply %digit(%r_ugt_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_1 = builtin "fcmp_ugt_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_ugt_1 = apply %digit(%r_ugt_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_2 = builtin "fcmp_ugt_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_ugt_2 = apply %digit(%r_ugt_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_3 = builtin "fcmp_ugt_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_ugt_3 = apply %digit(%r_ugt_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_4 = builtin "fcmp_ugt_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_ugt_4 = apply %digit(%r_ugt_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_5 = builtin "fcmp_ugt_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_ugt_5 = apply %digit(%r_ugt_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_6 = builtin "fcmp_ugt_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_ugt_6 = apply %digit(%r_ugt_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_7 = builtin "fcmp_ugt_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_ugt_7 = apply %digit(%r_ugt_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_ugt_8 = builtin "fcmp_ugt_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_ugt_8 = apply %digit(%r_ugt_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_ugt = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_uge_0 = builtin "fcmp_uge_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_uge_0 = apply %digit(%r_uge_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_1 = builtin "fcmp_uge_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_uge_1 = apply %digit(%r_uge_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_2 = builtin "fcmp_uge_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_uge_2 = apply %digit(%r_uge_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_3 = builtin "fcmp_uge_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_uge_3 = apply %digit(%r_uge_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_4 = builtin "fcmp_uge_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_uge_4 = apply %digit(%r_uge_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_5 = builtin "fcmp_uge_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_uge_5 = apply %digit(%r_uge_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_6 = builtin "fcmp_uge_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_uge_6 = apply %digit(%r_uge_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_7 = builtin "fcmp_uge_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_uge_7 = apply %digit(%r_uge_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uge_8 = builtin "fcmp_uge_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_uge_8 = apply %digit(%r_uge_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_uge = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %r_uno_0 = builtin "fcmp_uno_FPIEEE32"(%one, %one) : $Builtin.Int1
+  %x_uno_0 = apply %digit(%r_uno_0) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_1 = builtin "fcmp_uno_FPIEEE32"(%one, %two) : $Builtin.Int1
+  %x_uno_1 = apply %digit(%r_uno_1) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_2 = builtin "fcmp_uno_FPIEEE32"(%two, %one) : $Builtin.Int1
+  %x_uno_2 = apply %digit(%r_uno_2) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_3 = builtin "fcmp_uno_FPIEEE32"(%nan, %one) : $Builtin.Int1
+  %x_uno_3 = apply %digit(%r_uno_3) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_4 = builtin "fcmp_uno_FPIEEE32"(%one, %nan) : $Builtin.Int1
+  %x_uno_4 = apply %digit(%r_uno_4) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_5 = builtin "fcmp_uno_FPIEEE32"(%nan, %nan) : $Builtin.Int1
+  %x_uno_5 = apply %digit(%r_uno_5) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_6 = builtin "fcmp_uno_FPIEEE32"(%zero, %negZero) : $Builtin.Int1
+  %x_uno_6 = apply %digit(%r_uno_6) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_7 = builtin "fcmp_uno_FPIEEE32"(%inf, %inf) : $Builtin.Int1
+  %x_uno_7 = apply %digit(%r_uno_7) : $@convention(thin) (Builtin.Int1) -> ()
+  %r_uno_8 = builtin "fcmp_uno_FPIEEE32"(%negInf, %inf) : $Builtin.Int1
+  %x_uno_8 = apply %digit(%r_uno_8) : $@convention(thin) (Builtin.Int1) -> ()
+  %nl_uno = apply %put(%nlc) : $@convention(thin) (Builtin.Int64) -> ()
+  %z = integer_literal $Builtin.Int32, 0
+  %r = struct $Int32 (%z)
+  return %r
+}

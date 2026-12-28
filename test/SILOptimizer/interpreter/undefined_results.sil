@@ -31,7 +31,7 @@ import Builtin
 import Swift
 
 // SHL: error: cannot interpret program: shift by 64 of an integer of 64 bits: the result is undefined
-// SHL: exit status: 1
+// SHL: {{^}}exit status: 1{{$}}
 // SHL-NEXT: kind: "undefined"
 // SHL-NEXT: category: "operation"
 // SHL-NEXT: instruction: "builtin"
@@ -52,7 +52,7 @@ import Builtin
 import Swift
 
 // LSHR: error: cannot interpret program: shift by 40 of an integer of 32 bits: the result is undefined
-// LSHR: exit status: 1
+// LSHR: {{^}}exit status: 1{{$}}
 // LSHR-NEXT: kind: "undefined"
 // LSHR-NEXT: category: "operation"
 // LSHR-NEXT: instruction: "builtin"
@@ -73,7 +73,7 @@ import Swift
 
 // A count read as unsigned: -1 is a shift by 65535.
 // ASHR: error: cannot interpret program: shift by 65535 of an integer of 16 bits: the result is undefined
-// ASHR: exit status: 1
+// ASHR: {{^}}exit status: 1{{$}}
 // ASHR-NEXT: kind: "undefined"
 // ASHR-NEXT: category: "operation"
 // ASHR-NEXT: instruction: "builtin"
@@ -94,7 +94,7 @@ import Builtin
 import Swift
 
 // SDIV: error: cannot interpret program: division by zero: the result is undefined
-// SDIV: exit status: 1
+// SDIV: {{^}}exit status: 1{{$}}
 // SDIV-NEXT: kind: "undefined"
 // SDIV-NEXT: category: "operation"
 // SDIV-NEXT: instruction: "builtin"
@@ -115,7 +115,7 @@ import Builtin
 import Swift
 
 // SREM: error: cannot interpret program: division by zero: the result is undefined
-// SREM: exit status: 1
+// SREM: {{^}}exit status: 1{{$}}
 // SREM-NEXT: kind: "undefined"
 // SREM-NEXT: category: "operation"
 // SREM-NEXT: instruction: "builtin"
@@ -135,7 +135,7 @@ import Builtin
 import Swift
 
 // UDIV: error: cannot interpret program: division by zero: the result is undefined
-// UDIV: exit status: 1
+// UDIV: {{^}}exit status: 1{{$}}
 // UDIV-NEXT: kind: "undefined"
 // UDIV-NEXT: category: "operation"
 // UDIV-NEXT: instruction: "builtin"
@@ -156,7 +156,7 @@ import Builtin
 import Swift
 
 // UREM: error: cannot interpret program: division by zero: the result is undefined
-// UREM: exit status: 1
+// UREM: {{^}}exit status: 1{{$}}
 // UREM-NEXT: kind: "undefined"
 // UREM-NEXT: category: "operation"
 // UREM-NEXT: instruction: "builtin"
@@ -177,7 +177,7 @@ import Builtin
 import Swift
 
 // SDIV-MIN: error: cannot interpret program: signed division overflow: the result is undefined
-// SDIV-MIN: exit status: 1
+// SDIV-MIN: {{^}}exit status: 1{{$}}
 // SDIV-MIN-NEXT: kind: "undefined"
 // SDIV-MIN-NEXT: category: "operation"
 // SDIV-MIN-NEXT: instruction: "builtin"
@@ -198,7 +198,7 @@ import Builtin
 import Swift
 
 // SREM-MIN: error: cannot interpret program: signed division overflow: the result is undefined
-// SREM-MIN: exit status: 1
+// SREM-MIN: {{^}}exit status: 1{{$}}
 // SREM-MIN-NEXT: kind: "undefined"
 // SREM-MIN-NEXT: category: "operation"
 // SREM-MIN-NEXT: instruction: "builtin"
@@ -220,7 +220,7 @@ import Swift
 
 // The message shows the operand as given, not rounded toward zero.
 // FPTOSI: error: cannot interpret program: fptosi of 2147483648.5, which does not fit in Int32: the result is undefined
-// FPTOSI: exit status: 1
+// FPTOSI: {{^}}exit status: 1{{$}}
 // FPTOSI-NEXT: kind: "undefined"
 // FPTOSI-NEXT: category: "operation"
 // FPTOSI-NEXT: instruction: "builtin"
@@ -239,7 +239,7 @@ import Builtin
 import Swift
 
 // FPTOSI-NAN: error: cannot interpret program: fptosi of nan, which does not fit in Int64: the result is undefined
-// FPTOSI-NAN: exit status: 1
+// FPTOSI-NAN: {{^}}exit status: 1{{$}}
 // FPTOSI-NAN-NEXT: kind: "undefined"
 // FPTOSI-NAN-NEXT: category: "operation"
 // FPTOSI-NAN-NEXT: instruction: "builtin"
@@ -260,7 +260,7 @@ import Swift
 
 // -1.5 rounds toward zero to -1, which UInt8 does not hold.
 // FPTOUI: error: cannot interpret program: fptoui of -1.5, which does not fit in UInt8: the result is undefined
-// FPTOUI: exit status: 1
+// FPTOUI: {{^}}exit status: 1{{$}}
 // FPTOUI-NEXT: kind: "undefined"
 // FPTOUI-NEXT: category: "operation"
 // FPTOUI-NEXT: instruction: "builtin"
@@ -283,7 +283,7 @@ import Swift
 // NOTHROW: error: cannot interpret program: an error was thrown where no try_apply catches it: the result is undefined
 // NOTHROW: note: in @thrower
 // NOTHROW: note: in @main
-// NOTHROW: exit status: 1
+// NOTHROW: {{^}}exit status: 1{{$}}
 // NOTHROW-NEXT: kind: "undefined"
 // NOTHROW-NEXT: category: "operation"
 // NOTHROW-NEXT: instruction: "throw"
@@ -311,7 +311,7 @@ import Swift
 
 // An entry point that throws: whatever runs it reads no error.
 // MAIN-THROWS: error: cannot interpret program: an error was thrown where no try_apply catches it: the result is undefined
-// MAIN-THROWS: exit status: 1
+// MAIN-THROWS: {{^}}exit status: 1{{$}}
 // MAIN-THROWS-NEXT: kind: "undefined"
 // MAIN-THROWS-NEXT: category: "operation"
 // MAIN-THROWS-NEXT: instruction: "throw"

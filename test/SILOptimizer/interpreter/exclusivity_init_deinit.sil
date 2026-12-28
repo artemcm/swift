@@ -1,0 +1,163 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-verify-none -sil-interpreter %t/init_deinit.sil -o /dev/null | %FileCheck %t/init_deinit.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/deinit_then_read.sil -o /dev/null 2>&1 | %FileCheck %t/deinit_then_read.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/read_in_init.sil -o /dev/null 2>&1 | %FileCheck %t/read_in_init.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/init_in_read.sil -o /dev/null 2>&1 | %FileCheck %t/init_in_read.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/read_in_deinit.sil -o /dev/null 2>&1 | %FileCheck %t/read_in_deinit.sil
+// RUN: not %target-sil-opt -sil-verify-none -sil-interpreter %t/deinit_in_read.sil -o /dev/null 2>&1 | %FileCheck %t/deinit_in_read.sil
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/read_in_deinit.sil 2>&1 | %FileCheck %s --check-prefix=ABORT
+
+// begin_access [init] takes uninitialized memory and initializes it, and
+// [deinit] takes initialized memory and leaves it uninitialized
+// (docs/SIL/Instructions.md, "begin_access"). The access itself reads and
+// writes nothing: it gives its operand's address, so [init] may begin on
+// uninitialized memory, and a destroy through a [deinit] access leaves the
+// memory uninitialized. Both write the memory, so a checked one is a
+// modification (InstructionSemantics.md 3.4, begin_access: every kind but
+// [read] modifies) and conflicts with an overlapping [read] access, inside
+// or around it, where two reads would not (exclusivity_kinds.sil). A
+// conflict aborts, as the runtime does.
+// SIL requires static enforcement for both kinds, and IRGen has no runtime
+// check for them (getExclusivityAction), so these [dynamic] accesses have no
+// native counterpart; the verifier rejects [init] [dynamic] in every stage,
+// so the sil-opt runs use -sil-verify-none. It allows [deinit] [dynamic]
+// before lowered SIL, so swift-frontend runs that program.
+
+// ABORT: Simultaneous accesses
+// ABORT: exit status: 134
+
+//--- init_deinit.sil
+sil_stage canonical
+import Builtin
+
+// [init] begins on uninitialized memory and stores 5 through it; [deinit]
+// destroys it; a store of 7 after that is read back: 5 * 10 + 7.
+// CHECK: sil-interpreter: main returned 57
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = begin_access [init] [dynamic] %0
+  %2 = integer_literal $Builtin.Int64, 5
+  store %2 to [trivial] %1
+  end_access %1
+  %5 = load [trivial] %0
+  %6 = begin_access [deinit] [dynamic] %0
+  destroy_addr %6
+  end_access %6
+  %9 = integer_literal $Builtin.Int64, 7
+  store %9 to [trivial] %0
+  %11 = load [trivial] %0
+  dealloc_stack %0
+  %13 = integer_literal $Builtin.Int64, 10
+  %14 = builtin "mul_Int64"(%5, %13) : $Builtin.Int64
+  %15 = builtin "add_Int64"(%14, %11) : $Builtin.Int64
+  return %15
+}
+
+//--- deinit_then_read.sil
+sil_stage canonical
+import Builtin
+
+// A destroy through the [deinit] access uninitializes the accessed memory.
+// CHECK: deinit_then_read.sil:[[@LINE+9]]:8: error: cannot interpret program: read of uninitialized memory at <stack allocation>{{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Builtin.Int64
+  %1 = integer_literal $Builtin.Int64, 5
+  store %1 to [trivial] %0
+  %3 = begin_access [deinit] [dynamic] %0
+  destroy_addr %3
+  end_access %3
+  %6 = load [trivial] %0
+  dealloc_stack %0
+  return %6
+}
+
+//--- read_in_init.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Int64 = {
+  %0 = integer_literal $Builtin.Int64, 0
+  %initval = struct $Int64 (%0)
+}
+
+// CHECK: read_in_init.sil:[[@LINE+5]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}, but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Int64 {
+bb0:
+  %0 = global_addr @g : $*Int64
+  %1 = begin_access [init] [dynamic] %0 : $*Int64
+  %2 = begin_access [read] [dynamic] %0 : $*Int64
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- init_in_read.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Int64 = {
+  %0 = integer_literal $Builtin.Int64, 0
+  %initval = struct $Int64 (%0)
+}
+
+// CHECK: init_in_read.sil:[[@LINE+5]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}, but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Int64 {
+bb0:
+  %0 = global_addr @g : $*Int64
+  %1 = begin_access [read] [dynamic] %0 : $*Int64
+  %2 = begin_access [init] [dynamic] %0 : $*Int64
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- read_in_deinit.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Int64 = {
+  %0 = integer_literal $Builtin.Int64, 0
+  %initval = struct $Int64 (%0)
+}
+
+// CHECK: read_in_deinit.sil:[[@LINE+5]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}, but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Int64 {
+bb0:
+  %0 = global_addr @g : $*Int64
+  %1 = begin_access [deinit] [dynamic] %0 : $*Int64
+  %2 = begin_access [read] [dynamic] %0 : $*Int64
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}
+
+//--- deinit_in_read.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil_global @g : $Int64 = {
+  %0 = integer_literal $Builtin.Int64, 0
+  %initval = struct $Int64 (%0)
+}
+
+// CHECK: deinit_in_read.sil:[[@LINE+5]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}, but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Int64 {
+bb0:
+  %0 = global_addr @g : $*Int64
+  %1 = begin_access [read] [dynamic] %0 : $*Int64
+  %2 = begin_access [deinit] [dynamic] %0 : $*Int64
+  %3 = load [trivial] %2
+  end_access %2
+  end_access %1
+  return %3
+}

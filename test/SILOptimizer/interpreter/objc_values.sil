@@ -7,7 +7,7 @@
 // of one is allocated, written, and destroyed without a stop
 // (cxx_values.test has the C++ types).
 
-// CHECK: exit status: 7
+// CHECK: {{^}}exit status: 7{{$}}
 // QUIET-NOT: {{.}}
 
 sil_stage canonical

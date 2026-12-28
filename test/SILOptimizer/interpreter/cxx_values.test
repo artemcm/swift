@@ -31,32 +31,33 @@
 // trivial is a plain struct, and runs, even a noncopyable one, whose
 // destroy runs nothing. (objc_values.sil has the Objective-C types.)
 
-// COPYABLE:      exit status: 1
+// COPYABLE:      {{^}}exit status: 1{{$}}
 // COPYABLE-NEXT: copyable.swift:4:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
 
-// HOLDER:      exit status: 1
+// HOLDER:      {{^}}exit status: 1{{$}}
 // HOLDER-NEXT: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code (W holds one)
 
 // GENERIC:      7
-// GENERIC-NEXT: exit status: 1
+// GENERIC-NEXT: {{^}}exit status: 1{{$}}
 // GENERIC-NEXT: generic.swift:7:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
 
-// OPTIONAL:      exit status: 1
+// OPTIONAL:      {{^}}exit status: 1{{$}}
 // OPTIONAL-NEXT: optional.swift:4:7: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code (Optional<S> holds one)
 
-// TUPLE:      exit status: 1
+// TUPLE:      {{^}}exit status: 1{{$}}
 // TUPLE-NEXT: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code ((Int32, S) holds one)
 // TUPLE-NEXT: {{^}}  %0 = alloc_stack $(Int32, S){{$}}
 
-// GLOBAL:      exit status: 1
+// GLOBAL:      {{^}}exit status: 1{{$}}
 // GLOBAL-NEXT: global.swift:3:5: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type S, and the interpreter does not run C++ code
 
-// NONCOPYABLE:      exit status: 1
+// NONCOPYABLE:      {{^}}exit status: 1{{$}}
 // NONCOPYABLE-NEXT: error: cannot interpret program: C++ code copies, moves, and destroys values of C++ type NonCopyable, and the interpreter does not run C++ code
 
 // POD:      6
-// POD-NEXT: exit status: 0
-// MOVABLE: exit status: 7
+// POD-NEXT: {{^}}exit status: 0{{$}}
+// POD-NOT: {{.}}
+// MOVABLE: {{^}}exit status: 7{{$}}
 // QUIET-NOT: {{.}}
 
 //--- types.h

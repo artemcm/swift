@@ -24,7 +24,7 @@
 // operands of those cases are parameters, so the mandatory pipeline cannot
 // fold them. LLVM's bswap takes only a multiple of 16 bits.
 
-// STATUS: exit status: 1
+// STATUS: {{^}}exit status: 1{{$}}
 
 //--- counts.sil
 sil_stage canonical

@@ -75,31 +75,33 @@ out(divide(10, by: bump(-7)))
 #endif
 
 #if LIMIT
-// Classes are L2: the interpreter stops with a limitation, exit status 1.
+// Classes are level L2, which the interpreter does not cover yet: it stops
+// with a limitation, exit status 1.
 final class Box { var value = 1 }
 out(Box().value)
 #endif
 
-// CHECK:      42
-// CHECK-NEXT: 3
-// CHECK-NEXT: 7
-// CHECK-NEXT: 30
-// CHECK-NEXT: 16
-// CHECK-NEXT: 10741
-// CHECK-NEXT: 7
-// CHECK-NEXT: -1
-// CHECK-NEXT: 10
-// CHECK-NEXT: exit status: 0
+// CHECK:      {{^}}42{{$}}
+// CHECK-NEXT: {{^}}3{{$}}
+// CHECK-NEXT: {{^}}7{{$}}
+// CHECK-NEXT: {{^}}30{{$}}
+// CHECK-NEXT: {{^}}16{{$}}
+// CHECK-NEXT: {{^}}10741{{$}}
+// CHECK-NEXT: {{^}}7{{$}}
+// CHECK-NEXT: {{^}}-1{{$}}
+// CHECK-NEXT: {{^}}10{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT:  {{.}}
 
-// DIVIDE-OUT:      -1
+// DIVIDE-OUT:      {{^}}-1{{$}}
 // DIVIDE-OUT-NEXT: {{^}}10{{$}}
-// DIVIDE-OUT-NEXT: exit status: [[TRAP_STATUS]]
+// DIVIDE-OUT-NEXT: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 // DIVIDE-ERR:      error: interpreted program trapped: Fatal error: Division by zero
 // DIVIDE-ERR:      note: in 'divide'
-// DIVIDE-ERR:      l0_programs.swift:[[@LINE-26]]:{{[0-9]+}}: note: in @main
+// DIVIDE-ERR:      l0_programs.swift:[[@LINE-28]]:{{[0-9]+}}: note: in @main
 
-// LIMIT-OUT:      -1
+// LIMIT-OUT:      {{^}}-1{{$}}
 // LIMIT-OUT-NEXT: {{^}}10{{$}}
-// LIMIT-OUT-NEXT: exit status: 1
+// LIMIT-OUT-NEXT: {{^}}exit status: 1{{$}}
 // LIMIT-ERR:      error: cannot interpret program: instruction not implemented: `{{.*}}alloc_ref

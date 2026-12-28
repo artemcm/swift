@@ -1,0 +1,221 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// init_existential_metatype wraps a metatype `T.Type` as an existential
+// metatype `P.Type`. SIL documentation (docs/SIL/Instructions.md): "Creates
+// a metatype existential container of type `$P.Type` containing the
+// conforming metatype of `$T`." The interpreter builds no container: the
+// result is the metatype itself, so what the program does with the result
+// (passes it through calls, block arguments, a struct and memory, and
+// compares it with is_same_metatype, whose answer is whether the two are the
+// same type) tells which type went in. The program picks one of two types
+// for the protocol P and one of three for Any, and compares the picks.
+
+// CHECK:      1
+// CHECK-NEXT: 0
+// CHECK-NEXT: 0
+// CHECK-NEXT: 1
+// CHECK-NEXT: 1
+// CHECK-NEXT: 0
+// CHECK-NEXT: 1
+// CHECK-NEXT: 0
+// CHECK-NEXT: 1
+// CHECK-NEXT: 0
+// CHECK-NEXT: 1
+// CHECK-NEXT: sil-interpreter: main returned 0
+
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @printDecimal : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %ten = integer_literal $Builtin.Int64, 10
+  %1 = builtin "cmp_sge_Int64"(%0, %ten) : $Builtin.Int1
+  cond_br %1, bb1, bb3
+
+bb1:
+  %2 = builtin "sdiv_Int64"(%0, %ten) : $Builtin.Int64
+  %3 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%2) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb2
+
+bb3:
+  br bb2
+
+bb2:
+  %5 = builtin "srem_Int64"(%0, %ten) : $Builtin.Int64
+  %zero = integer_literal $Builtin.Int64, 48
+  %6 = builtin "add_Int64"(%5, %zero) : $Builtin.Int64
+  %7 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %8 = apply %7(%6) : $@convention(thin) (Builtin.Int64) -> ()
+  %9 = tuple ()
+  return %9
+}
+
+sil [ossa] @printLine : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+  %3 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+
+sil [ossa] @printFlag : $@convention(thin) (Builtin.Int1) -> () {
+bb0(%0 : $Builtin.Int1):
+  %1 = builtin "zextOrBitCast_Int1_Int64"(%0) : $Builtin.Int64
+  %2 = function_ref @printLine : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %2(%1) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = tuple ()
+  return %4
+}
+
+protocol P {}
+struct A : P { var a: Builtin.Int64 }
+struct B : P { var a: Builtin.Int64 }
+sil_witness_table A: P module M {}
+sil_witness_table B: P module M {}
+
+struct Wrapper {
+  var type: any P.Type
+  var tag: Builtin.Int64
+}
+
+// A.self for 0, else B.self, as a `P.Type`: block arguments carry it.
+sil [ossa] @pick : $@convention(thin) (Builtin.Int64) -> @thick any P.Type {
+bb0(%0 : $Builtin.Int64):
+  %z = integer_literal $Builtin.Int64, 0
+  %c = builtin "cmp_eq_Int64"(%0, %z) : $Builtin.Int1
+  cond_br %c, bb1, bb2
+
+bb1:
+  %ma = metatype $@thick A.Type
+  %ea = init_existential_metatype %ma : $@thick A.Type, $@thick any P.Type
+  br bb3(%ea : $@thick any P.Type)
+
+bb2:
+  %mb = metatype $@thick B.Type
+  %eb = init_existential_metatype %mb : $@thick B.Type, $@thick any P.Type
+  br bb3(%eb : $@thick any P.Type)
+
+bb3(%r : $@thick any P.Type):
+  return %r
+}
+
+// Int.self for 0, Int64.self for 1, A.self for 2, as an `Any.Type`.
+sil [ossa] @anyType : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type {
+bb0(%0 : $Builtin.Int64):
+  %z = integer_literal $Builtin.Int64, 0
+  %c = builtin "cmp_eq_Int64"(%0, %z) : $Builtin.Int1
+  cond_br %c, bb1, bb2
+
+bb1:
+  %mi = metatype $@thick Int.Type
+  %ei = init_existential_metatype %mi : $@thick Int.Type, $@thick any Any.Type
+  br bb5(%ei : $@thick any Any.Type)
+
+bb2:
+  %one = integer_literal $Builtin.Int64, 1
+  %c1 = builtin "cmp_eq_Int64"(%0, %one) : $Builtin.Int1
+  cond_br %c1, bb3, bb4
+
+bb3:
+  %m64 = metatype $@thick Int64.Type
+  %e64 = init_existential_metatype %m64 : $@thick Int64.Type, $@thick any Any.Type
+  br bb5(%e64 : $@thick any Any.Type)
+
+bb4:
+  %ma = metatype $@thick A.Type
+  %ea = init_existential_metatype %ma : $@thick A.Type, $@thick any Any.Type
+  br bb5(%ea : $@thick any Any.Type)
+
+bb5(%r : $@thick any Any.Type):
+  return %r : $@thick any Any.Type
+}
+
+sil [ossa] @samePType : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1 {
+bb0(%0 : $@thick any P.Type, %1 : $@thick any P.Type):
+  %r = builtin "is_same_metatype"(%0, %1) : $Builtin.Int1
+  return %r
+}
+
+sil [ossa] @sameAnyType : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1 {
+bb0(%0 : $@thick any Any.Type, %1 : $@thick any Any.Type):
+  %r = builtin "is_same_metatype"(%0, %1) : $Builtin.Int1
+  return %r
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %print = function_ref @printFlag : $@convention(thin) (Builtin.Int1) -> ()
+  %pick = function_ref @pick : $@convention(thin) (Builtin.Int64) -> @thick any P.Type
+  %same = function_ref @samePType : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  %anyType = function_ref @anyType : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %sameAny = function_ref @sameAnyType : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1
+  %0 = integer_literal $Builtin.Int64, 0
+  %1 = integer_literal $Builtin.Int64, 1
+  %2 = integer_literal $Builtin.Int64, 2
+
+  // P.Type: A with A, A with B, B with A, B with B.
+  %a1 = apply %pick(%0) : $@convention(thin) (Builtin.Int64) -> @thick any P.Type
+  %a2 = apply %pick(%0) : $@convention(thin) (Builtin.Int64) -> @thick any P.Type
+  %b1 = apply %pick(%1) : $@convention(thin) (Builtin.Int64) -> @thick any P.Type
+  %b2 = apply %pick(%1) : $@convention(thin) (Builtin.Int64) -> @thick any P.Type
+  %r1 = apply %same(%a1, %a2) : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  %r2 = apply %same(%a1, %b1) : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  %r3 = apply %same(%b1, %a1) : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  %r4 = apply %same(%b1, %b2) : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  apply %print(%r1) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%r2) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%r3) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%r4) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // The P.Type in a struct and in memory, read back: it is still A.
+  %w = struct $Wrapper (%a1 : $@thick any P.Type, %2 : $Builtin.Int64)
+  %mem = alloc_stack $Wrapper
+  store %w to [trivial] %mem : $*Wrapper
+  %wl = load [trivial] %mem : $*Wrapper
+  dealloc_stack %mem : $*Wrapper
+  %wt = struct_extract %wl : $Wrapper, #Wrapper.type
+  %r5 = apply %same(%wt, %a2) : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  %r6 = apply %same(%wt, %b1) : $@convention(thin) (@thick any P.Type, @thick any P.Type) -> Builtin.Int1
+  apply %print(%r5) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%r6) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // Any.Type: Int with Int, Int with Int64, Int64 with Int64, A with Int64,
+  // A with A. Int and Int64 are different types, though both are 64 bits.
+  %i1 = apply %anyType(%0) : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %i2 = apply %anyType(%0) : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %j1 = apply %anyType(%1) : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %j2 = apply %anyType(%1) : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %k1 = apply %anyType(%2) : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %k2 = apply %anyType(%2) : $@convention(thin) (Builtin.Int64) -> @thick any Any.Type
+  %s1 = apply %sameAny(%i1, %i2) : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1
+  %s2 = apply %sameAny(%i1, %j1) : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1
+  %s3 = apply %sameAny(%j1, %j2) : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1
+  %s4 = apply %sameAny(%k1, %j1) : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1
+  %s5 = apply %sameAny(%k1, %k2) : $@convention(thin) (@thick any Any.Type, @thick any Any.Type) -> Builtin.Int1
+  apply %print(%s1) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%s2) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%s3) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%s4) : $@convention(thin) (Builtin.Int1) -> ()
+  apply %print(%s5) : $@convention(thin) (Builtin.Int1) -> ()
+
+  %done = integer_literal $Builtin.Int64, 0
+  return %done
+}

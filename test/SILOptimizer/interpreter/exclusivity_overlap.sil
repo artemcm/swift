@@ -13,10 +13,12 @@
 // decides, so a .sil input to swift-frontend asks IRGen too.
 
 // CONFLICT: error: interpreted program trapped: Simultaneous accesses
-// ABORT: exit status: 134
-// NO-CONFLICT: sil-interpreter: main returned 0
+// ABORT: {{^}}exit status: 134{{$}}
+// NO-CONFLICT: {{^}}sil-interpreter: main returned 0{{$}}
+// NO-CONFLICT-NOT: {{.}}
 // EMPTY-NOT: error
-// EMPTY: exit status: 0
+// EMPTY: {{^}}exit status: 0{{$}}
+// EMPTY-NOT: {{.}}
 
 //--- first_field.sil
 sil_stage canonical

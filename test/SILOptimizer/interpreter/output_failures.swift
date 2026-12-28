@@ -13,6 +13,6 @@ _ = putchar(104)
 _ = putchar(10)
 
 // UNWRITABLE: output_failures.swift:[[@LINE-2]]:5: error: cannot interpret program: the program's output cannot be written: Bad file descriptor
-// UNWRITABLE: exit status: 1
+// UNWRITABLE: {{^}}exit status: 1{{$}}
 // PIPE: output_failures.swift:[[@LINE-4]]:5: error: cannot interpret program: the program's output cannot be written: Broken pipe
-// PIPE: exit status: 1
+// PIPE: {{^}}exit status: 1{{$}}

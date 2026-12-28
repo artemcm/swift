@@ -13,8 +13,9 @@
 
 // SIL-COUNT-3: builtin "once"
 
-// CHECK: [A11 1 16 B200 201]
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}[A11 1 16 B200 201]{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 
 //--- other.swift

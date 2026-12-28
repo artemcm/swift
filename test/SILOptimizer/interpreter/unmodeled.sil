@@ -77,7 +77,7 @@ import Swift
 
 // FLOAT-OPERAND:     error: cannot interpret program: floating-point builtin applied to <argument 0 of main>
 // FLOAT-OPERAND-NOT: trapped
-// STATUS: exit status: 1
+// STATUS: {{^}}exit status: 1{{$}}
 sil [ossa] @main : $@convention(c) (Builtin.FPIEEE64, Builtin.RawPointer) -> Int32 {
 bb0(%0 : $Builtin.FPIEEE64, %1 : $Builtin.RawPointer):
   %2 = builtin "fadd_FPIEEE64"(%0, %0) : $Builtin.FPIEEE64
@@ -93,7 +93,8 @@ import Swift
 
 // A cast between types that are the same once the frame's substitutions are
 // applied forwards the address.
-// SAME-TYPE: sil-interpreter: main returned 42
+// SAME-TYPE: {{^}}sil-interpreter: main returned 42{{$}}
+// SAME-TYPE-NOT: {{.}}
 sil [ossa] @get : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.Int32 {
 bb0(%0 : $*T):
   %1 = unchecked_addr_cast %0 to $*Builtin.Int32
@@ -120,7 +121,8 @@ import Swift
 
 // So is a cast in generic code to the lowered type of what the substitution
 // gives: a T of Builtin.Int32.Type is a @thick metatype in memory.
-// METATYPE-CAST: sil-interpreter: main returned 7
+// METATYPE-CAST: {{^}}sil-interpreter: main returned 7{{$}}
+// METATYPE-CAST-NOT: {{.}}
 sil [ossa] @get : $@convention(thin) <T> (@in_guaranteed T) -> Builtin.Int32 {
 bb0(%0 : $*T):
   %1 = unchecked_addr_cast %0 to $*@thick Builtin.Int32.Type

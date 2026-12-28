@@ -8,7 +8,8 @@ import Builtin
 import Swift
 
 // CHECK: alloc #{{[0-9]+}} string literal "\u{ff}\u{0}A"
-// CHECK: sil-interpreter: main returned 0
+// CHECK: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = string_literal bytes "FF0041"

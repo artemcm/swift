@@ -1,0 +1,522 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/zippered.sil -parse-stdlib -target arm64-apple-macosx11.0 -target-variant arm64-apple-ios14.0-macabi 2>&1 | %FileCheck %s --check-prefix=ZIPPERED --match-full-lines
+// RUN: %{python} %S/Inputs/exit_status.py %swift_frontend_plain -interpret-sil %t/catalyst.sil -parse-stdlib -target arm64-apple-ios14.0-macabi -target-variant arm64-apple-darwin20 2>&1 | %FileCheck %s --check-prefix=CATALYST --match-full-lines
+// REQUIRES: OS=macosx
+
+// Every kind of OS version query, the three standard library functions the
+// interpreter answers itself (_stdlib_isOSVersionAtLeast,
+// _stdlib_isVariantOSVersionAtLeast, and
+// _stdlib_isOSVersionAtLeastOrVariantVersionAtLeast) and the three
+// builtins (targetOSVersionAtLeast, targetVariantOSVersionAtLeast, and
+// targetOSVersionOrVariantOSVersionAtLeast), on a zippered macOS target and
+// a macCatalyst target. Each query prints 1 or 0, one per character, in the
+// order the comments in main list them. Expected answers are those of
+// InstructionSemantics.md sections 4.3 and 5, worked by hand from the
+// triples: the answer at the deployment target, true at or below it in the
+// program's own code (@own_*), and false above it in a library's code
+// (@lib_*, marked [canonical] as a deserialized function is), where the
+// program's own code would stop (target_variant.sil, os_version_scope.sil).
+// A "variant" version is the macCatalyst (iOS) one; a query with versions
+// for both platforms answers from the -target platform's alone; the
+// builtin targetOSVersionAtLeast checks the -target platform (macCatalyst
+// for a macCatalyst target), where _stdlib_isOSVersionAtLeast checks macOS.
+//
+// Each program's last lines ask one version by different kinds in one run,
+// whose answers differ: an answer kept for a version must be kept for the
+// kind of query too.
+
+//--- zippered.sil
+// macOS 11.0, variant iOS 14.0.
+// Own code, at the deployment target: all true.
+// ZIPPERED: 111111
+// Own code, below it (10.0 or 15.0 answers from macOS alone): all true.
+// ZIPPERED-NEXT: 111111
+// Library code, above it (12.0 or 13.0 answers from macOS alone): all false.
+// ZIPPERED-NEXT: 000000
+// 13.1.0 asked as an iOS version (true), then as a macOS one by the
+// function and the builtin (false), then as an iOS one again.
+// ZIPPERED-NEXT: 1001
+// 12.5.0, macOS first (false), then iOS (true), twice.
+// ZIPPERED-NEXT: 0101
+// ZIPPERED-NEXT: exit status: 0
+sil_stage canonical
+import Builtin
+
+sil @putchar : $@convention(c) (Builtin.Int32) -> ()
+sil @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+sil @$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+sil @$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+
+sil [ossa] @own_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%a0, %a1, %a2, %a3, %a4, %a5) : $Builtin.Int32
+  return %r
+}
+
+sil [ossa] @own_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil [ossa] @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetVariantOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil [ossa] @own_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %w3 = builtin "zextOrBitCast_Int32_Word"(%a3) : $Builtin.Word
+  %w4 = builtin "zextOrBitCast_Int32_Word"(%a4) : $Builtin.Word
+  %w5 = builtin "zextOrBitCast_Int32_Word"(%a5) : $Builtin.Word
+  %f = function_ref @$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2, %w3, %w4, %w5) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil [ossa] @own_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil [ossa] @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil shared [canonical] [ossa] @lib_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%a0, %a1, %a2, %a3, %a4, %a5) : $Builtin.Int32
+  return %r
+}
+
+sil shared [canonical] [ossa] @lib_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil shared [canonical] [ossa] @lib_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetVariantOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil shared [canonical] [ossa] @lib_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %w3 = builtin "zextOrBitCast_Int32_Word"(%a3) : $Builtin.Word
+  %w4 = builtin "zextOrBitCast_Int32_Word"(%a4) : $Builtin.Word
+  %w5 = builtin "zextOrBitCast_Int32_Word"(%a5) : $Builtin.Word
+  %f = function_ref @$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2, %w3, %w4, %w5) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil shared [canonical] [ossa] @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil shared [canonical] [ossa] @lib_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil [ossa] @show : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 48
+  %s = builtin "add_Int32"(%0, %c) : $Builtin.Int32
+  %r = apply %p(%s) : $@convention(c) (Builtin.Int32) -> ()
+  return %r
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %show = function_ref @show : $@convention(thin) (Builtin.Int32) -> ()
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %nl = integer_literal $Builtin.Int32, 10
+  %v11 = integer_literal $Builtin.Int32, 11
+  %v0 = integer_literal $Builtin.Int32, 0
+  %v14 = integer_literal $Builtin.Int32, 14
+  %v99 = integer_literal $Builtin.Int32, 99
+  %v10 = integer_literal $Builtin.Int32, 10
+  %v15 = integer_literal $Builtin.Int32, 15
+  %v9 = integer_literal $Builtin.Int32, 9
+  %v13 = integer_literal $Builtin.Int32, 13
+  %v7 = integer_literal $Builtin.Int32, 7
+  %v2 = integer_literal $Builtin.Int32, 2
+  %v8 = integer_literal $Builtin.Int32, 8
+  %v12 = integer_literal $Builtin.Int32, 12
+  %v1 = integer_literal $Builtin.Int32, 1
+  %v5 = integer_literal $Builtin.Int32, 5
+  // own os 11.0.0
+  %f0 = function_ref @own_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q0 = apply %f0(%v11, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s0 = apply %show(%q0) : $@convention(thin) (Builtin.Int32) -> ()
+  // own variant 14.0.0
+  %f1 = function_ref @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q1 = apply %f1(%v14, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s1 = apply %show(%q1) : $@convention(thin) (Builtin.Int32) -> ()
+  // own either 11.0.0 or 99.0.0
+  %f2 = function_ref @own_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q2 = apply %f2(%v11, %v0, %v0, %v99, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s2 = apply %show(%q2) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bos 11.0.0
+  %f3 = function_ref @own_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q3 = apply %f3(%v11, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s3 = apply %show(%q3) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bvariant 14.0.0
+  %f4 = function_ref @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q4 = apply %f4(%v14, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s4 = apply %show(%q4) : $@convention(thin) (Builtin.Int32) -> ()
+  // own beither 10.15.0 or 14.0.0
+  %f5 = function_ref @own_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q5 = apply %f5(%v10, %v15, %v0, %v14, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s5 = apply %show(%q5) : $@convention(thin) (Builtin.Int32) -> ()
+  %n6 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  // own os 10.9.0
+  %f7 = function_ref @own_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q7 = apply %f7(%v10, %v9, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s7 = apply %show(%q7) : $@convention(thin) (Builtin.Int32) -> ()
+  // own variant 13.7.0
+  %f8 = function_ref @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q8 = apply %f8(%v13, %v7, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s8 = apply %show(%q8) : $@convention(thin) (Builtin.Int32) -> ()
+  // own either 10.0.0 or 15.0.0
+  %f9 = function_ref @own_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q9 = apply %f9(%v10, %v0, %v0, %v15, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s9 = apply %show(%q9) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bos 10.15.2
+  %f10 = function_ref @own_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q10 = apply %f10(%v10, %v15, %v2, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s10 = apply %show(%q10) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bvariant 8.0.0
+  %f11 = function_ref @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q11 = apply %f11(%v8, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s11 = apply %show(%q11) : $@convention(thin) (Builtin.Int32) -> ()
+  // own beither 11.0.0 or 99.0.0
+  %f12 = function_ref @own_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q12 = apply %f12(%v11, %v0, %v0, %v99, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s12 = apply %show(%q12) : $@convention(thin) (Builtin.Int32) -> ()
+  %n13 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  // library os 12.0.0
+  %f14 = function_ref @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q14 = apply %f14(%v12, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s14 = apply %show(%q14) : $@convention(thin) (Builtin.Int32) -> ()
+  // library variant 15.0.0
+  %f15 = function_ref @lib_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q15 = apply %f15(%v15, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s15 = apply %show(%q15) : $@convention(thin) (Builtin.Int32) -> ()
+  // library either 12.0.0 or 13.0.0
+  %f16 = function_ref @lib_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q16 = apply %f16(%v12, %v0, %v0, %v13, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s16 = apply %show(%q16) : $@convention(thin) (Builtin.Int32) -> ()
+  // library bos 11.0.1
+  %f17 = function_ref @lib_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q17 = apply %f17(%v11, %v0, %v1, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s17 = apply %show(%q17) : $@convention(thin) (Builtin.Int32) -> ()
+  // library bvariant 14.1.0
+  %f18 = function_ref @lib_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q18 = apply %f18(%v14, %v1, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s18 = apply %show(%q18) : $@convention(thin) (Builtin.Int32) -> ()
+  // library beither 11.1.0 or 14.0.0
+  %f19 = function_ref @lib_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q19 = apply %f19(%v11, %v1, %v0, %v14, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s19 = apply %show(%q19) : $@convention(thin) (Builtin.Int32) -> ()
+  %n20 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  // own bvariant 13.1.0
+  %f21 = function_ref @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q21 = apply %f21(%v13, %v1, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s21 = apply %show(%q21) : $@convention(thin) (Builtin.Int32) -> ()
+  // library os 13.1.0
+  %f22 = function_ref @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q22 = apply %f22(%v13, %v1, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s22 = apply %show(%q22) : $@convention(thin) (Builtin.Int32) -> ()
+  // library bos 13.1.0
+  %f23 = function_ref @lib_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q23 = apply %f23(%v13, %v1, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s23 = apply %show(%q23) : $@convention(thin) (Builtin.Int32) -> ()
+  // own variant 13.1.0
+  %f24 = function_ref @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q24 = apply %f24(%v13, %v1, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s24 = apply %show(%q24) : $@convention(thin) (Builtin.Int32) -> ()
+  %n25 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  // library bos 12.5.0
+  %f26 = function_ref @lib_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q26 = apply %f26(%v12, %v5, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s26 = apply %show(%q26) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bvariant 12.5.0
+  %f27 = function_ref @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q27 = apply %f27(%v12, %v5, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s27 = apply %show(%q27) : $@convention(thin) (Builtin.Int32) -> ()
+  // library os 12.5.0
+  %f28 = function_ref @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q28 = apply %f28(%v12, %v5, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s28 = apply %show(%q28) : $@convention(thin) (Builtin.Int32) -> ()
+  // own variant 12.5.0
+  %f29 = function_ref @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q29 = apply %f29(%v12, %v5, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s29 = apply %show(%q29) : $@convention(thin) (Builtin.Int32) -> ()
+  %n30 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  %zero = integer_literal $Builtin.Int32, 0
+  return %zero
+}
+
+//--- catalyst.sil
+// macCatalyst (iOS) 14.0, variant macOS 11.0.
+// Own code, at or below the deployment target (99.0 or 14.0, and 99.0 or
+// 13.4, answer from macCatalyst alone): all true.
+// CATALYST: 111111
+// Library code, above it (10.0 or 15.0 answers from macCatalyst alone):
+// all false.
+// CATALYST-NEXT: 000000
+// 12.0.0 asked by the builtin, as a macCatalyst version (true), then by
+// _stdlib_isOSVersionAtLeast, as a macOS one (false), then as a variant
+// (macCatalyst) version, then as a macOS one again.
+// CATALYST-NEXT: 1010
+// CATALYST-NEXT: exit status: 0
+sil_stage canonical
+import Builtin
+
+sil @putchar : $@convention(c) (Builtin.Int32) -> ()
+sil @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+sil @$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+sil @$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+
+sil [ossa] @own_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%a0, %a1, %a2, %a3, %a4, %a5) : $Builtin.Int32
+  return %r
+}
+
+sil [ossa] @own_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil [ossa] @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetVariantOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil [ossa] @own_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %w3 = builtin "zextOrBitCast_Int32_Word"(%a3) : $Builtin.Word
+  %w4 = builtin "zextOrBitCast_Int32_Word"(%a4) : $Builtin.Word
+  %w5 = builtin "zextOrBitCast_Int32_Word"(%a5) : $Builtin.Word
+  %f = function_ref @$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2, %w3, %w4, %w5) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil [ossa] @own_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil [ossa] @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil shared [canonical] [ossa] @lib_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionOrVariantOSVersionAtLeast"(%a0, %a1, %a2, %a3, %a4, %a5) : $Builtin.Int32
+  return %r
+}
+
+sil shared [canonical] [ossa] @lib_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil shared [canonical] [ossa] @lib_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %r = builtin "targetVariantOSVersionAtLeast"(%a0, %a1, %a2) : $Builtin.Int32
+  return %r
+}
+
+sil shared [canonical] [ossa] @lib_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %w3 = builtin "zextOrBitCast_Int32_Word"(%a3) : $Builtin.Word
+  %w4 = builtin "zextOrBitCast_Int32_Word"(%a4) : $Builtin.Word
+  %w5 = builtin "zextOrBitCast_Int32_Word"(%a5) : $Builtin.Word
+  %f = function_ref @$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2, %w3, %w4, %w5) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil shared [canonical] [ossa] @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil shared [canonical] [ossa] @lib_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32 {
+bb0(%a0 : $Builtin.Int32, %a1 : $Builtin.Int32, %a2 : $Builtin.Int32, %a3 : $Builtin.Int32, %a4 : $Builtin.Int32, %a5 : $Builtin.Int32):
+  %w0 = builtin "zextOrBitCast_Int32_Word"(%a0) : $Builtin.Word
+  %w1 = builtin "zextOrBitCast_Int32_Word"(%a1) : $Builtin.Word
+  %w2 = builtin "zextOrBitCast_Int32_Word"(%a2) : $Builtin.Word
+  %f = function_ref @$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %r = apply %f(%w0, %w1, %w2) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+  %z = builtin "zext_Int1_Int32"(%r) : $Builtin.Int32
+  return %z
+}
+
+sil [ossa] @show : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 48
+  %s = builtin "add_Int32"(%0, %c) : $Builtin.Int32
+  %r = apply %p(%s) : $@convention(c) (Builtin.Int32) -> ()
+  return %r
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %show = function_ref @show : $@convention(thin) (Builtin.Int32) -> ()
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %nl = integer_literal $Builtin.Int32, 10
+  %v11 = integer_literal $Builtin.Int32, 11
+  %v0 = integer_literal $Builtin.Int32, 0
+  %v14 = integer_literal $Builtin.Int32, 14
+  %v99 = integer_literal $Builtin.Int32, 99
+  %v13 = integer_literal $Builtin.Int32, 13
+  %v4 = integer_literal $Builtin.Int32, 4
+  %v1 = integer_literal $Builtin.Int32, 1
+  %v10 = integer_literal $Builtin.Int32, 10
+  %v15 = integer_literal $Builtin.Int32, 15
+  %v12 = integer_literal $Builtin.Int32, 12
+  // own os 11.0.0
+  %f0 = function_ref @own_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q0 = apply %f0(%v11, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s0 = apply %show(%q0) : $@convention(thin) (Builtin.Int32) -> ()
+  // own variant 14.0.0
+  %f1 = function_ref @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q1 = apply %f1(%v14, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s1 = apply %show(%q1) : $@convention(thin) (Builtin.Int32) -> ()
+  // own either 99.0.0 or 14.0.0
+  %f2 = function_ref @own_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q2 = apply %f2(%v99, %v0, %v0, %v14, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s2 = apply %show(%q2) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bos 14.0.0
+  %f3 = function_ref @own_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q3 = apply %f3(%v14, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s3 = apply %show(%q3) : $@convention(thin) (Builtin.Int32) -> ()
+  // own bvariant 13.0.0
+  %f4 = function_ref @own_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q4 = apply %f4(%v13, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s4 = apply %show(%q4) : $@convention(thin) (Builtin.Int32) -> ()
+  // own beither 99.0.0 or 13.4.0
+  %f5 = function_ref @own_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q5 = apply %f5(%v99, %v0, %v0, %v13, %v4, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s5 = apply %show(%q5) : $@convention(thin) (Builtin.Int32) -> ()
+  %n6 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  // library os 11.0.1
+  %f7 = function_ref @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q7 = apply %f7(%v11, %v0, %v1, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s7 = apply %show(%q7) : $@convention(thin) (Builtin.Int32) -> ()
+  // library variant 14.0.1
+  %f8 = function_ref @lib_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q8 = apply %f8(%v14, %v0, %v1, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s8 = apply %show(%q8) : $@convention(thin) (Builtin.Int32) -> ()
+  // library either 10.0.0 or 15.0.0
+  %f9 = function_ref @lib_either : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q9 = apply %f9(%v10, %v0, %v0, %v15, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s9 = apply %show(%q9) : $@convention(thin) (Builtin.Int32) -> ()
+  // library bos 15.0.0
+  %f10 = function_ref @lib_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q10 = apply %f10(%v15, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s10 = apply %show(%q10) : $@convention(thin) (Builtin.Int32) -> ()
+  // library bvariant 14.1.0
+  %f11 = function_ref @lib_bvariant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q11 = apply %f11(%v14, %v1, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s11 = apply %show(%q11) : $@convention(thin) (Builtin.Int32) -> ()
+  // library beither 11.0.0 or 14.0.1
+  %f12 = function_ref @lib_beither : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q12 = apply %f12(%v11, %v0, %v0, %v14, %v0, %v1) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s12 = apply %show(%q12) : $@convention(thin) (Builtin.Int32) -> ()
+  %n13 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  // own bos 12.0.0
+  %f14 = function_ref @own_bos : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q14 = apply %f14(%v12, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s14 = apply %show(%q14) : $@convention(thin) (Builtin.Int32) -> ()
+  // library os 12.0.0
+  %f15 = function_ref @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q15 = apply %f15(%v12, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s15 = apply %show(%q15) : $@convention(thin) (Builtin.Int32) -> ()
+  // own variant 12.0.0
+  %f16 = function_ref @own_variant : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q16 = apply %f16(%v12, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s16 = apply %show(%q16) : $@convention(thin) (Builtin.Int32) -> ()
+  // library os 12.0.0
+  %f17 = function_ref @lib_os : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %q17 = apply %f17(%v12, %v0, %v0, %v0, %v0, %v0) : $@convention(thin) (Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32, Builtin.Int32) -> Builtin.Int32
+  %s17 = apply %show(%q17) : $@convention(thin) (Builtin.Int32) -> ()
+  %n18 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  %zero = integer_literal $Builtin.Int32, 0
+  return %zero
+}

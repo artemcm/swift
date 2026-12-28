@@ -1,0 +1,143 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/coroutines.sil -o /dev/null | %FileCheck %s --check-prefix=COROUTINES
+// RUN: not %target-sil-opt -sil-interpreter %t/unreachable.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UNREACHABLE
+
+// Yield-once coroutines, as docs/SIL/Instructions.md describes them:
+// begin_apply runs the callee to its yield and gives the yielded values;
+// end_apply resumes it at the yield's resume block and gives what it
+// returns; abort_apply resumes it at the unwind block, which ends with
+// unwind. Here a coroutine that has started another, and is aborted, aborts
+// the one it started from its own unwind block: main aborts @outer, which
+// prints O, aborts @inner (which prints its marker I), and prints U. Main
+// printed the I that @inner yielded through @outer first. Then @pair yields
+// a value (5 + 1) and an inout address; main stores 6 * 7 there, and
+// end_apply gives what @pair returns, 42 + 100.
+//
+// An unreachable that runs traps (SIL's `unreachable`; native code traps
+// there too, with llvm.trap).
+
+//--- coroutines.sil
+// COROUTINES:      IOIU
+// COROUTINES-NEXT: sil-interpreter: main returned 142
+sil_stage canonical
+import Builtin
+
+sil @putchar : $@convention(c) (Builtin.Int32) -> ()
+
+// Yields a value and an address; when resumed, returns what the caller
+// left at the address plus 100.
+sil [ossa] @pair : $@yield_once @convention(thin) (Builtin.Int64) -> (@yields Builtin.Int64, @yields @inout Builtin.Int64, Builtin.Int64) {
+bb0(%0 : $Builtin.Int64):
+  %s = alloc_stack $Builtin.Int64
+  store %0 to [trivial] %s
+  %one = integer_literal $Builtin.Int64, 1
+  %y = builtin "add_Int64"(%0, %one) : $Builtin.Int64
+  yield (%y, %s), resume bb1, unwind bb2
+bb1:
+  %v = load [trivial] %s
+  dealloc_stack %s
+  %h = integer_literal $Builtin.Int64, 100
+  %r = builtin "add_Int64"(%v, %h) : $Builtin.Int64
+  return %r
+bb2:
+  dealloc_stack %s
+  unwind
+}
+
+// Prints its marker when it unwinds.
+sil [ossa] @inner : $@yield_once @convention(thin) (Builtin.Int32) -> @yields Builtin.Int32 {
+bb0(%0 : $Builtin.Int32):
+  yield %0, resume bb1, unwind bb2
+bb1:
+  %t = tuple ()
+  return %t
+bb2:
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %c = apply %p(%0) : $@convention(c) (Builtin.Int32) -> ()
+  unwind
+}
+
+// Starts @inner, yields what it yielded, and when aborted prints O, aborts
+// @inner (which prints I), and prints U before it unwinds.
+sil [ossa] @outer : $@yield_once @convention(thin) () -> @yields Builtin.Int32 {
+bb0:
+  %f = function_ref @inner : $@yield_once @convention(thin) (Builtin.Int32) -> @yields Builtin.Int32
+  %i = integer_literal $Builtin.Int32, 73
+  (%v, %tok) = begin_apply %f(%i) : $@yield_once @convention(thin) (Builtin.Int32) -> @yields Builtin.Int32
+  yield %v, resume bb1, unwind bb2
+bb1:
+  end_apply %tok as $()
+  %t = tuple ()
+  return %t
+bb2:
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %o = integer_literal $Builtin.Int32, 79
+  %c1 = apply %p(%o) : $@convention(c) (Builtin.Int32) -> ()
+  abort_apply %tok
+  %u = integer_literal $Builtin.Int32, 85
+  %c2 = apply %p(%u) : $@convention(c) (Builtin.Int32) -> ()
+  unwind
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %f = function_ref @outer : $@yield_once @convention(thin) () -> @yields Builtin.Int32
+  (%v, %tok) = begin_apply %f() : $@yield_once @convention(thin) () -> @yields Builtin.Int32
+  // The value @inner yielded, through @outer: I.
+  %c0 = apply %p(%v) : $@convention(c) (Builtin.Int32) -> ()
+  abort_apply %tok
+  %nl = integer_literal $Builtin.Int32, 10
+  %c1 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  %g = function_ref @pair : $@yield_once @convention(thin) (Builtin.Int64) -> (@yields Builtin.Int64, @yields @inout Builtin.Int64, Builtin.Int64)
+  %five = integer_literal $Builtin.Int64, 5
+  (%y, %a, %tok2) = begin_apply %g(%five) : $@yield_once @convention(thin) (Builtin.Int64) -> (@yields Builtin.Int64, @yields @inout Builtin.Int64, Builtin.Int64)
+  // y is 6; the caller stores y * 7 = 42 at the address.
+  %seven = integer_literal $Builtin.Int64, 7
+  %m = builtin "mul_Int64"(%y, %seven) : $Builtin.Int64
+  store %m to [trivial] %a
+  %r = end_apply %tok2 as $Builtin.Int64
+  return %r
+}
+
+//--- unreachable.sil
+// The output before the trap.
+// UNREACHABLE: {{^}}Y{{$}}
+sil_stage canonical
+import Builtin
+
+sil @putchar : $@convention(c) (Builtin.Int32) -> ()
+
+// Returns 1 for an even number, and reaches unreachable for an odd one.
+sil [ossa] @evenOnly : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %two = integer_literal $Builtin.Int64, 2
+  %r = builtin "urem_Int64"(%0, %two) : $Builtin.Int64
+  %z = integer_literal $Builtin.Int64, 0
+  %c = builtin "cmp_eq_Int64"(%r, %z) : $Builtin.Int1
+  cond_br %c, bb1, bb2
+bb1:
+  %one = integer_literal $Builtin.Int64, 1
+  return %one
+bb2:
+  // UNREACHABLE: unreachable.sil:[[@LINE+3]]:3: error: interpreted program trapped: unreachable executed
+  // UNREACHABLE-NEXT: unreachable
+  // UNREACHABLE: unreachable.sil:[[@LINE+1]]:3: note: in @evenOnly
+  unreachable
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %f = function_ref @evenOnly : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %four = integer_literal $Builtin.Int64, 4
+  %a = apply %f(%four) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %p = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()
+  %y = integer_literal $Builtin.Int32, 89
+  %c0 = apply %p(%y) : $@convention(c) (Builtin.Int32) -> ()
+  %nl = integer_literal $Builtin.Int32, 10
+  %c1 = apply %p(%nl) : $@convention(c) (Builtin.Int32) -> ()
+  %seven = integer_literal $Builtin.Int64, 7
+  %b = apply %f(%seven) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  return %b
+}

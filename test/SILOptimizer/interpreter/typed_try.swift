@@ -22,6 +22,6 @@ _ = putchar(48 + (try! half(8)))
 _ = putchar(10)
 _ = putchar(48 + (try! half(3)))
 
-// OUT:      4
-// OUT-NEXT: exit status: [[TRAP_STATUS]]
+// OUT:      {{^}}4{{$}}
+// OUT-NEXT: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 // ERR: error: interpreted program trapped: Fatal error: 'try!' expression unexpectedly raised an error

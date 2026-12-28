@@ -1,0 +1,2462 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// sext, zext, trunc, and sextOrBitCast, zextOrBitCast and truncOrBitCast,
+// between widths 1, 8, 16, 32 and 64: sext of negative values (all ones, the
+// minimum, 0x80 and 0x8123...) fills with the sign bit and of positive ones
+// with zeros, zext always fills with zeros, trunc keeps the low bits (and
+// at Int1 only bit 0). The OrBitCast forms also at the same width, where
+// each is the identity. Each result is compared (cmp_ne) with its expected
+// value, written as a signed literal in the result's width, and a
+// difference traps with a cond_fail naming the case. Expected values are
+// LangRef's sext, zext and trunc, computed with unbounded integers.
+
+// CHECK: sil-interpreter: main returned 0
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %c1 = integer_literal $Builtin.Int1, 0
+  %r2 = builtin "sext_Int1_Int8"(%c1) : $Builtin.Int8
+  %c3 = integer_literal $Builtin.Int8, 0
+  %d4 = builtin "cmp_ne_Int8"(%r2, %c3) : $Builtin.Int1
+  cond_fail %d4 : $Builtin.Int1, "sext_Int1_Int8(0) is 0"
+  %c5 = integer_literal $Builtin.Int1, 0
+  %r6 = builtin "zext_Int1_Int8"(%c5) : $Builtin.Int8
+  %c7 = integer_literal $Builtin.Int8, 0
+  %d8 = builtin "cmp_ne_Int8"(%r6, %c7) : $Builtin.Int1
+  cond_fail %d8 : $Builtin.Int1, "zext_Int1_Int8(0) is 0"
+  %c9 = integer_literal $Builtin.Int1, 0
+  %r10 = builtin "sextOrBitCast_Int1_Int8"(%c9) : $Builtin.Int8
+  %c11 = integer_literal $Builtin.Int8, 0
+  %d12 = builtin "cmp_ne_Int8"(%r10, %c11) : $Builtin.Int1
+  cond_fail %d12 : $Builtin.Int1, "sextOrBitCast_Int1_Int8(0) is 0"
+  %c13 = integer_literal $Builtin.Int1, 0
+  %r14 = builtin "zextOrBitCast_Int1_Int8"(%c13) : $Builtin.Int8
+  %c15 = integer_literal $Builtin.Int8, 0
+  %d16 = builtin "cmp_ne_Int8"(%r14, %c15) : $Builtin.Int1
+  cond_fail %d16 : $Builtin.Int1, "zextOrBitCast_Int1_Int8(0) is 0"
+  %c17 = integer_literal $Builtin.Int1, -1
+  %r18 = builtin "sext_Int1_Int8"(%c17) : $Builtin.Int8
+  %c19 = integer_literal $Builtin.Int8, -1
+  %d20 = builtin "cmp_ne_Int8"(%r18, %c19) : $Builtin.Int1
+  cond_fail %d20 : $Builtin.Int1, "sext_Int1_Int8(-1) is -1"
+  %c21 = integer_literal $Builtin.Int1, -1
+  %r22 = builtin "zext_Int1_Int8"(%c21) : $Builtin.Int8
+  %c23 = integer_literal $Builtin.Int8, 1
+  %d24 = builtin "cmp_ne_Int8"(%r22, %c23) : $Builtin.Int1
+  cond_fail %d24 : $Builtin.Int1, "zext_Int1_Int8(-1) is 1"
+  %c25 = integer_literal $Builtin.Int1, -1
+  %r26 = builtin "sextOrBitCast_Int1_Int8"(%c25) : $Builtin.Int8
+  %c27 = integer_literal $Builtin.Int8, -1
+  %d28 = builtin "cmp_ne_Int8"(%r26, %c27) : $Builtin.Int1
+  cond_fail %d28 : $Builtin.Int1, "sextOrBitCast_Int1_Int8(-1) is -1"
+  %c29 = integer_literal $Builtin.Int1, -1
+  %r30 = builtin "zextOrBitCast_Int1_Int8"(%c29) : $Builtin.Int8
+  %c31 = integer_literal $Builtin.Int8, 1
+  %d32 = builtin "cmp_ne_Int8"(%r30, %c31) : $Builtin.Int1
+  cond_fail %d32 : $Builtin.Int1, "zextOrBitCast_Int1_Int8(-1) is 1"
+  %c33 = integer_literal $Builtin.Int1, 0
+  %r34 = builtin "sext_Int1_Int64"(%c33) : $Builtin.Int64
+  %c35 = integer_literal $Builtin.Int64, 0
+  %d36 = builtin "cmp_ne_Int64"(%r34, %c35) : $Builtin.Int1
+  cond_fail %d36 : $Builtin.Int1, "sext_Int1_Int64(0) is 0"
+  %c37 = integer_literal $Builtin.Int1, 0
+  %r38 = builtin "zext_Int1_Int64"(%c37) : $Builtin.Int64
+  %c39 = integer_literal $Builtin.Int64, 0
+  %d40 = builtin "cmp_ne_Int64"(%r38, %c39) : $Builtin.Int1
+  cond_fail %d40 : $Builtin.Int1, "zext_Int1_Int64(0) is 0"
+  %c41 = integer_literal $Builtin.Int1, 0
+  %r42 = builtin "sextOrBitCast_Int1_Int64"(%c41) : $Builtin.Int64
+  %c43 = integer_literal $Builtin.Int64, 0
+  %d44 = builtin "cmp_ne_Int64"(%r42, %c43) : $Builtin.Int1
+  cond_fail %d44 : $Builtin.Int1, "sextOrBitCast_Int1_Int64(0) is 0"
+  %c45 = integer_literal $Builtin.Int1, 0
+  %r46 = builtin "zextOrBitCast_Int1_Int64"(%c45) : $Builtin.Int64
+  %c47 = integer_literal $Builtin.Int64, 0
+  %d48 = builtin "cmp_ne_Int64"(%r46, %c47) : $Builtin.Int1
+  cond_fail %d48 : $Builtin.Int1, "zextOrBitCast_Int1_Int64(0) is 0"
+  %c49 = integer_literal $Builtin.Int1, -1
+  %r50 = builtin "sext_Int1_Int64"(%c49) : $Builtin.Int64
+  %c51 = integer_literal $Builtin.Int64, -1
+  %d52 = builtin "cmp_ne_Int64"(%r50, %c51) : $Builtin.Int1
+  cond_fail %d52 : $Builtin.Int1, "sext_Int1_Int64(-1) is -1"
+  %c53 = integer_literal $Builtin.Int1, -1
+  %r54 = builtin "zext_Int1_Int64"(%c53) : $Builtin.Int64
+  %c55 = integer_literal $Builtin.Int64, 1
+  %d56 = builtin "cmp_ne_Int64"(%r54, %c55) : $Builtin.Int1
+  cond_fail %d56 : $Builtin.Int1, "zext_Int1_Int64(-1) is 1"
+  %c57 = integer_literal $Builtin.Int1, -1
+  %r58 = builtin "sextOrBitCast_Int1_Int64"(%c57) : $Builtin.Int64
+  %c59 = integer_literal $Builtin.Int64, -1
+  %d60 = builtin "cmp_ne_Int64"(%r58, %c59) : $Builtin.Int1
+  cond_fail %d60 : $Builtin.Int1, "sextOrBitCast_Int1_Int64(-1) is -1"
+  %c61 = integer_literal $Builtin.Int1, -1
+  %r62 = builtin "zextOrBitCast_Int1_Int64"(%c61) : $Builtin.Int64
+  %c63 = integer_literal $Builtin.Int64, 1
+  %d64 = builtin "cmp_ne_Int64"(%r62, %c63) : $Builtin.Int1
+  cond_fail %d64 : $Builtin.Int1, "zextOrBitCast_Int1_Int64(-1) is 1"
+  %c65 = integer_literal $Builtin.Int8, -128
+  %r66 = builtin "sext_Int8_Int16"(%c65) : $Builtin.Int16
+  %c67 = integer_literal $Builtin.Int16, -128
+  %d68 = builtin "cmp_ne_Int16"(%r66, %c67) : $Builtin.Int1
+  cond_fail %d68 : $Builtin.Int1, "sext_Int8_Int16(-128) is -128"
+  %c69 = integer_literal $Builtin.Int8, -128
+  %r70 = builtin "zext_Int8_Int16"(%c69) : $Builtin.Int16
+  %c71 = integer_literal $Builtin.Int16, 128
+  %d72 = builtin "cmp_ne_Int16"(%r70, %c71) : $Builtin.Int1
+  cond_fail %d72 : $Builtin.Int1, "zext_Int8_Int16(-128) is 128"
+  %c73 = integer_literal $Builtin.Int8, -128
+  %r74 = builtin "sextOrBitCast_Int8_Int16"(%c73) : $Builtin.Int16
+  %c75 = integer_literal $Builtin.Int16, -128
+  %d76 = builtin "cmp_ne_Int16"(%r74, %c75) : $Builtin.Int1
+  cond_fail %d76 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(-128) is -128"
+  %c77 = integer_literal $Builtin.Int8, -128
+  %r78 = builtin "zextOrBitCast_Int8_Int16"(%c77) : $Builtin.Int16
+  %c79 = integer_literal $Builtin.Int16, 128
+  %d80 = builtin "cmp_ne_Int16"(%r78, %c79) : $Builtin.Int1
+  cond_fail %d80 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(-128) is 128"
+  %c81 = integer_literal $Builtin.Int8, -17
+  %r82 = builtin "sext_Int8_Int16"(%c81) : $Builtin.Int16
+  %c83 = integer_literal $Builtin.Int16, -17
+  %d84 = builtin "cmp_ne_Int16"(%r82, %c83) : $Builtin.Int1
+  cond_fail %d84 : $Builtin.Int1, "sext_Int8_Int16(-17) is -17"
+  %c85 = integer_literal $Builtin.Int8, -17
+  %r86 = builtin "zext_Int8_Int16"(%c85) : $Builtin.Int16
+  %c87 = integer_literal $Builtin.Int16, 239
+  %d88 = builtin "cmp_ne_Int16"(%r86, %c87) : $Builtin.Int1
+  cond_fail %d88 : $Builtin.Int1, "zext_Int8_Int16(-17) is 239"
+  %c89 = integer_literal $Builtin.Int8, -17
+  %r90 = builtin "sextOrBitCast_Int8_Int16"(%c89) : $Builtin.Int16
+  %c91 = integer_literal $Builtin.Int16, -17
+  %d92 = builtin "cmp_ne_Int16"(%r90, %c91) : $Builtin.Int1
+  cond_fail %d92 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(-17) is -17"
+  %c93 = integer_literal $Builtin.Int8, -17
+  %r94 = builtin "zextOrBitCast_Int8_Int16"(%c93) : $Builtin.Int16
+  %c95 = integer_literal $Builtin.Int16, 239
+  %d96 = builtin "cmp_ne_Int16"(%r94, %c95) : $Builtin.Int1
+  cond_fail %d96 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(-17) is 239"
+  %c97 = integer_literal $Builtin.Int8, -1
+  %r98 = builtin "sext_Int8_Int16"(%c97) : $Builtin.Int16
+  %c99 = integer_literal $Builtin.Int16, -1
+  %d100 = builtin "cmp_ne_Int16"(%r98, %c99) : $Builtin.Int1
+  cond_fail %d100 : $Builtin.Int1, "sext_Int8_Int16(-1) is -1"
+  %c101 = integer_literal $Builtin.Int8, -1
+  %r102 = builtin "zext_Int8_Int16"(%c101) : $Builtin.Int16
+  %c103 = integer_literal $Builtin.Int16, 255
+  %d104 = builtin "cmp_ne_Int16"(%r102, %c103) : $Builtin.Int1
+  cond_fail %d104 : $Builtin.Int1, "zext_Int8_Int16(-1) is 255"
+  %c105 = integer_literal $Builtin.Int8, -1
+  %r106 = builtin "sextOrBitCast_Int8_Int16"(%c105) : $Builtin.Int16
+  %c107 = integer_literal $Builtin.Int16, -1
+  %d108 = builtin "cmp_ne_Int16"(%r106, %c107) : $Builtin.Int1
+  cond_fail %d108 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(-1) is -1"
+  %c109 = integer_literal $Builtin.Int8, -1
+  %r110 = builtin "zextOrBitCast_Int8_Int16"(%c109) : $Builtin.Int16
+  %c111 = integer_literal $Builtin.Int16, 255
+  %d112 = builtin "cmp_ne_Int16"(%r110, %c111) : $Builtin.Int1
+  cond_fail %d112 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(-1) is 255"
+  %c113 = integer_literal $Builtin.Int8, 0
+  %r114 = builtin "sext_Int8_Int16"(%c113) : $Builtin.Int16
+  %c115 = integer_literal $Builtin.Int16, 0
+  %d116 = builtin "cmp_ne_Int16"(%r114, %c115) : $Builtin.Int1
+  cond_fail %d116 : $Builtin.Int1, "sext_Int8_Int16(0) is 0"
+  %c117 = integer_literal $Builtin.Int8, 0
+  %r118 = builtin "zext_Int8_Int16"(%c117) : $Builtin.Int16
+  %c119 = integer_literal $Builtin.Int16, 0
+  %d120 = builtin "cmp_ne_Int16"(%r118, %c119) : $Builtin.Int1
+  cond_fail %d120 : $Builtin.Int1, "zext_Int8_Int16(0) is 0"
+  %c121 = integer_literal $Builtin.Int8, 0
+  %r122 = builtin "sextOrBitCast_Int8_Int16"(%c121) : $Builtin.Int16
+  %c123 = integer_literal $Builtin.Int16, 0
+  %d124 = builtin "cmp_ne_Int16"(%r122, %c123) : $Builtin.Int1
+  cond_fail %d124 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(0) is 0"
+  %c125 = integer_literal $Builtin.Int8, 0
+  %r126 = builtin "zextOrBitCast_Int8_Int16"(%c125) : $Builtin.Int16
+  %c127 = integer_literal $Builtin.Int16, 0
+  %d128 = builtin "cmp_ne_Int16"(%r126, %c127) : $Builtin.Int1
+  cond_fail %d128 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(0) is 0"
+  %c129 = integer_literal $Builtin.Int8, 1
+  %r130 = builtin "sext_Int8_Int16"(%c129) : $Builtin.Int16
+  %c131 = integer_literal $Builtin.Int16, 1
+  %d132 = builtin "cmp_ne_Int16"(%r130, %c131) : $Builtin.Int1
+  cond_fail %d132 : $Builtin.Int1, "sext_Int8_Int16(1) is 1"
+  %c133 = integer_literal $Builtin.Int8, 1
+  %r134 = builtin "zext_Int8_Int16"(%c133) : $Builtin.Int16
+  %c135 = integer_literal $Builtin.Int16, 1
+  %d136 = builtin "cmp_ne_Int16"(%r134, %c135) : $Builtin.Int1
+  cond_fail %d136 : $Builtin.Int1, "zext_Int8_Int16(1) is 1"
+  %c137 = integer_literal $Builtin.Int8, 1
+  %r138 = builtin "sextOrBitCast_Int8_Int16"(%c137) : $Builtin.Int16
+  %c139 = integer_literal $Builtin.Int16, 1
+  %d140 = builtin "cmp_ne_Int16"(%r138, %c139) : $Builtin.Int1
+  cond_fail %d140 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(1) is 1"
+  %c141 = integer_literal $Builtin.Int8, 1
+  %r142 = builtin "zextOrBitCast_Int8_Int16"(%c141) : $Builtin.Int16
+  %c143 = integer_literal $Builtin.Int16, 1
+  %d144 = builtin "cmp_ne_Int16"(%r142, %c143) : $Builtin.Int1
+  cond_fail %d144 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(1) is 1"
+  %c145 = integer_literal $Builtin.Int8, 16
+  %r146 = builtin "sext_Int8_Int16"(%c145) : $Builtin.Int16
+  %c147 = integer_literal $Builtin.Int16, 16
+  %d148 = builtin "cmp_ne_Int16"(%r146, %c147) : $Builtin.Int1
+  cond_fail %d148 : $Builtin.Int1, "sext_Int8_Int16(16) is 16"
+  %c149 = integer_literal $Builtin.Int8, 16
+  %r150 = builtin "zext_Int8_Int16"(%c149) : $Builtin.Int16
+  %c151 = integer_literal $Builtin.Int16, 16
+  %d152 = builtin "cmp_ne_Int16"(%r150, %c151) : $Builtin.Int1
+  cond_fail %d152 : $Builtin.Int1, "zext_Int8_Int16(16) is 16"
+  %c153 = integer_literal $Builtin.Int8, 16
+  %r154 = builtin "sextOrBitCast_Int8_Int16"(%c153) : $Builtin.Int16
+  %c155 = integer_literal $Builtin.Int16, 16
+  %d156 = builtin "cmp_ne_Int16"(%r154, %c155) : $Builtin.Int1
+  cond_fail %d156 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(16) is 16"
+  %c157 = integer_literal $Builtin.Int8, 16
+  %r158 = builtin "zextOrBitCast_Int8_Int16"(%c157) : $Builtin.Int16
+  %c159 = integer_literal $Builtin.Int16, 16
+  %d160 = builtin "cmp_ne_Int16"(%r158, %c159) : $Builtin.Int1
+  cond_fail %d160 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(16) is 16"
+  %c161 = integer_literal $Builtin.Int8, 90
+  %r162 = builtin "sext_Int8_Int16"(%c161) : $Builtin.Int16
+  %c163 = integer_literal $Builtin.Int16, 90
+  %d164 = builtin "cmp_ne_Int16"(%r162, %c163) : $Builtin.Int1
+  cond_fail %d164 : $Builtin.Int1, "sext_Int8_Int16(90) is 90"
+  %c165 = integer_literal $Builtin.Int8, 90
+  %r166 = builtin "zext_Int8_Int16"(%c165) : $Builtin.Int16
+  %c167 = integer_literal $Builtin.Int16, 90
+  %d168 = builtin "cmp_ne_Int16"(%r166, %c167) : $Builtin.Int1
+  cond_fail %d168 : $Builtin.Int1, "zext_Int8_Int16(90) is 90"
+  %c169 = integer_literal $Builtin.Int8, 90
+  %r170 = builtin "sextOrBitCast_Int8_Int16"(%c169) : $Builtin.Int16
+  %c171 = integer_literal $Builtin.Int16, 90
+  %d172 = builtin "cmp_ne_Int16"(%r170, %c171) : $Builtin.Int1
+  cond_fail %d172 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(90) is 90"
+  %c173 = integer_literal $Builtin.Int8, 90
+  %r174 = builtin "zextOrBitCast_Int8_Int16"(%c173) : $Builtin.Int16
+  %c175 = integer_literal $Builtin.Int16, 90
+  %d176 = builtin "cmp_ne_Int16"(%r174, %c175) : $Builtin.Int1
+  cond_fail %d176 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(90) is 90"
+  %c177 = integer_literal $Builtin.Int8, 127
+  %r178 = builtin "sext_Int8_Int16"(%c177) : $Builtin.Int16
+  %c179 = integer_literal $Builtin.Int16, 127
+  %d180 = builtin "cmp_ne_Int16"(%r178, %c179) : $Builtin.Int1
+  cond_fail %d180 : $Builtin.Int1, "sext_Int8_Int16(127) is 127"
+  %c181 = integer_literal $Builtin.Int8, 127
+  %r182 = builtin "zext_Int8_Int16"(%c181) : $Builtin.Int16
+  %c183 = integer_literal $Builtin.Int16, 127
+  %d184 = builtin "cmp_ne_Int16"(%r182, %c183) : $Builtin.Int1
+  cond_fail %d184 : $Builtin.Int1, "zext_Int8_Int16(127) is 127"
+  %c185 = integer_literal $Builtin.Int8, 127
+  %r186 = builtin "sextOrBitCast_Int8_Int16"(%c185) : $Builtin.Int16
+  %c187 = integer_literal $Builtin.Int16, 127
+  %d188 = builtin "cmp_ne_Int16"(%r186, %c187) : $Builtin.Int1
+  cond_fail %d188 : $Builtin.Int1, "sextOrBitCast_Int8_Int16(127) is 127"
+  %c189 = integer_literal $Builtin.Int8, 127
+  %r190 = builtin "zextOrBitCast_Int8_Int16"(%c189) : $Builtin.Int16
+  %c191 = integer_literal $Builtin.Int16, 127
+  %d192 = builtin "cmp_ne_Int16"(%r190, %c191) : $Builtin.Int1
+  cond_fail %d192 : $Builtin.Int1, "zextOrBitCast_Int8_Int16(127) is 127"
+  %c193 = integer_literal $Builtin.Int8, -128
+  %r194 = builtin "sext_Int8_Int32"(%c193) : $Builtin.Int32
+  %c195 = integer_literal $Builtin.Int32, -128
+  %d196 = builtin "cmp_ne_Int32"(%r194, %c195) : $Builtin.Int1
+  cond_fail %d196 : $Builtin.Int1, "sext_Int8_Int32(-128) is -128"
+  %c197 = integer_literal $Builtin.Int8, -128
+  %r198 = builtin "zext_Int8_Int32"(%c197) : $Builtin.Int32
+  %c199 = integer_literal $Builtin.Int32, 128
+  %d200 = builtin "cmp_ne_Int32"(%r198, %c199) : $Builtin.Int1
+  cond_fail %d200 : $Builtin.Int1, "zext_Int8_Int32(-128) is 128"
+  %c201 = integer_literal $Builtin.Int8, -128
+  %r202 = builtin "sextOrBitCast_Int8_Int32"(%c201) : $Builtin.Int32
+  %c203 = integer_literal $Builtin.Int32, -128
+  %d204 = builtin "cmp_ne_Int32"(%r202, %c203) : $Builtin.Int1
+  cond_fail %d204 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(-128) is -128"
+  %c205 = integer_literal $Builtin.Int8, -128
+  %r206 = builtin "zextOrBitCast_Int8_Int32"(%c205) : $Builtin.Int32
+  %c207 = integer_literal $Builtin.Int32, 128
+  %d208 = builtin "cmp_ne_Int32"(%r206, %c207) : $Builtin.Int1
+  cond_fail %d208 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(-128) is 128"
+  %c209 = integer_literal $Builtin.Int8, -17
+  %r210 = builtin "sext_Int8_Int32"(%c209) : $Builtin.Int32
+  %c211 = integer_literal $Builtin.Int32, -17
+  %d212 = builtin "cmp_ne_Int32"(%r210, %c211) : $Builtin.Int1
+  cond_fail %d212 : $Builtin.Int1, "sext_Int8_Int32(-17) is -17"
+  %c213 = integer_literal $Builtin.Int8, -17
+  %r214 = builtin "zext_Int8_Int32"(%c213) : $Builtin.Int32
+  %c215 = integer_literal $Builtin.Int32, 239
+  %d216 = builtin "cmp_ne_Int32"(%r214, %c215) : $Builtin.Int1
+  cond_fail %d216 : $Builtin.Int1, "zext_Int8_Int32(-17) is 239"
+  %c217 = integer_literal $Builtin.Int8, -17
+  %r218 = builtin "sextOrBitCast_Int8_Int32"(%c217) : $Builtin.Int32
+  %c219 = integer_literal $Builtin.Int32, -17
+  %d220 = builtin "cmp_ne_Int32"(%r218, %c219) : $Builtin.Int1
+  cond_fail %d220 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(-17) is -17"
+  %c221 = integer_literal $Builtin.Int8, -17
+  %r222 = builtin "zextOrBitCast_Int8_Int32"(%c221) : $Builtin.Int32
+  %c223 = integer_literal $Builtin.Int32, 239
+  %d224 = builtin "cmp_ne_Int32"(%r222, %c223) : $Builtin.Int1
+  cond_fail %d224 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(-17) is 239"
+  %c225 = integer_literal $Builtin.Int8, -1
+  %r226 = builtin "sext_Int8_Int32"(%c225) : $Builtin.Int32
+  %c227 = integer_literal $Builtin.Int32, -1
+  %d228 = builtin "cmp_ne_Int32"(%r226, %c227) : $Builtin.Int1
+  cond_fail %d228 : $Builtin.Int1, "sext_Int8_Int32(-1) is -1"
+  %c229 = integer_literal $Builtin.Int8, -1
+  %r230 = builtin "zext_Int8_Int32"(%c229) : $Builtin.Int32
+  %c231 = integer_literal $Builtin.Int32, 255
+  %d232 = builtin "cmp_ne_Int32"(%r230, %c231) : $Builtin.Int1
+  cond_fail %d232 : $Builtin.Int1, "zext_Int8_Int32(-1) is 255"
+  %c233 = integer_literal $Builtin.Int8, -1
+  %r234 = builtin "sextOrBitCast_Int8_Int32"(%c233) : $Builtin.Int32
+  %c235 = integer_literal $Builtin.Int32, -1
+  %d236 = builtin "cmp_ne_Int32"(%r234, %c235) : $Builtin.Int1
+  cond_fail %d236 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(-1) is -1"
+  %c237 = integer_literal $Builtin.Int8, -1
+  %r238 = builtin "zextOrBitCast_Int8_Int32"(%c237) : $Builtin.Int32
+  %c239 = integer_literal $Builtin.Int32, 255
+  %d240 = builtin "cmp_ne_Int32"(%r238, %c239) : $Builtin.Int1
+  cond_fail %d240 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(-1) is 255"
+  %c241 = integer_literal $Builtin.Int8, 0
+  %r242 = builtin "sext_Int8_Int32"(%c241) : $Builtin.Int32
+  %c243 = integer_literal $Builtin.Int32, 0
+  %d244 = builtin "cmp_ne_Int32"(%r242, %c243) : $Builtin.Int1
+  cond_fail %d244 : $Builtin.Int1, "sext_Int8_Int32(0) is 0"
+  %c245 = integer_literal $Builtin.Int8, 0
+  %r246 = builtin "zext_Int8_Int32"(%c245) : $Builtin.Int32
+  %c247 = integer_literal $Builtin.Int32, 0
+  %d248 = builtin "cmp_ne_Int32"(%r246, %c247) : $Builtin.Int1
+  cond_fail %d248 : $Builtin.Int1, "zext_Int8_Int32(0) is 0"
+  %c249 = integer_literal $Builtin.Int8, 0
+  %r250 = builtin "sextOrBitCast_Int8_Int32"(%c249) : $Builtin.Int32
+  %c251 = integer_literal $Builtin.Int32, 0
+  %d252 = builtin "cmp_ne_Int32"(%r250, %c251) : $Builtin.Int1
+  cond_fail %d252 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(0) is 0"
+  %c253 = integer_literal $Builtin.Int8, 0
+  %r254 = builtin "zextOrBitCast_Int8_Int32"(%c253) : $Builtin.Int32
+  %c255 = integer_literal $Builtin.Int32, 0
+  %d256 = builtin "cmp_ne_Int32"(%r254, %c255) : $Builtin.Int1
+  cond_fail %d256 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(0) is 0"
+  %c257 = integer_literal $Builtin.Int8, 1
+  %r258 = builtin "sext_Int8_Int32"(%c257) : $Builtin.Int32
+  %c259 = integer_literal $Builtin.Int32, 1
+  %d260 = builtin "cmp_ne_Int32"(%r258, %c259) : $Builtin.Int1
+  cond_fail %d260 : $Builtin.Int1, "sext_Int8_Int32(1) is 1"
+  %c261 = integer_literal $Builtin.Int8, 1
+  %r262 = builtin "zext_Int8_Int32"(%c261) : $Builtin.Int32
+  %c263 = integer_literal $Builtin.Int32, 1
+  %d264 = builtin "cmp_ne_Int32"(%r262, %c263) : $Builtin.Int1
+  cond_fail %d264 : $Builtin.Int1, "zext_Int8_Int32(1) is 1"
+  %c265 = integer_literal $Builtin.Int8, 1
+  %r266 = builtin "sextOrBitCast_Int8_Int32"(%c265) : $Builtin.Int32
+  %c267 = integer_literal $Builtin.Int32, 1
+  %d268 = builtin "cmp_ne_Int32"(%r266, %c267) : $Builtin.Int1
+  cond_fail %d268 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(1) is 1"
+  %c269 = integer_literal $Builtin.Int8, 1
+  %r270 = builtin "zextOrBitCast_Int8_Int32"(%c269) : $Builtin.Int32
+  %c271 = integer_literal $Builtin.Int32, 1
+  %d272 = builtin "cmp_ne_Int32"(%r270, %c271) : $Builtin.Int1
+  cond_fail %d272 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(1) is 1"
+  %c273 = integer_literal $Builtin.Int8, 16
+  %r274 = builtin "sext_Int8_Int32"(%c273) : $Builtin.Int32
+  %c275 = integer_literal $Builtin.Int32, 16
+  %d276 = builtin "cmp_ne_Int32"(%r274, %c275) : $Builtin.Int1
+  cond_fail %d276 : $Builtin.Int1, "sext_Int8_Int32(16) is 16"
+  %c277 = integer_literal $Builtin.Int8, 16
+  %r278 = builtin "zext_Int8_Int32"(%c277) : $Builtin.Int32
+  %c279 = integer_literal $Builtin.Int32, 16
+  %d280 = builtin "cmp_ne_Int32"(%r278, %c279) : $Builtin.Int1
+  cond_fail %d280 : $Builtin.Int1, "zext_Int8_Int32(16) is 16"
+  %c281 = integer_literal $Builtin.Int8, 16
+  %r282 = builtin "sextOrBitCast_Int8_Int32"(%c281) : $Builtin.Int32
+  %c283 = integer_literal $Builtin.Int32, 16
+  %d284 = builtin "cmp_ne_Int32"(%r282, %c283) : $Builtin.Int1
+  cond_fail %d284 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(16) is 16"
+  %c285 = integer_literal $Builtin.Int8, 16
+  %r286 = builtin "zextOrBitCast_Int8_Int32"(%c285) : $Builtin.Int32
+  %c287 = integer_literal $Builtin.Int32, 16
+  %d288 = builtin "cmp_ne_Int32"(%r286, %c287) : $Builtin.Int1
+  cond_fail %d288 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(16) is 16"
+  %c289 = integer_literal $Builtin.Int8, 90
+  %r290 = builtin "sext_Int8_Int32"(%c289) : $Builtin.Int32
+  %c291 = integer_literal $Builtin.Int32, 90
+  %d292 = builtin "cmp_ne_Int32"(%r290, %c291) : $Builtin.Int1
+  cond_fail %d292 : $Builtin.Int1, "sext_Int8_Int32(90) is 90"
+  %c293 = integer_literal $Builtin.Int8, 90
+  %r294 = builtin "zext_Int8_Int32"(%c293) : $Builtin.Int32
+  %c295 = integer_literal $Builtin.Int32, 90
+  %d296 = builtin "cmp_ne_Int32"(%r294, %c295) : $Builtin.Int1
+  cond_fail %d296 : $Builtin.Int1, "zext_Int8_Int32(90) is 90"
+  %c297 = integer_literal $Builtin.Int8, 90
+  %r298 = builtin "sextOrBitCast_Int8_Int32"(%c297) : $Builtin.Int32
+  %c299 = integer_literal $Builtin.Int32, 90
+  %d300 = builtin "cmp_ne_Int32"(%r298, %c299) : $Builtin.Int1
+  cond_fail %d300 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(90) is 90"
+  %c301 = integer_literal $Builtin.Int8, 90
+  %r302 = builtin "zextOrBitCast_Int8_Int32"(%c301) : $Builtin.Int32
+  %c303 = integer_literal $Builtin.Int32, 90
+  %d304 = builtin "cmp_ne_Int32"(%r302, %c303) : $Builtin.Int1
+  cond_fail %d304 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(90) is 90"
+  %c305 = integer_literal $Builtin.Int8, 127
+  %r306 = builtin "sext_Int8_Int32"(%c305) : $Builtin.Int32
+  %c307 = integer_literal $Builtin.Int32, 127
+  %d308 = builtin "cmp_ne_Int32"(%r306, %c307) : $Builtin.Int1
+  cond_fail %d308 : $Builtin.Int1, "sext_Int8_Int32(127) is 127"
+  %c309 = integer_literal $Builtin.Int8, 127
+  %r310 = builtin "zext_Int8_Int32"(%c309) : $Builtin.Int32
+  %c311 = integer_literal $Builtin.Int32, 127
+  %d312 = builtin "cmp_ne_Int32"(%r310, %c311) : $Builtin.Int1
+  cond_fail %d312 : $Builtin.Int1, "zext_Int8_Int32(127) is 127"
+  %c313 = integer_literal $Builtin.Int8, 127
+  %r314 = builtin "sextOrBitCast_Int8_Int32"(%c313) : $Builtin.Int32
+  %c315 = integer_literal $Builtin.Int32, 127
+  %d316 = builtin "cmp_ne_Int32"(%r314, %c315) : $Builtin.Int1
+  cond_fail %d316 : $Builtin.Int1, "sextOrBitCast_Int8_Int32(127) is 127"
+  %c317 = integer_literal $Builtin.Int8, 127
+  %r318 = builtin "zextOrBitCast_Int8_Int32"(%c317) : $Builtin.Int32
+  %c319 = integer_literal $Builtin.Int32, 127
+  %d320 = builtin "cmp_ne_Int32"(%r318, %c319) : $Builtin.Int1
+  cond_fail %d320 : $Builtin.Int1, "zextOrBitCast_Int8_Int32(127) is 127"
+  %c321 = integer_literal $Builtin.Int8, -128
+  %r322 = builtin "sext_Int8_Int64"(%c321) : $Builtin.Int64
+  %c323 = integer_literal $Builtin.Int64, -128
+  %d324 = builtin "cmp_ne_Int64"(%r322, %c323) : $Builtin.Int1
+  cond_fail %d324 : $Builtin.Int1, "sext_Int8_Int64(-128) is -128"
+  %c325 = integer_literal $Builtin.Int8, -128
+  %r326 = builtin "zext_Int8_Int64"(%c325) : $Builtin.Int64
+  %c327 = integer_literal $Builtin.Int64, 128
+  %d328 = builtin "cmp_ne_Int64"(%r326, %c327) : $Builtin.Int1
+  cond_fail %d328 : $Builtin.Int1, "zext_Int8_Int64(-128) is 128"
+  %c329 = integer_literal $Builtin.Int8, -128
+  %r330 = builtin "sextOrBitCast_Int8_Int64"(%c329) : $Builtin.Int64
+  %c331 = integer_literal $Builtin.Int64, -128
+  %d332 = builtin "cmp_ne_Int64"(%r330, %c331) : $Builtin.Int1
+  cond_fail %d332 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(-128) is -128"
+  %c333 = integer_literal $Builtin.Int8, -128
+  %r334 = builtin "zextOrBitCast_Int8_Int64"(%c333) : $Builtin.Int64
+  %c335 = integer_literal $Builtin.Int64, 128
+  %d336 = builtin "cmp_ne_Int64"(%r334, %c335) : $Builtin.Int1
+  cond_fail %d336 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(-128) is 128"
+  %c337 = integer_literal $Builtin.Int8, -17
+  %r338 = builtin "sext_Int8_Int64"(%c337) : $Builtin.Int64
+  %c339 = integer_literal $Builtin.Int64, -17
+  %d340 = builtin "cmp_ne_Int64"(%r338, %c339) : $Builtin.Int1
+  cond_fail %d340 : $Builtin.Int1, "sext_Int8_Int64(-17) is -17"
+  %c341 = integer_literal $Builtin.Int8, -17
+  %r342 = builtin "zext_Int8_Int64"(%c341) : $Builtin.Int64
+  %c343 = integer_literal $Builtin.Int64, 239
+  %d344 = builtin "cmp_ne_Int64"(%r342, %c343) : $Builtin.Int1
+  cond_fail %d344 : $Builtin.Int1, "zext_Int8_Int64(-17) is 239"
+  %c345 = integer_literal $Builtin.Int8, -17
+  %r346 = builtin "sextOrBitCast_Int8_Int64"(%c345) : $Builtin.Int64
+  %c347 = integer_literal $Builtin.Int64, -17
+  %d348 = builtin "cmp_ne_Int64"(%r346, %c347) : $Builtin.Int1
+  cond_fail %d348 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(-17) is -17"
+  %c349 = integer_literal $Builtin.Int8, -17
+  %r350 = builtin "zextOrBitCast_Int8_Int64"(%c349) : $Builtin.Int64
+  %c351 = integer_literal $Builtin.Int64, 239
+  %d352 = builtin "cmp_ne_Int64"(%r350, %c351) : $Builtin.Int1
+  cond_fail %d352 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(-17) is 239"
+  %c353 = integer_literal $Builtin.Int8, -1
+  %r354 = builtin "sext_Int8_Int64"(%c353) : $Builtin.Int64
+  %c355 = integer_literal $Builtin.Int64, -1
+  %d356 = builtin "cmp_ne_Int64"(%r354, %c355) : $Builtin.Int1
+  cond_fail %d356 : $Builtin.Int1, "sext_Int8_Int64(-1) is -1"
+  %c357 = integer_literal $Builtin.Int8, -1
+  %r358 = builtin "zext_Int8_Int64"(%c357) : $Builtin.Int64
+  %c359 = integer_literal $Builtin.Int64, 255
+  %d360 = builtin "cmp_ne_Int64"(%r358, %c359) : $Builtin.Int1
+  cond_fail %d360 : $Builtin.Int1, "zext_Int8_Int64(-1) is 255"
+  %c361 = integer_literal $Builtin.Int8, -1
+  %r362 = builtin "sextOrBitCast_Int8_Int64"(%c361) : $Builtin.Int64
+  %c363 = integer_literal $Builtin.Int64, -1
+  %d364 = builtin "cmp_ne_Int64"(%r362, %c363) : $Builtin.Int1
+  cond_fail %d364 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(-1) is -1"
+  %c365 = integer_literal $Builtin.Int8, -1
+  %r366 = builtin "zextOrBitCast_Int8_Int64"(%c365) : $Builtin.Int64
+  %c367 = integer_literal $Builtin.Int64, 255
+  %d368 = builtin "cmp_ne_Int64"(%r366, %c367) : $Builtin.Int1
+  cond_fail %d368 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(-1) is 255"
+  %c369 = integer_literal $Builtin.Int8, 0
+  %r370 = builtin "sext_Int8_Int64"(%c369) : $Builtin.Int64
+  %c371 = integer_literal $Builtin.Int64, 0
+  %d372 = builtin "cmp_ne_Int64"(%r370, %c371) : $Builtin.Int1
+  cond_fail %d372 : $Builtin.Int1, "sext_Int8_Int64(0) is 0"
+  %c373 = integer_literal $Builtin.Int8, 0
+  %r374 = builtin "zext_Int8_Int64"(%c373) : $Builtin.Int64
+  %c375 = integer_literal $Builtin.Int64, 0
+  %d376 = builtin "cmp_ne_Int64"(%r374, %c375) : $Builtin.Int1
+  cond_fail %d376 : $Builtin.Int1, "zext_Int8_Int64(0) is 0"
+  %c377 = integer_literal $Builtin.Int8, 0
+  %r378 = builtin "sextOrBitCast_Int8_Int64"(%c377) : $Builtin.Int64
+  %c379 = integer_literal $Builtin.Int64, 0
+  %d380 = builtin "cmp_ne_Int64"(%r378, %c379) : $Builtin.Int1
+  cond_fail %d380 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(0) is 0"
+  %c381 = integer_literal $Builtin.Int8, 0
+  %r382 = builtin "zextOrBitCast_Int8_Int64"(%c381) : $Builtin.Int64
+  %c383 = integer_literal $Builtin.Int64, 0
+  %d384 = builtin "cmp_ne_Int64"(%r382, %c383) : $Builtin.Int1
+  cond_fail %d384 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(0) is 0"
+  %c385 = integer_literal $Builtin.Int8, 1
+  %r386 = builtin "sext_Int8_Int64"(%c385) : $Builtin.Int64
+  %c387 = integer_literal $Builtin.Int64, 1
+  %d388 = builtin "cmp_ne_Int64"(%r386, %c387) : $Builtin.Int1
+  cond_fail %d388 : $Builtin.Int1, "sext_Int8_Int64(1) is 1"
+  %c389 = integer_literal $Builtin.Int8, 1
+  %r390 = builtin "zext_Int8_Int64"(%c389) : $Builtin.Int64
+  %c391 = integer_literal $Builtin.Int64, 1
+  %d392 = builtin "cmp_ne_Int64"(%r390, %c391) : $Builtin.Int1
+  cond_fail %d392 : $Builtin.Int1, "zext_Int8_Int64(1) is 1"
+  %c393 = integer_literal $Builtin.Int8, 1
+  %r394 = builtin "sextOrBitCast_Int8_Int64"(%c393) : $Builtin.Int64
+  %c395 = integer_literal $Builtin.Int64, 1
+  %d396 = builtin "cmp_ne_Int64"(%r394, %c395) : $Builtin.Int1
+  cond_fail %d396 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(1) is 1"
+  %c397 = integer_literal $Builtin.Int8, 1
+  %r398 = builtin "zextOrBitCast_Int8_Int64"(%c397) : $Builtin.Int64
+  %c399 = integer_literal $Builtin.Int64, 1
+  %d400 = builtin "cmp_ne_Int64"(%r398, %c399) : $Builtin.Int1
+  cond_fail %d400 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(1) is 1"
+  %c401 = integer_literal $Builtin.Int8, 16
+  %r402 = builtin "sext_Int8_Int64"(%c401) : $Builtin.Int64
+  %c403 = integer_literal $Builtin.Int64, 16
+  %d404 = builtin "cmp_ne_Int64"(%r402, %c403) : $Builtin.Int1
+  cond_fail %d404 : $Builtin.Int1, "sext_Int8_Int64(16) is 16"
+  %c405 = integer_literal $Builtin.Int8, 16
+  %r406 = builtin "zext_Int8_Int64"(%c405) : $Builtin.Int64
+  %c407 = integer_literal $Builtin.Int64, 16
+  %d408 = builtin "cmp_ne_Int64"(%r406, %c407) : $Builtin.Int1
+  cond_fail %d408 : $Builtin.Int1, "zext_Int8_Int64(16) is 16"
+  %c409 = integer_literal $Builtin.Int8, 16
+  %r410 = builtin "sextOrBitCast_Int8_Int64"(%c409) : $Builtin.Int64
+  %c411 = integer_literal $Builtin.Int64, 16
+  %d412 = builtin "cmp_ne_Int64"(%r410, %c411) : $Builtin.Int1
+  cond_fail %d412 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(16) is 16"
+  %c413 = integer_literal $Builtin.Int8, 16
+  %r414 = builtin "zextOrBitCast_Int8_Int64"(%c413) : $Builtin.Int64
+  %c415 = integer_literal $Builtin.Int64, 16
+  %d416 = builtin "cmp_ne_Int64"(%r414, %c415) : $Builtin.Int1
+  cond_fail %d416 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(16) is 16"
+  %c417 = integer_literal $Builtin.Int8, 90
+  %r418 = builtin "sext_Int8_Int64"(%c417) : $Builtin.Int64
+  %c419 = integer_literal $Builtin.Int64, 90
+  %d420 = builtin "cmp_ne_Int64"(%r418, %c419) : $Builtin.Int1
+  cond_fail %d420 : $Builtin.Int1, "sext_Int8_Int64(90) is 90"
+  %c421 = integer_literal $Builtin.Int8, 90
+  %r422 = builtin "zext_Int8_Int64"(%c421) : $Builtin.Int64
+  %c423 = integer_literal $Builtin.Int64, 90
+  %d424 = builtin "cmp_ne_Int64"(%r422, %c423) : $Builtin.Int1
+  cond_fail %d424 : $Builtin.Int1, "zext_Int8_Int64(90) is 90"
+  %c425 = integer_literal $Builtin.Int8, 90
+  %r426 = builtin "sextOrBitCast_Int8_Int64"(%c425) : $Builtin.Int64
+  %c427 = integer_literal $Builtin.Int64, 90
+  %d428 = builtin "cmp_ne_Int64"(%r426, %c427) : $Builtin.Int1
+  cond_fail %d428 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(90) is 90"
+  %c429 = integer_literal $Builtin.Int8, 90
+  %r430 = builtin "zextOrBitCast_Int8_Int64"(%c429) : $Builtin.Int64
+  %c431 = integer_literal $Builtin.Int64, 90
+  %d432 = builtin "cmp_ne_Int64"(%r430, %c431) : $Builtin.Int1
+  cond_fail %d432 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(90) is 90"
+  %c433 = integer_literal $Builtin.Int8, 127
+  %r434 = builtin "sext_Int8_Int64"(%c433) : $Builtin.Int64
+  %c435 = integer_literal $Builtin.Int64, 127
+  %d436 = builtin "cmp_ne_Int64"(%r434, %c435) : $Builtin.Int1
+  cond_fail %d436 : $Builtin.Int1, "sext_Int8_Int64(127) is 127"
+  %c437 = integer_literal $Builtin.Int8, 127
+  %r438 = builtin "zext_Int8_Int64"(%c437) : $Builtin.Int64
+  %c439 = integer_literal $Builtin.Int64, 127
+  %d440 = builtin "cmp_ne_Int64"(%r438, %c439) : $Builtin.Int1
+  cond_fail %d440 : $Builtin.Int1, "zext_Int8_Int64(127) is 127"
+  %c441 = integer_literal $Builtin.Int8, 127
+  %r442 = builtin "sextOrBitCast_Int8_Int64"(%c441) : $Builtin.Int64
+  %c443 = integer_literal $Builtin.Int64, 127
+  %d444 = builtin "cmp_ne_Int64"(%r442, %c443) : $Builtin.Int1
+  cond_fail %d444 : $Builtin.Int1, "sextOrBitCast_Int8_Int64(127) is 127"
+  %c445 = integer_literal $Builtin.Int8, 127
+  %r446 = builtin "zextOrBitCast_Int8_Int64"(%c445) : $Builtin.Int64
+  %c447 = integer_literal $Builtin.Int64, 127
+  %d448 = builtin "cmp_ne_Int64"(%r446, %c447) : $Builtin.Int1
+  cond_fail %d448 : $Builtin.Int1, "zextOrBitCast_Int8_Int64(127) is 127"
+  %c449 = integer_literal $Builtin.Int16, -32768
+  %r450 = builtin "sext_Int16_Int32"(%c449) : $Builtin.Int32
+  %c451 = integer_literal $Builtin.Int32, -32768
+  %d452 = builtin "cmp_ne_Int32"(%r450, %c451) : $Builtin.Int1
+  cond_fail %d452 : $Builtin.Int1, "sext_Int16_Int32(-32768) is -32768"
+  %c453 = integer_literal $Builtin.Int16, -32768
+  %r454 = builtin "zext_Int16_Int32"(%c453) : $Builtin.Int32
+  %c455 = integer_literal $Builtin.Int32, 32768
+  %d456 = builtin "cmp_ne_Int32"(%r454, %c455) : $Builtin.Int1
+  cond_fail %d456 : $Builtin.Int1, "zext_Int16_Int32(-32768) is 32768"
+  %c457 = integer_literal $Builtin.Int16, -32768
+  %r458 = builtin "sextOrBitCast_Int16_Int32"(%c457) : $Builtin.Int32
+  %c459 = integer_literal $Builtin.Int32, -32768
+  %d460 = builtin "cmp_ne_Int32"(%r458, %c459) : $Builtin.Int1
+  cond_fail %d460 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(-32768) is -32768"
+  %c461 = integer_literal $Builtin.Int16, -32768
+  %r462 = builtin "zextOrBitCast_Int16_Int32"(%c461) : $Builtin.Int32
+  %c463 = integer_literal $Builtin.Int32, 32768
+  %d464 = builtin "cmp_ne_Int32"(%r462, %c463) : $Builtin.Int1
+  cond_fail %d464 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(-32768) is 32768"
+  %c465 = integer_literal $Builtin.Int16, -12817
+  %r466 = builtin "sext_Int16_Int32"(%c465) : $Builtin.Int32
+  %c467 = integer_literal $Builtin.Int32, -12817
+  %d468 = builtin "cmp_ne_Int32"(%r466, %c467) : $Builtin.Int1
+  cond_fail %d468 : $Builtin.Int1, "sext_Int16_Int32(-12817) is -12817"
+  %c469 = integer_literal $Builtin.Int16, -12817
+  %r470 = builtin "zext_Int16_Int32"(%c469) : $Builtin.Int32
+  %c471 = integer_literal $Builtin.Int32, 52719
+  %d472 = builtin "cmp_ne_Int32"(%r470, %c471) : $Builtin.Int1
+  cond_fail %d472 : $Builtin.Int1, "zext_Int16_Int32(-12817) is 52719"
+  %c473 = integer_literal $Builtin.Int16, -12817
+  %r474 = builtin "sextOrBitCast_Int16_Int32"(%c473) : $Builtin.Int32
+  %c475 = integer_literal $Builtin.Int32, -12817
+  %d476 = builtin "cmp_ne_Int32"(%r474, %c475) : $Builtin.Int1
+  cond_fail %d476 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(-12817) is -12817"
+  %c477 = integer_literal $Builtin.Int16, -12817
+  %r478 = builtin "zextOrBitCast_Int16_Int32"(%c477) : $Builtin.Int32
+  %c479 = integer_literal $Builtin.Int32, 52719
+  %d480 = builtin "cmp_ne_Int32"(%r478, %c479) : $Builtin.Int1
+  cond_fail %d480 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(-12817) is 52719"
+  %c481 = integer_literal $Builtin.Int16, -1
+  %r482 = builtin "sext_Int16_Int32"(%c481) : $Builtin.Int32
+  %c483 = integer_literal $Builtin.Int32, -1
+  %d484 = builtin "cmp_ne_Int32"(%r482, %c483) : $Builtin.Int1
+  cond_fail %d484 : $Builtin.Int1, "sext_Int16_Int32(-1) is -1"
+  %c485 = integer_literal $Builtin.Int16, -1
+  %r486 = builtin "zext_Int16_Int32"(%c485) : $Builtin.Int32
+  %c487 = integer_literal $Builtin.Int32, 65535
+  %d488 = builtin "cmp_ne_Int32"(%r486, %c487) : $Builtin.Int1
+  cond_fail %d488 : $Builtin.Int1, "zext_Int16_Int32(-1) is 65535"
+  %c489 = integer_literal $Builtin.Int16, -1
+  %r490 = builtin "sextOrBitCast_Int16_Int32"(%c489) : $Builtin.Int32
+  %c491 = integer_literal $Builtin.Int32, -1
+  %d492 = builtin "cmp_ne_Int32"(%r490, %c491) : $Builtin.Int1
+  cond_fail %d492 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(-1) is -1"
+  %c493 = integer_literal $Builtin.Int16, -1
+  %r494 = builtin "zextOrBitCast_Int16_Int32"(%c493) : $Builtin.Int32
+  %c495 = integer_literal $Builtin.Int32, 65535
+  %d496 = builtin "cmp_ne_Int32"(%r494, %c495) : $Builtin.Int1
+  cond_fail %d496 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(-1) is 65535"
+  %c497 = integer_literal $Builtin.Int16, 0
+  %r498 = builtin "sext_Int16_Int32"(%c497) : $Builtin.Int32
+  %c499 = integer_literal $Builtin.Int32, 0
+  %d500 = builtin "cmp_ne_Int32"(%r498, %c499) : $Builtin.Int1
+  cond_fail %d500 : $Builtin.Int1, "sext_Int16_Int32(0) is 0"
+  %c501 = integer_literal $Builtin.Int16, 0
+  %r502 = builtin "zext_Int16_Int32"(%c501) : $Builtin.Int32
+  %c503 = integer_literal $Builtin.Int32, 0
+  %d504 = builtin "cmp_ne_Int32"(%r502, %c503) : $Builtin.Int1
+  cond_fail %d504 : $Builtin.Int1, "zext_Int16_Int32(0) is 0"
+  %c505 = integer_literal $Builtin.Int16, 0
+  %r506 = builtin "sextOrBitCast_Int16_Int32"(%c505) : $Builtin.Int32
+  %c507 = integer_literal $Builtin.Int32, 0
+  %d508 = builtin "cmp_ne_Int32"(%r506, %c507) : $Builtin.Int1
+  cond_fail %d508 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(0) is 0"
+  %c509 = integer_literal $Builtin.Int16, 0
+  %r510 = builtin "zextOrBitCast_Int16_Int32"(%c509) : $Builtin.Int32
+  %c511 = integer_literal $Builtin.Int32, 0
+  %d512 = builtin "cmp_ne_Int32"(%r510, %c511) : $Builtin.Int1
+  cond_fail %d512 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(0) is 0"
+  %c513 = integer_literal $Builtin.Int16, 1
+  %r514 = builtin "sext_Int16_Int32"(%c513) : $Builtin.Int32
+  %c515 = integer_literal $Builtin.Int32, 1
+  %d516 = builtin "cmp_ne_Int32"(%r514, %c515) : $Builtin.Int1
+  cond_fail %d516 : $Builtin.Int1, "sext_Int16_Int32(1) is 1"
+  %c517 = integer_literal $Builtin.Int16, 1
+  %r518 = builtin "zext_Int16_Int32"(%c517) : $Builtin.Int32
+  %c519 = integer_literal $Builtin.Int32, 1
+  %d520 = builtin "cmp_ne_Int32"(%r518, %c519) : $Builtin.Int1
+  cond_fail %d520 : $Builtin.Int1, "zext_Int16_Int32(1) is 1"
+  %c521 = integer_literal $Builtin.Int16, 1
+  %r522 = builtin "sextOrBitCast_Int16_Int32"(%c521) : $Builtin.Int32
+  %c523 = integer_literal $Builtin.Int32, 1
+  %d524 = builtin "cmp_ne_Int32"(%r522, %c523) : $Builtin.Int1
+  cond_fail %d524 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(1) is 1"
+  %c525 = integer_literal $Builtin.Int16, 1
+  %r526 = builtin "zextOrBitCast_Int16_Int32"(%c525) : $Builtin.Int32
+  %c527 = integer_literal $Builtin.Int32, 1
+  %d528 = builtin "cmp_ne_Int32"(%r526, %c527) : $Builtin.Int1
+  cond_fail %d528 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(1) is 1"
+  %c529 = integer_literal $Builtin.Int16, 256
+  %r530 = builtin "sext_Int16_Int32"(%c529) : $Builtin.Int32
+  %c531 = integer_literal $Builtin.Int32, 256
+  %d532 = builtin "cmp_ne_Int32"(%r530, %c531) : $Builtin.Int1
+  cond_fail %d532 : $Builtin.Int1, "sext_Int16_Int32(256) is 256"
+  %c533 = integer_literal $Builtin.Int16, 256
+  %r534 = builtin "zext_Int16_Int32"(%c533) : $Builtin.Int32
+  %c535 = integer_literal $Builtin.Int32, 256
+  %d536 = builtin "cmp_ne_Int32"(%r534, %c535) : $Builtin.Int1
+  cond_fail %d536 : $Builtin.Int1, "zext_Int16_Int32(256) is 256"
+  %c537 = integer_literal $Builtin.Int16, 256
+  %r538 = builtin "sextOrBitCast_Int16_Int32"(%c537) : $Builtin.Int32
+  %c539 = integer_literal $Builtin.Int32, 256
+  %d540 = builtin "cmp_ne_Int32"(%r538, %c539) : $Builtin.Int1
+  cond_fail %d540 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(256) is 256"
+  %c541 = integer_literal $Builtin.Int16, 256
+  %r542 = builtin "zextOrBitCast_Int16_Int32"(%c541) : $Builtin.Int32
+  %c543 = integer_literal $Builtin.Int32, 256
+  %d544 = builtin "cmp_ne_Int32"(%r542, %c543) : $Builtin.Int1
+  cond_fail %d544 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(256) is 256"
+  %c545 = integer_literal $Builtin.Int16, 23130
+  %r546 = builtin "sext_Int16_Int32"(%c545) : $Builtin.Int32
+  %c547 = integer_literal $Builtin.Int32, 23130
+  %d548 = builtin "cmp_ne_Int32"(%r546, %c547) : $Builtin.Int1
+  cond_fail %d548 : $Builtin.Int1, "sext_Int16_Int32(23130) is 23130"
+  %c549 = integer_literal $Builtin.Int16, 23130
+  %r550 = builtin "zext_Int16_Int32"(%c549) : $Builtin.Int32
+  %c551 = integer_literal $Builtin.Int32, 23130
+  %d552 = builtin "cmp_ne_Int32"(%r550, %c551) : $Builtin.Int1
+  cond_fail %d552 : $Builtin.Int1, "zext_Int16_Int32(23130) is 23130"
+  %c553 = integer_literal $Builtin.Int16, 23130
+  %r554 = builtin "sextOrBitCast_Int16_Int32"(%c553) : $Builtin.Int32
+  %c555 = integer_literal $Builtin.Int32, 23130
+  %d556 = builtin "cmp_ne_Int32"(%r554, %c555) : $Builtin.Int1
+  cond_fail %d556 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(23130) is 23130"
+  %c557 = integer_literal $Builtin.Int16, 23130
+  %r558 = builtin "zextOrBitCast_Int16_Int32"(%c557) : $Builtin.Int32
+  %c559 = integer_literal $Builtin.Int32, 23130
+  %d560 = builtin "cmp_ne_Int32"(%r558, %c559) : $Builtin.Int1
+  cond_fail %d560 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(23130) is 23130"
+  %c561 = integer_literal $Builtin.Int16, 32767
+  %r562 = builtin "sext_Int16_Int32"(%c561) : $Builtin.Int32
+  %c563 = integer_literal $Builtin.Int32, 32767
+  %d564 = builtin "cmp_ne_Int32"(%r562, %c563) : $Builtin.Int1
+  cond_fail %d564 : $Builtin.Int1, "sext_Int16_Int32(32767) is 32767"
+  %c565 = integer_literal $Builtin.Int16, 32767
+  %r566 = builtin "zext_Int16_Int32"(%c565) : $Builtin.Int32
+  %c567 = integer_literal $Builtin.Int32, 32767
+  %d568 = builtin "cmp_ne_Int32"(%r566, %c567) : $Builtin.Int1
+  cond_fail %d568 : $Builtin.Int1, "zext_Int16_Int32(32767) is 32767"
+  %c569 = integer_literal $Builtin.Int16, 32767
+  %r570 = builtin "sextOrBitCast_Int16_Int32"(%c569) : $Builtin.Int32
+  %c571 = integer_literal $Builtin.Int32, 32767
+  %d572 = builtin "cmp_ne_Int32"(%r570, %c571) : $Builtin.Int1
+  cond_fail %d572 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(32767) is 32767"
+  %c573 = integer_literal $Builtin.Int16, 32767
+  %r574 = builtin "zextOrBitCast_Int16_Int32"(%c573) : $Builtin.Int32
+  %c575 = integer_literal $Builtin.Int32, 32767
+  %d576 = builtin "cmp_ne_Int32"(%r574, %c575) : $Builtin.Int1
+  cond_fail %d576 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(32767) is 32767"
+  %c577 = integer_literal $Builtin.Int16, 128
+  %r578 = builtin "sext_Int16_Int32"(%c577) : $Builtin.Int32
+  %c579 = integer_literal $Builtin.Int32, 128
+  %d580 = builtin "cmp_ne_Int32"(%r578, %c579) : $Builtin.Int1
+  cond_fail %d580 : $Builtin.Int1, "sext_Int16_Int32(128) is 128"
+  %c581 = integer_literal $Builtin.Int16, 128
+  %r582 = builtin "zext_Int16_Int32"(%c581) : $Builtin.Int32
+  %c583 = integer_literal $Builtin.Int32, 128
+  %d584 = builtin "cmp_ne_Int32"(%r582, %c583) : $Builtin.Int1
+  cond_fail %d584 : $Builtin.Int1, "zext_Int16_Int32(128) is 128"
+  %c585 = integer_literal $Builtin.Int16, 128
+  %r586 = builtin "sextOrBitCast_Int16_Int32"(%c585) : $Builtin.Int32
+  %c587 = integer_literal $Builtin.Int32, 128
+  %d588 = builtin "cmp_ne_Int32"(%r586, %c587) : $Builtin.Int1
+  cond_fail %d588 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(128) is 128"
+  %c589 = integer_literal $Builtin.Int16, 128
+  %r590 = builtin "zextOrBitCast_Int16_Int32"(%c589) : $Builtin.Int32
+  %c591 = integer_literal $Builtin.Int32, 128
+  %d592 = builtin "cmp_ne_Int32"(%r590, %c591) : $Builtin.Int1
+  cond_fail %d592 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(128) is 128"
+  %c593 = integer_literal $Builtin.Int16, 127
+  %r594 = builtin "sext_Int16_Int32"(%c593) : $Builtin.Int32
+  %c595 = integer_literal $Builtin.Int32, 127
+  %d596 = builtin "cmp_ne_Int32"(%r594, %c595) : $Builtin.Int1
+  cond_fail %d596 : $Builtin.Int1, "sext_Int16_Int32(127) is 127"
+  %c597 = integer_literal $Builtin.Int16, 127
+  %r598 = builtin "zext_Int16_Int32"(%c597) : $Builtin.Int32
+  %c599 = integer_literal $Builtin.Int32, 127
+  %d600 = builtin "cmp_ne_Int32"(%r598, %c599) : $Builtin.Int1
+  cond_fail %d600 : $Builtin.Int1, "zext_Int16_Int32(127) is 127"
+  %c601 = integer_literal $Builtin.Int16, 127
+  %r602 = builtin "sextOrBitCast_Int16_Int32"(%c601) : $Builtin.Int32
+  %c603 = integer_literal $Builtin.Int32, 127
+  %d604 = builtin "cmp_ne_Int32"(%r602, %c603) : $Builtin.Int1
+  cond_fail %d604 : $Builtin.Int1, "sextOrBitCast_Int16_Int32(127) is 127"
+  %c605 = integer_literal $Builtin.Int16, 127
+  %r606 = builtin "zextOrBitCast_Int16_Int32"(%c605) : $Builtin.Int32
+  %c607 = integer_literal $Builtin.Int32, 127
+  %d608 = builtin "cmp_ne_Int32"(%r606, %c607) : $Builtin.Int1
+  cond_fail %d608 : $Builtin.Int1, "zextOrBitCast_Int16_Int32(127) is 127"
+  %c609 = integer_literal $Builtin.Int16, -32768
+  %r610 = builtin "sext_Int16_Int64"(%c609) : $Builtin.Int64
+  %c611 = integer_literal $Builtin.Int64, -32768
+  %d612 = builtin "cmp_ne_Int64"(%r610, %c611) : $Builtin.Int1
+  cond_fail %d612 : $Builtin.Int1, "sext_Int16_Int64(-32768) is -32768"
+  %c613 = integer_literal $Builtin.Int16, -32768
+  %r614 = builtin "zext_Int16_Int64"(%c613) : $Builtin.Int64
+  %c615 = integer_literal $Builtin.Int64, 32768
+  %d616 = builtin "cmp_ne_Int64"(%r614, %c615) : $Builtin.Int1
+  cond_fail %d616 : $Builtin.Int1, "zext_Int16_Int64(-32768) is 32768"
+  %c617 = integer_literal $Builtin.Int16, -32768
+  %r618 = builtin "sextOrBitCast_Int16_Int64"(%c617) : $Builtin.Int64
+  %c619 = integer_literal $Builtin.Int64, -32768
+  %d620 = builtin "cmp_ne_Int64"(%r618, %c619) : $Builtin.Int1
+  cond_fail %d620 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(-32768) is -32768"
+  %c621 = integer_literal $Builtin.Int16, -32768
+  %r622 = builtin "zextOrBitCast_Int16_Int64"(%c621) : $Builtin.Int64
+  %c623 = integer_literal $Builtin.Int64, 32768
+  %d624 = builtin "cmp_ne_Int64"(%r622, %c623) : $Builtin.Int1
+  cond_fail %d624 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(-32768) is 32768"
+  %c625 = integer_literal $Builtin.Int16, -12817
+  %r626 = builtin "sext_Int16_Int64"(%c625) : $Builtin.Int64
+  %c627 = integer_literal $Builtin.Int64, -12817
+  %d628 = builtin "cmp_ne_Int64"(%r626, %c627) : $Builtin.Int1
+  cond_fail %d628 : $Builtin.Int1, "sext_Int16_Int64(-12817) is -12817"
+  %c629 = integer_literal $Builtin.Int16, -12817
+  %r630 = builtin "zext_Int16_Int64"(%c629) : $Builtin.Int64
+  %c631 = integer_literal $Builtin.Int64, 52719
+  %d632 = builtin "cmp_ne_Int64"(%r630, %c631) : $Builtin.Int1
+  cond_fail %d632 : $Builtin.Int1, "zext_Int16_Int64(-12817) is 52719"
+  %c633 = integer_literal $Builtin.Int16, -12817
+  %r634 = builtin "sextOrBitCast_Int16_Int64"(%c633) : $Builtin.Int64
+  %c635 = integer_literal $Builtin.Int64, -12817
+  %d636 = builtin "cmp_ne_Int64"(%r634, %c635) : $Builtin.Int1
+  cond_fail %d636 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(-12817) is -12817"
+  %c637 = integer_literal $Builtin.Int16, -12817
+  %r638 = builtin "zextOrBitCast_Int16_Int64"(%c637) : $Builtin.Int64
+  %c639 = integer_literal $Builtin.Int64, 52719
+  %d640 = builtin "cmp_ne_Int64"(%r638, %c639) : $Builtin.Int1
+  cond_fail %d640 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(-12817) is 52719"
+  %c641 = integer_literal $Builtin.Int16, -1
+  %r642 = builtin "sext_Int16_Int64"(%c641) : $Builtin.Int64
+  %c643 = integer_literal $Builtin.Int64, -1
+  %d644 = builtin "cmp_ne_Int64"(%r642, %c643) : $Builtin.Int1
+  cond_fail %d644 : $Builtin.Int1, "sext_Int16_Int64(-1) is -1"
+  %c645 = integer_literal $Builtin.Int16, -1
+  %r646 = builtin "zext_Int16_Int64"(%c645) : $Builtin.Int64
+  %c647 = integer_literal $Builtin.Int64, 65535
+  %d648 = builtin "cmp_ne_Int64"(%r646, %c647) : $Builtin.Int1
+  cond_fail %d648 : $Builtin.Int1, "zext_Int16_Int64(-1) is 65535"
+  %c649 = integer_literal $Builtin.Int16, -1
+  %r650 = builtin "sextOrBitCast_Int16_Int64"(%c649) : $Builtin.Int64
+  %c651 = integer_literal $Builtin.Int64, -1
+  %d652 = builtin "cmp_ne_Int64"(%r650, %c651) : $Builtin.Int1
+  cond_fail %d652 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(-1) is -1"
+  %c653 = integer_literal $Builtin.Int16, -1
+  %r654 = builtin "zextOrBitCast_Int16_Int64"(%c653) : $Builtin.Int64
+  %c655 = integer_literal $Builtin.Int64, 65535
+  %d656 = builtin "cmp_ne_Int64"(%r654, %c655) : $Builtin.Int1
+  cond_fail %d656 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(-1) is 65535"
+  %c657 = integer_literal $Builtin.Int16, 0
+  %r658 = builtin "sext_Int16_Int64"(%c657) : $Builtin.Int64
+  %c659 = integer_literal $Builtin.Int64, 0
+  %d660 = builtin "cmp_ne_Int64"(%r658, %c659) : $Builtin.Int1
+  cond_fail %d660 : $Builtin.Int1, "sext_Int16_Int64(0) is 0"
+  %c661 = integer_literal $Builtin.Int16, 0
+  %r662 = builtin "zext_Int16_Int64"(%c661) : $Builtin.Int64
+  %c663 = integer_literal $Builtin.Int64, 0
+  %d664 = builtin "cmp_ne_Int64"(%r662, %c663) : $Builtin.Int1
+  cond_fail %d664 : $Builtin.Int1, "zext_Int16_Int64(0) is 0"
+  %c665 = integer_literal $Builtin.Int16, 0
+  %r666 = builtin "sextOrBitCast_Int16_Int64"(%c665) : $Builtin.Int64
+  %c667 = integer_literal $Builtin.Int64, 0
+  %d668 = builtin "cmp_ne_Int64"(%r666, %c667) : $Builtin.Int1
+  cond_fail %d668 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(0) is 0"
+  %c669 = integer_literal $Builtin.Int16, 0
+  %r670 = builtin "zextOrBitCast_Int16_Int64"(%c669) : $Builtin.Int64
+  %c671 = integer_literal $Builtin.Int64, 0
+  %d672 = builtin "cmp_ne_Int64"(%r670, %c671) : $Builtin.Int1
+  cond_fail %d672 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(0) is 0"
+  %c673 = integer_literal $Builtin.Int16, 1
+  %r674 = builtin "sext_Int16_Int64"(%c673) : $Builtin.Int64
+  %c675 = integer_literal $Builtin.Int64, 1
+  %d676 = builtin "cmp_ne_Int64"(%r674, %c675) : $Builtin.Int1
+  cond_fail %d676 : $Builtin.Int1, "sext_Int16_Int64(1) is 1"
+  %c677 = integer_literal $Builtin.Int16, 1
+  %r678 = builtin "zext_Int16_Int64"(%c677) : $Builtin.Int64
+  %c679 = integer_literal $Builtin.Int64, 1
+  %d680 = builtin "cmp_ne_Int64"(%r678, %c679) : $Builtin.Int1
+  cond_fail %d680 : $Builtin.Int1, "zext_Int16_Int64(1) is 1"
+  %c681 = integer_literal $Builtin.Int16, 1
+  %r682 = builtin "sextOrBitCast_Int16_Int64"(%c681) : $Builtin.Int64
+  %c683 = integer_literal $Builtin.Int64, 1
+  %d684 = builtin "cmp_ne_Int64"(%r682, %c683) : $Builtin.Int1
+  cond_fail %d684 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(1) is 1"
+  %c685 = integer_literal $Builtin.Int16, 1
+  %r686 = builtin "zextOrBitCast_Int16_Int64"(%c685) : $Builtin.Int64
+  %c687 = integer_literal $Builtin.Int64, 1
+  %d688 = builtin "cmp_ne_Int64"(%r686, %c687) : $Builtin.Int1
+  cond_fail %d688 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(1) is 1"
+  %c689 = integer_literal $Builtin.Int16, 256
+  %r690 = builtin "sext_Int16_Int64"(%c689) : $Builtin.Int64
+  %c691 = integer_literal $Builtin.Int64, 256
+  %d692 = builtin "cmp_ne_Int64"(%r690, %c691) : $Builtin.Int1
+  cond_fail %d692 : $Builtin.Int1, "sext_Int16_Int64(256) is 256"
+  %c693 = integer_literal $Builtin.Int16, 256
+  %r694 = builtin "zext_Int16_Int64"(%c693) : $Builtin.Int64
+  %c695 = integer_literal $Builtin.Int64, 256
+  %d696 = builtin "cmp_ne_Int64"(%r694, %c695) : $Builtin.Int1
+  cond_fail %d696 : $Builtin.Int1, "zext_Int16_Int64(256) is 256"
+  %c697 = integer_literal $Builtin.Int16, 256
+  %r698 = builtin "sextOrBitCast_Int16_Int64"(%c697) : $Builtin.Int64
+  %c699 = integer_literal $Builtin.Int64, 256
+  %d700 = builtin "cmp_ne_Int64"(%r698, %c699) : $Builtin.Int1
+  cond_fail %d700 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(256) is 256"
+  %c701 = integer_literal $Builtin.Int16, 256
+  %r702 = builtin "zextOrBitCast_Int16_Int64"(%c701) : $Builtin.Int64
+  %c703 = integer_literal $Builtin.Int64, 256
+  %d704 = builtin "cmp_ne_Int64"(%r702, %c703) : $Builtin.Int1
+  cond_fail %d704 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(256) is 256"
+  %c705 = integer_literal $Builtin.Int16, 23130
+  %r706 = builtin "sext_Int16_Int64"(%c705) : $Builtin.Int64
+  %c707 = integer_literal $Builtin.Int64, 23130
+  %d708 = builtin "cmp_ne_Int64"(%r706, %c707) : $Builtin.Int1
+  cond_fail %d708 : $Builtin.Int1, "sext_Int16_Int64(23130) is 23130"
+  %c709 = integer_literal $Builtin.Int16, 23130
+  %r710 = builtin "zext_Int16_Int64"(%c709) : $Builtin.Int64
+  %c711 = integer_literal $Builtin.Int64, 23130
+  %d712 = builtin "cmp_ne_Int64"(%r710, %c711) : $Builtin.Int1
+  cond_fail %d712 : $Builtin.Int1, "zext_Int16_Int64(23130) is 23130"
+  %c713 = integer_literal $Builtin.Int16, 23130
+  %r714 = builtin "sextOrBitCast_Int16_Int64"(%c713) : $Builtin.Int64
+  %c715 = integer_literal $Builtin.Int64, 23130
+  %d716 = builtin "cmp_ne_Int64"(%r714, %c715) : $Builtin.Int1
+  cond_fail %d716 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(23130) is 23130"
+  %c717 = integer_literal $Builtin.Int16, 23130
+  %r718 = builtin "zextOrBitCast_Int16_Int64"(%c717) : $Builtin.Int64
+  %c719 = integer_literal $Builtin.Int64, 23130
+  %d720 = builtin "cmp_ne_Int64"(%r718, %c719) : $Builtin.Int1
+  cond_fail %d720 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(23130) is 23130"
+  %c721 = integer_literal $Builtin.Int16, 32767
+  %r722 = builtin "sext_Int16_Int64"(%c721) : $Builtin.Int64
+  %c723 = integer_literal $Builtin.Int64, 32767
+  %d724 = builtin "cmp_ne_Int64"(%r722, %c723) : $Builtin.Int1
+  cond_fail %d724 : $Builtin.Int1, "sext_Int16_Int64(32767) is 32767"
+  %c725 = integer_literal $Builtin.Int16, 32767
+  %r726 = builtin "zext_Int16_Int64"(%c725) : $Builtin.Int64
+  %c727 = integer_literal $Builtin.Int64, 32767
+  %d728 = builtin "cmp_ne_Int64"(%r726, %c727) : $Builtin.Int1
+  cond_fail %d728 : $Builtin.Int1, "zext_Int16_Int64(32767) is 32767"
+  %c729 = integer_literal $Builtin.Int16, 32767
+  %r730 = builtin "sextOrBitCast_Int16_Int64"(%c729) : $Builtin.Int64
+  %c731 = integer_literal $Builtin.Int64, 32767
+  %d732 = builtin "cmp_ne_Int64"(%r730, %c731) : $Builtin.Int1
+  cond_fail %d732 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(32767) is 32767"
+  %c733 = integer_literal $Builtin.Int16, 32767
+  %r734 = builtin "zextOrBitCast_Int16_Int64"(%c733) : $Builtin.Int64
+  %c735 = integer_literal $Builtin.Int64, 32767
+  %d736 = builtin "cmp_ne_Int64"(%r734, %c735) : $Builtin.Int1
+  cond_fail %d736 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(32767) is 32767"
+  %c737 = integer_literal $Builtin.Int16, 128
+  %r738 = builtin "sext_Int16_Int64"(%c737) : $Builtin.Int64
+  %c739 = integer_literal $Builtin.Int64, 128
+  %d740 = builtin "cmp_ne_Int64"(%r738, %c739) : $Builtin.Int1
+  cond_fail %d740 : $Builtin.Int1, "sext_Int16_Int64(128) is 128"
+  %c741 = integer_literal $Builtin.Int16, 128
+  %r742 = builtin "zext_Int16_Int64"(%c741) : $Builtin.Int64
+  %c743 = integer_literal $Builtin.Int64, 128
+  %d744 = builtin "cmp_ne_Int64"(%r742, %c743) : $Builtin.Int1
+  cond_fail %d744 : $Builtin.Int1, "zext_Int16_Int64(128) is 128"
+  %c745 = integer_literal $Builtin.Int16, 128
+  %r746 = builtin "sextOrBitCast_Int16_Int64"(%c745) : $Builtin.Int64
+  %c747 = integer_literal $Builtin.Int64, 128
+  %d748 = builtin "cmp_ne_Int64"(%r746, %c747) : $Builtin.Int1
+  cond_fail %d748 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(128) is 128"
+  %c749 = integer_literal $Builtin.Int16, 128
+  %r750 = builtin "zextOrBitCast_Int16_Int64"(%c749) : $Builtin.Int64
+  %c751 = integer_literal $Builtin.Int64, 128
+  %d752 = builtin "cmp_ne_Int64"(%r750, %c751) : $Builtin.Int1
+  cond_fail %d752 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(128) is 128"
+  %c753 = integer_literal $Builtin.Int16, 127
+  %r754 = builtin "sext_Int16_Int64"(%c753) : $Builtin.Int64
+  %c755 = integer_literal $Builtin.Int64, 127
+  %d756 = builtin "cmp_ne_Int64"(%r754, %c755) : $Builtin.Int1
+  cond_fail %d756 : $Builtin.Int1, "sext_Int16_Int64(127) is 127"
+  %c757 = integer_literal $Builtin.Int16, 127
+  %r758 = builtin "zext_Int16_Int64"(%c757) : $Builtin.Int64
+  %c759 = integer_literal $Builtin.Int64, 127
+  %d760 = builtin "cmp_ne_Int64"(%r758, %c759) : $Builtin.Int1
+  cond_fail %d760 : $Builtin.Int1, "zext_Int16_Int64(127) is 127"
+  %c761 = integer_literal $Builtin.Int16, 127
+  %r762 = builtin "sextOrBitCast_Int16_Int64"(%c761) : $Builtin.Int64
+  %c763 = integer_literal $Builtin.Int64, 127
+  %d764 = builtin "cmp_ne_Int64"(%r762, %c763) : $Builtin.Int1
+  cond_fail %d764 : $Builtin.Int1, "sextOrBitCast_Int16_Int64(127) is 127"
+  %c765 = integer_literal $Builtin.Int16, 127
+  %r766 = builtin "zextOrBitCast_Int16_Int64"(%c765) : $Builtin.Int64
+  %c767 = integer_literal $Builtin.Int64, 127
+  %d768 = builtin "cmp_ne_Int64"(%r766, %c767) : $Builtin.Int1
+  cond_fail %d768 : $Builtin.Int1, "zextOrBitCast_Int16_Int64(127) is 127"
+  %c769 = integer_literal $Builtin.Int32, -2147483648
+  %r770 = builtin "sext_Int32_Int64"(%c769) : $Builtin.Int64
+  %c771 = integer_literal $Builtin.Int64, -2147483648
+  %d772 = builtin "cmp_ne_Int64"(%r770, %c771) : $Builtin.Int1
+  cond_fail %d772 : $Builtin.Int1, "sext_Int32_Int64(-2147483648) is -2147483648"
+  %c773 = integer_literal $Builtin.Int32, -2147483648
+  %r774 = builtin "zext_Int32_Int64"(%c773) : $Builtin.Int64
+  %c775 = integer_literal $Builtin.Int64, 2147483648
+  %d776 = builtin "cmp_ne_Int64"(%r774, %c775) : $Builtin.Int1
+  cond_fail %d776 : $Builtin.Int1, "zext_Int32_Int64(-2147483648) is 2147483648"
+  %c777 = integer_literal $Builtin.Int32, -2147483648
+  %r778 = builtin "sextOrBitCast_Int32_Int64"(%c777) : $Builtin.Int64
+  %c779 = integer_literal $Builtin.Int64, -2147483648
+  %d780 = builtin "cmp_ne_Int64"(%r778, %c779) : $Builtin.Int1
+  cond_fail %d780 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(-2147483648) is -2147483648"
+  %c781 = integer_literal $Builtin.Int32, -2147483648
+  %r782 = builtin "zextOrBitCast_Int32_Int64"(%c781) : $Builtin.Int64
+  %c783 = integer_literal $Builtin.Int64, 2147483648
+  %d784 = builtin "cmp_ne_Int64"(%r782, %c783) : $Builtin.Int1
+  cond_fail %d784 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(-2147483648) is 2147483648"
+  %c785 = integer_literal $Builtin.Int32, -1985229329
+  %r786 = builtin "sext_Int32_Int64"(%c785) : $Builtin.Int64
+  %c787 = integer_literal $Builtin.Int64, -1985229329
+  %d788 = builtin "cmp_ne_Int64"(%r786, %c787) : $Builtin.Int1
+  cond_fail %d788 : $Builtin.Int1, "sext_Int32_Int64(-1985229329) is -1985229329"
+  %c789 = integer_literal $Builtin.Int32, -1985229329
+  %r790 = builtin "zext_Int32_Int64"(%c789) : $Builtin.Int64
+  %c791 = integer_literal $Builtin.Int64, 2309737967
+  %d792 = builtin "cmp_ne_Int64"(%r790, %c791) : $Builtin.Int1
+  cond_fail %d792 : $Builtin.Int1, "zext_Int32_Int64(-1985229329) is 2309737967"
+  %c793 = integer_literal $Builtin.Int32, -1985229329
+  %r794 = builtin "sextOrBitCast_Int32_Int64"(%c793) : $Builtin.Int64
+  %c795 = integer_literal $Builtin.Int64, -1985229329
+  %d796 = builtin "cmp_ne_Int64"(%r794, %c795) : $Builtin.Int1
+  cond_fail %d796 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(-1985229329) is -1985229329"
+  %c797 = integer_literal $Builtin.Int32, -1985229329
+  %r798 = builtin "zextOrBitCast_Int32_Int64"(%c797) : $Builtin.Int64
+  %c799 = integer_literal $Builtin.Int64, 2309737967
+  %d800 = builtin "cmp_ne_Int64"(%r798, %c799) : $Builtin.Int1
+  cond_fail %d800 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(-1985229329) is 2309737967"
+  %c801 = integer_literal $Builtin.Int32, -1
+  %r802 = builtin "sext_Int32_Int64"(%c801) : $Builtin.Int64
+  %c803 = integer_literal $Builtin.Int64, -1
+  %d804 = builtin "cmp_ne_Int64"(%r802, %c803) : $Builtin.Int1
+  cond_fail %d804 : $Builtin.Int1, "sext_Int32_Int64(-1) is -1"
+  %c805 = integer_literal $Builtin.Int32, -1
+  %r806 = builtin "zext_Int32_Int64"(%c805) : $Builtin.Int64
+  %c807 = integer_literal $Builtin.Int64, 4294967295
+  %d808 = builtin "cmp_ne_Int64"(%r806, %c807) : $Builtin.Int1
+  cond_fail %d808 : $Builtin.Int1, "zext_Int32_Int64(-1) is 4294967295"
+  %c809 = integer_literal $Builtin.Int32, -1
+  %r810 = builtin "sextOrBitCast_Int32_Int64"(%c809) : $Builtin.Int64
+  %c811 = integer_literal $Builtin.Int64, -1
+  %d812 = builtin "cmp_ne_Int64"(%r810, %c811) : $Builtin.Int1
+  cond_fail %d812 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(-1) is -1"
+  %c813 = integer_literal $Builtin.Int32, -1
+  %r814 = builtin "zextOrBitCast_Int32_Int64"(%c813) : $Builtin.Int64
+  %c815 = integer_literal $Builtin.Int64, 4294967295
+  %d816 = builtin "cmp_ne_Int64"(%r814, %c815) : $Builtin.Int1
+  cond_fail %d816 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(-1) is 4294967295"
+  %c817 = integer_literal $Builtin.Int32, 0
+  %r818 = builtin "sext_Int32_Int64"(%c817) : $Builtin.Int64
+  %c819 = integer_literal $Builtin.Int64, 0
+  %d820 = builtin "cmp_ne_Int64"(%r818, %c819) : $Builtin.Int1
+  cond_fail %d820 : $Builtin.Int1, "sext_Int32_Int64(0) is 0"
+  %c821 = integer_literal $Builtin.Int32, 0
+  %r822 = builtin "zext_Int32_Int64"(%c821) : $Builtin.Int64
+  %c823 = integer_literal $Builtin.Int64, 0
+  %d824 = builtin "cmp_ne_Int64"(%r822, %c823) : $Builtin.Int1
+  cond_fail %d824 : $Builtin.Int1, "zext_Int32_Int64(0) is 0"
+  %c825 = integer_literal $Builtin.Int32, 0
+  %r826 = builtin "sextOrBitCast_Int32_Int64"(%c825) : $Builtin.Int64
+  %c827 = integer_literal $Builtin.Int64, 0
+  %d828 = builtin "cmp_ne_Int64"(%r826, %c827) : $Builtin.Int1
+  cond_fail %d828 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(0) is 0"
+  %c829 = integer_literal $Builtin.Int32, 0
+  %r830 = builtin "zextOrBitCast_Int32_Int64"(%c829) : $Builtin.Int64
+  %c831 = integer_literal $Builtin.Int64, 0
+  %d832 = builtin "cmp_ne_Int64"(%r830, %c831) : $Builtin.Int1
+  cond_fail %d832 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(0) is 0"
+  %c833 = integer_literal $Builtin.Int32, 1
+  %r834 = builtin "sext_Int32_Int64"(%c833) : $Builtin.Int64
+  %c835 = integer_literal $Builtin.Int64, 1
+  %d836 = builtin "cmp_ne_Int64"(%r834, %c835) : $Builtin.Int1
+  cond_fail %d836 : $Builtin.Int1, "sext_Int32_Int64(1) is 1"
+  %c837 = integer_literal $Builtin.Int32, 1
+  %r838 = builtin "zext_Int32_Int64"(%c837) : $Builtin.Int64
+  %c839 = integer_literal $Builtin.Int64, 1
+  %d840 = builtin "cmp_ne_Int64"(%r838, %c839) : $Builtin.Int1
+  cond_fail %d840 : $Builtin.Int1, "zext_Int32_Int64(1) is 1"
+  %c841 = integer_literal $Builtin.Int32, 1
+  %r842 = builtin "sextOrBitCast_Int32_Int64"(%c841) : $Builtin.Int64
+  %c843 = integer_literal $Builtin.Int64, 1
+  %d844 = builtin "cmp_ne_Int64"(%r842, %c843) : $Builtin.Int1
+  cond_fail %d844 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(1) is 1"
+  %c845 = integer_literal $Builtin.Int32, 1
+  %r846 = builtin "zextOrBitCast_Int32_Int64"(%c845) : $Builtin.Int64
+  %c847 = integer_literal $Builtin.Int64, 1
+  %d848 = builtin "cmp_ne_Int64"(%r846, %c847) : $Builtin.Int1
+  cond_fail %d848 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(1) is 1"
+  %c849 = integer_literal $Builtin.Int32, 65536
+  %r850 = builtin "sext_Int32_Int64"(%c849) : $Builtin.Int64
+  %c851 = integer_literal $Builtin.Int64, 65536
+  %d852 = builtin "cmp_ne_Int64"(%r850, %c851) : $Builtin.Int1
+  cond_fail %d852 : $Builtin.Int1, "sext_Int32_Int64(65536) is 65536"
+  %c853 = integer_literal $Builtin.Int32, 65536
+  %r854 = builtin "zext_Int32_Int64"(%c853) : $Builtin.Int64
+  %c855 = integer_literal $Builtin.Int64, 65536
+  %d856 = builtin "cmp_ne_Int64"(%r854, %c855) : $Builtin.Int1
+  cond_fail %d856 : $Builtin.Int1, "zext_Int32_Int64(65536) is 65536"
+  %c857 = integer_literal $Builtin.Int32, 65536
+  %r858 = builtin "sextOrBitCast_Int32_Int64"(%c857) : $Builtin.Int64
+  %c859 = integer_literal $Builtin.Int64, 65536
+  %d860 = builtin "cmp_ne_Int64"(%r858, %c859) : $Builtin.Int1
+  cond_fail %d860 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(65536) is 65536"
+  %c861 = integer_literal $Builtin.Int32, 65536
+  %r862 = builtin "zextOrBitCast_Int32_Int64"(%c861) : $Builtin.Int64
+  %c863 = integer_literal $Builtin.Int64, 65536
+  %d864 = builtin "cmp_ne_Int64"(%r862, %c863) : $Builtin.Int1
+  cond_fail %d864 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(65536) is 65536"
+  %c865 = integer_literal $Builtin.Int32, 1515870810
+  %r866 = builtin "sext_Int32_Int64"(%c865) : $Builtin.Int64
+  %c867 = integer_literal $Builtin.Int64, 1515870810
+  %d868 = builtin "cmp_ne_Int64"(%r866, %c867) : $Builtin.Int1
+  cond_fail %d868 : $Builtin.Int1, "sext_Int32_Int64(1515870810) is 1515870810"
+  %c869 = integer_literal $Builtin.Int32, 1515870810
+  %r870 = builtin "zext_Int32_Int64"(%c869) : $Builtin.Int64
+  %c871 = integer_literal $Builtin.Int64, 1515870810
+  %d872 = builtin "cmp_ne_Int64"(%r870, %c871) : $Builtin.Int1
+  cond_fail %d872 : $Builtin.Int1, "zext_Int32_Int64(1515870810) is 1515870810"
+  %c873 = integer_literal $Builtin.Int32, 1515870810
+  %r874 = builtin "sextOrBitCast_Int32_Int64"(%c873) : $Builtin.Int64
+  %c875 = integer_literal $Builtin.Int64, 1515870810
+  %d876 = builtin "cmp_ne_Int64"(%r874, %c875) : $Builtin.Int1
+  cond_fail %d876 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(1515870810) is 1515870810"
+  %c877 = integer_literal $Builtin.Int32, 1515870810
+  %r878 = builtin "zextOrBitCast_Int32_Int64"(%c877) : $Builtin.Int64
+  %c879 = integer_literal $Builtin.Int64, 1515870810
+  %d880 = builtin "cmp_ne_Int64"(%r878, %c879) : $Builtin.Int1
+  cond_fail %d880 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(1515870810) is 1515870810"
+  %c881 = integer_literal $Builtin.Int32, 2147483647
+  %r882 = builtin "sext_Int32_Int64"(%c881) : $Builtin.Int64
+  %c883 = integer_literal $Builtin.Int64, 2147483647
+  %d884 = builtin "cmp_ne_Int64"(%r882, %c883) : $Builtin.Int1
+  cond_fail %d884 : $Builtin.Int1, "sext_Int32_Int64(2147483647) is 2147483647"
+  %c885 = integer_literal $Builtin.Int32, 2147483647
+  %r886 = builtin "zext_Int32_Int64"(%c885) : $Builtin.Int64
+  %c887 = integer_literal $Builtin.Int64, 2147483647
+  %d888 = builtin "cmp_ne_Int64"(%r886, %c887) : $Builtin.Int1
+  cond_fail %d888 : $Builtin.Int1, "zext_Int32_Int64(2147483647) is 2147483647"
+  %c889 = integer_literal $Builtin.Int32, 2147483647
+  %r890 = builtin "sextOrBitCast_Int32_Int64"(%c889) : $Builtin.Int64
+  %c891 = integer_literal $Builtin.Int64, 2147483647
+  %d892 = builtin "cmp_ne_Int64"(%r890, %c891) : $Builtin.Int1
+  cond_fail %d892 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(2147483647) is 2147483647"
+  %c893 = integer_literal $Builtin.Int32, 2147483647
+  %r894 = builtin "zextOrBitCast_Int32_Int64"(%c893) : $Builtin.Int64
+  %c895 = integer_literal $Builtin.Int64, 2147483647
+  %d896 = builtin "cmp_ne_Int64"(%r894, %c895) : $Builtin.Int1
+  cond_fail %d896 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(2147483647) is 2147483647"
+  %c897 = integer_literal $Builtin.Int32, 128
+  %r898 = builtin "sext_Int32_Int64"(%c897) : $Builtin.Int64
+  %c899 = integer_literal $Builtin.Int64, 128
+  %d900 = builtin "cmp_ne_Int64"(%r898, %c899) : $Builtin.Int1
+  cond_fail %d900 : $Builtin.Int1, "sext_Int32_Int64(128) is 128"
+  %c901 = integer_literal $Builtin.Int32, 128
+  %r902 = builtin "zext_Int32_Int64"(%c901) : $Builtin.Int64
+  %c903 = integer_literal $Builtin.Int64, 128
+  %d904 = builtin "cmp_ne_Int64"(%r902, %c903) : $Builtin.Int1
+  cond_fail %d904 : $Builtin.Int1, "zext_Int32_Int64(128) is 128"
+  %c905 = integer_literal $Builtin.Int32, 128
+  %r906 = builtin "sextOrBitCast_Int32_Int64"(%c905) : $Builtin.Int64
+  %c907 = integer_literal $Builtin.Int64, 128
+  %d908 = builtin "cmp_ne_Int64"(%r906, %c907) : $Builtin.Int1
+  cond_fail %d908 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(128) is 128"
+  %c909 = integer_literal $Builtin.Int32, 128
+  %r910 = builtin "zextOrBitCast_Int32_Int64"(%c909) : $Builtin.Int64
+  %c911 = integer_literal $Builtin.Int64, 128
+  %d912 = builtin "cmp_ne_Int64"(%r910, %c911) : $Builtin.Int1
+  cond_fail %d912 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(128) is 128"
+  %c913 = integer_literal $Builtin.Int32, 127
+  %r914 = builtin "sext_Int32_Int64"(%c913) : $Builtin.Int64
+  %c915 = integer_literal $Builtin.Int64, 127
+  %d916 = builtin "cmp_ne_Int64"(%r914, %c915) : $Builtin.Int1
+  cond_fail %d916 : $Builtin.Int1, "sext_Int32_Int64(127) is 127"
+  %c917 = integer_literal $Builtin.Int32, 127
+  %r918 = builtin "zext_Int32_Int64"(%c917) : $Builtin.Int64
+  %c919 = integer_literal $Builtin.Int64, 127
+  %d920 = builtin "cmp_ne_Int64"(%r918, %c919) : $Builtin.Int1
+  cond_fail %d920 : $Builtin.Int1, "zext_Int32_Int64(127) is 127"
+  %c921 = integer_literal $Builtin.Int32, 127
+  %r922 = builtin "sextOrBitCast_Int32_Int64"(%c921) : $Builtin.Int64
+  %c923 = integer_literal $Builtin.Int64, 127
+  %d924 = builtin "cmp_ne_Int64"(%r922, %c923) : $Builtin.Int1
+  cond_fail %d924 : $Builtin.Int1, "sextOrBitCast_Int32_Int64(127) is 127"
+  %c925 = integer_literal $Builtin.Int32, 127
+  %r926 = builtin "zextOrBitCast_Int32_Int64"(%c925) : $Builtin.Int64
+  %c927 = integer_literal $Builtin.Int64, 127
+  %d928 = builtin "cmp_ne_Int64"(%r926, %c927) : $Builtin.Int1
+  cond_fail %d928 : $Builtin.Int1, "zextOrBitCast_Int32_Int64(127) is 127"
+  %c929 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r930 = builtin "trunc_Int64_Int32"(%c929) : $Builtin.Int32
+  %c931 = integer_literal $Builtin.Int32, 0
+  %d932 = builtin "cmp_ne_Int32"(%r930, %c931) : $Builtin.Int1
+  cond_fail %d932 : $Builtin.Int1, "trunc_Int64_Int32(-9223372036854775808) is 0"
+  %c933 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r934 = builtin "truncOrBitCast_Int64_Int32"(%c933) : $Builtin.Int32
+  %c935 = integer_literal $Builtin.Int32, 0
+  %d936 = builtin "cmp_ne_Int32"(%r934, %c935) : $Builtin.Int1
+  cond_fail %d936 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(-9223372036854775808) is 0"
+  %c937 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r938 = builtin "trunc_Int64_Int32"(%c937) : $Builtin.Int32
+  %c939 = integer_literal $Builtin.Int32, -1985229329
+  %d940 = builtin "cmp_ne_Int32"(%r938, %c939) : $Builtin.Int1
+  cond_fail %d940 : $Builtin.Int1, "trunc_Int64_Int32(-9141386507638288913) is -1985229329"
+  %c941 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r942 = builtin "truncOrBitCast_Int64_Int32"(%c941) : $Builtin.Int32
+  %c943 = integer_literal $Builtin.Int32, -1985229329
+  %d944 = builtin "cmp_ne_Int32"(%r942, %c943) : $Builtin.Int1
+  cond_fail %d944 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(-9141386507638288913) is -1985229329"
+  %c945 = integer_literal $Builtin.Int64, -1
+  %r946 = builtin "trunc_Int64_Int32"(%c945) : $Builtin.Int32
+  %c947 = integer_literal $Builtin.Int32, -1
+  %d948 = builtin "cmp_ne_Int32"(%r946, %c947) : $Builtin.Int1
+  cond_fail %d948 : $Builtin.Int1, "trunc_Int64_Int32(-1) is -1"
+  %c949 = integer_literal $Builtin.Int64, -1
+  %r950 = builtin "truncOrBitCast_Int64_Int32"(%c949) : $Builtin.Int32
+  %c951 = integer_literal $Builtin.Int32, -1
+  %d952 = builtin "cmp_ne_Int32"(%r950, %c951) : $Builtin.Int1
+  cond_fail %d952 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(-1) is -1"
+  %c953 = integer_literal $Builtin.Int64, 0
+  %r954 = builtin "trunc_Int64_Int32"(%c953) : $Builtin.Int32
+  %c955 = integer_literal $Builtin.Int32, 0
+  %d956 = builtin "cmp_ne_Int32"(%r954, %c955) : $Builtin.Int1
+  cond_fail %d956 : $Builtin.Int1, "trunc_Int64_Int32(0) is 0"
+  %c957 = integer_literal $Builtin.Int64, 0
+  %r958 = builtin "truncOrBitCast_Int64_Int32"(%c957) : $Builtin.Int32
+  %c959 = integer_literal $Builtin.Int32, 0
+  %d960 = builtin "cmp_ne_Int32"(%r958, %c959) : $Builtin.Int1
+  cond_fail %d960 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(0) is 0"
+  %c961 = integer_literal $Builtin.Int64, 1
+  %r962 = builtin "trunc_Int64_Int32"(%c961) : $Builtin.Int32
+  %c963 = integer_literal $Builtin.Int32, 1
+  %d964 = builtin "cmp_ne_Int32"(%r962, %c963) : $Builtin.Int1
+  cond_fail %d964 : $Builtin.Int1, "trunc_Int64_Int32(1) is 1"
+  %c965 = integer_literal $Builtin.Int64, 1
+  %r966 = builtin "truncOrBitCast_Int64_Int32"(%c965) : $Builtin.Int32
+  %c967 = integer_literal $Builtin.Int32, 1
+  %d968 = builtin "cmp_ne_Int32"(%r966, %c967) : $Builtin.Int1
+  cond_fail %d968 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(1) is 1"
+  %c969 = integer_literal $Builtin.Int64, 4294967296
+  %r970 = builtin "trunc_Int64_Int32"(%c969) : $Builtin.Int32
+  %c971 = integer_literal $Builtin.Int32, 0
+  %d972 = builtin "cmp_ne_Int32"(%r970, %c971) : $Builtin.Int1
+  cond_fail %d972 : $Builtin.Int1, "trunc_Int64_Int32(4294967296) is 0"
+  %c973 = integer_literal $Builtin.Int64, 4294967296
+  %r974 = builtin "truncOrBitCast_Int64_Int32"(%c973) : $Builtin.Int32
+  %c975 = integer_literal $Builtin.Int32, 0
+  %d976 = builtin "cmp_ne_Int32"(%r974, %c975) : $Builtin.Int1
+  cond_fail %d976 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(4294967296) is 0"
+  %c977 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r978 = builtin "trunc_Int64_Int32"(%c977) : $Builtin.Int32
+  %c979 = integer_literal $Builtin.Int32, 1515870810
+  %d980 = builtin "cmp_ne_Int32"(%r978, %c979) : $Builtin.Int1
+  cond_fail %d980 : $Builtin.Int1, "trunc_Int64_Int32(6510615555426900570) is 1515870810"
+  %c981 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r982 = builtin "truncOrBitCast_Int64_Int32"(%c981) : $Builtin.Int32
+  %c983 = integer_literal $Builtin.Int32, 1515870810
+  %d984 = builtin "cmp_ne_Int32"(%r982, %c983) : $Builtin.Int1
+  cond_fail %d984 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(6510615555426900570) is 1515870810"
+  %c985 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r986 = builtin "trunc_Int64_Int32"(%c985) : $Builtin.Int32
+  %c987 = integer_literal $Builtin.Int32, -1
+  %d988 = builtin "cmp_ne_Int32"(%r986, %c987) : $Builtin.Int1
+  cond_fail %d988 : $Builtin.Int1, "trunc_Int64_Int32(9223372036854775807) is -1"
+  %c989 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r990 = builtin "truncOrBitCast_Int64_Int32"(%c989) : $Builtin.Int32
+  %c991 = integer_literal $Builtin.Int32, -1
+  %d992 = builtin "cmp_ne_Int32"(%r990, %c991) : $Builtin.Int1
+  cond_fail %d992 : $Builtin.Int1, "truncOrBitCast_Int64_Int32(9223372036854775807) is -1"
+  %c993 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r994 = builtin "trunc_Int64_Int16"(%c993) : $Builtin.Int16
+  %c995 = integer_literal $Builtin.Int16, 0
+  %d996 = builtin "cmp_ne_Int16"(%r994, %c995) : $Builtin.Int1
+  cond_fail %d996 : $Builtin.Int1, "trunc_Int64_Int16(-9223372036854775808) is 0"
+  %c997 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r998 = builtin "truncOrBitCast_Int64_Int16"(%c997) : $Builtin.Int16
+  %c999 = integer_literal $Builtin.Int16, 0
+  %d1000 = builtin "cmp_ne_Int16"(%r998, %c999) : $Builtin.Int1
+  cond_fail %d1000 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(-9223372036854775808) is 0"
+  %c1001 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1002 = builtin "trunc_Int64_Int16"(%c1001) : $Builtin.Int16
+  %c1003 = integer_literal $Builtin.Int16, -12817
+  %d1004 = builtin "cmp_ne_Int16"(%r1002, %c1003) : $Builtin.Int1
+  cond_fail %d1004 : $Builtin.Int1, "trunc_Int64_Int16(-9141386507638288913) is -12817"
+  %c1005 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1006 = builtin "truncOrBitCast_Int64_Int16"(%c1005) : $Builtin.Int16
+  %c1007 = integer_literal $Builtin.Int16, -12817
+  %d1008 = builtin "cmp_ne_Int16"(%r1006, %c1007) : $Builtin.Int1
+  cond_fail %d1008 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(-9141386507638288913) is -12817"
+  %c1009 = integer_literal $Builtin.Int64, -1
+  %r1010 = builtin "trunc_Int64_Int16"(%c1009) : $Builtin.Int16
+  %c1011 = integer_literal $Builtin.Int16, -1
+  %d1012 = builtin "cmp_ne_Int16"(%r1010, %c1011) : $Builtin.Int1
+  cond_fail %d1012 : $Builtin.Int1, "trunc_Int64_Int16(-1) is -1"
+  %c1013 = integer_literal $Builtin.Int64, -1
+  %r1014 = builtin "truncOrBitCast_Int64_Int16"(%c1013) : $Builtin.Int16
+  %c1015 = integer_literal $Builtin.Int16, -1
+  %d1016 = builtin "cmp_ne_Int16"(%r1014, %c1015) : $Builtin.Int1
+  cond_fail %d1016 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(-1) is -1"
+  %c1017 = integer_literal $Builtin.Int64, 0
+  %r1018 = builtin "trunc_Int64_Int16"(%c1017) : $Builtin.Int16
+  %c1019 = integer_literal $Builtin.Int16, 0
+  %d1020 = builtin "cmp_ne_Int16"(%r1018, %c1019) : $Builtin.Int1
+  cond_fail %d1020 : $Builtin.Int1, "trunc_Int64_Int16(0) is 0"
+  %c1021 = integer_literal $Builtin.Int64, 0
+  %r1022 = builtin "truncOrBitCast_Int64_Int16"(%c1021) : $Builtin.Int16
+  %c1023 = integer_literal $Builtin.Int16, 0
+  %d1024 = builtin "cmp_ne_Int16"(%r1022, %c1023) : $Builtin.Int1
+  cond_fail %d1024 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(0) is 0"
+  %c1025 = integer_literal $Builtin.Int64, 1
+  %r1026 = builtin "trunc_Int64_Int16"(%c1025) : $Builtin.Int16
+  %c1027 = integer_literal $Builtin.Int16, 1
+  %d1028 = builtin "cmp_ne_Int16"(%r1026, %c1027) : $Builtin.Int1
+  cond_fail %d1028 : $Builtin.Int1, "trunc_Int64_Int16(1) is 1"
+  %c1029 = integer_literal $Builtin.Int64, 1
+  %r1030 = builtin "truncOrBitCast_Int64_Int16"(%c1029) : $Builtin.Int16
+  %c1031 = integer_literal $Builtin.Int16, 1
+  %d1032 = builtin "cmp_ne_Int16"(%r1030, %c1031) : $Builtin.Int1
+  cond_fail %d1032 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(1) is 1"
+  %c1033 = integer_literal $Builtin.Int64, 4294967296
+  %r1034 = builtin "trunc_Int64_Int16"(%c1033) : $Builtin.Int16
+  %c1035 = integer_literal $Builtin.Int16, 0
+  %d1036 = builtin "cmp_ne_Int16"(%r1034, %c1035) : $Builtin.Int1
+  cond_fail %d1036 : $Builtin.Int1, "trunc_Int64_Int16(4294967296) is 0"
+  %c1037 = integer_literal $Builtin.Int64, 4294967296
+  %r1038 = builtin "truncOrBitCast_Int64_Int16"(%c1037) : $Builtin.Int16
+  %c1039 = integer_literal $Builtin.Int16, 0
+  %d1040 = builtin "cmp_ne_Int16"(%r1038, %c1039) : $Builtin.Int1
+  cond_fail %d1040 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(4294967296) is 0"
+  %c1041 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1042 = builtin "trunc_Int64_Int16"(%c1041) : $Builtin.Int16
+  %c1043 = integer_literal $Builtin.Int16, 23130
+  %d1044 = builtin "cmp_ne_Int16"(%r1042, %c1043) : $Builtin.Int1
+  cond_fail %d1044 : $Builtin.Int1, "trunc_Int64_Int16(6510615555426900570) is 23130"
+  %c1045 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1046 = builtin "truncOrBitCast_Int64_Int16"(%c1045) : $Builtin.Int16
+  %c1047 = integer_literal $Builtin.Int16, 23130
+  %d1048 = builtin "cmp_ne_Int16"(%r1046, %c1047) : $Builtin.Int1
+  cond_fail %d1048 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(6510615555426900570) is 23130"
+  %c1049 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1050 = builtin "trunc_Int64_Int16"(%c1049) : $Builtin.Int16
+  %c1051 = integer_literal $Builtin.Int16, -1
+  %d1052 = builtin "cmp_ne_Int16"(%r1050, %c1051) : $Builtin.Int1
+  cond_fail %d1052 : $Builtin.Int1, "trunc_Int64_Int16(9223372036854775807) is -1"
+  %c1053 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1054 = builtin "truncOrBitCast_Int64_Int16"(%c1053) : $Builtin.Int16
+  %c1055 = integer_literal $Builtin.Int16, -1
+  %d1056 = builtin "cmp_ne_Int16"(%r1054, %c1055) : $Builtin.Int1
+  cond_fail %d1056 : $Builtin.Int1, "truncOrBitCast_Int64_Int16(9223372036854775807) is -1"
+  %c1057 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1058 = builtin "trunc_Int64_Int8"(%c1057) : $Builtin.Int8
+  %c1059 = integer_literal $Builtin.Int8, 0
+  %d1060 = builtin "cmp_ne_Int8"(%r1058, %c1059) : $Builtin.Int1
+  cond_fail %d1060 : $Builtin.Int1, "trunc_Int64_Int8(-9223372036854775808) is 0"
+  %c1061 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1062 = builtin "truncOrBitCast_Int64_Int8"(%c1061) : $Builtin.Int8
+  %c1063 = integer_literal $Builtin.Int8, 0
+  %d1064 = builtin "cmp_ne_Int8"(%r1062, %c1063) : $Builtin.Int1
+  cond_fail %d1064 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(-9223372036854775808) is 0"
+  %c1065 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1066 = builtin "trunc_Int64_Int8"(%c1065) : $Builtin.Int8
+  %c1067 = integer_literal $Builtin.Int8, -17
+  %d1068 = builtin "cmp_ne_Int8"(%r1066, %c1067) : $Builtin.Int1
+  cond_fail %d1068 : $Builtin.Int1, "trunc_Int64_Int8(-9141386507638288913) is -17"
+  %c1069 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1070 = builtin "truncOrBitCast_Int64_Int8"(%c1069) : $Builtin.Int8
+  %c1071 = integer_literal $Builtin.Int8, -17
+  %d1072 = builtin "cmp_ne_Int8"(%r1070, %c1071) : $Builtin.Int1
+  cond_fail %d1072 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(-9141386507638288913) is -17"
+  %c1073 = integer_literal $Builtin.Int64, -1
+  %r1074 = builtin "trunc_Int64_Int8"(%c1073) : $Builtin.Int8
+  %c1075 = integer_literal $Builtin.Int8, -1
+  %d1076 = builtin "cmp_ne_Int8"(%r1074, %c1075) : $Builtin.Int1
+  cond_fail %d1076 : $Builtin.Int1, "trunc_Int64_Int8(-1) is -1"
+  %c1077 = integer_literal $Builtin.Int64, -1
+  %r1078 = builtin "truncOrBitCast_Int64_Int8"(%c1077) : $Builtin.Int8
+  %c1079 = integer_literal $Builtin.Int8, -1
+  %d1080 = builtin "cmp_ne_Int8"(%r1078, %c1079) : $Builtin.Int1
+  cond_fail %d1080 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(-1) is -1"
+  %c1081 = integer_literal $Builtin.Int64, 0
+  %r1082 = builtin "trunc_Int64_Int8"(%c1081) : $Builtin.Int8
+  %c1083 = integer_literal $Builtin.Int8, 0
+  %d1084 = builtin "cmp_ne_Int8"(%r1082, %c1083) : $Builtin.Int1
+  cond_fail %d1084 : $Builtin.Int1, "trunc_Int64_Int8(0) is 0"
+  %c1085 = integer_literal $Builtin.Int64, 0
+  %r1086 = builtin "truncOrBitCast_Int64_Int8"(%c1085) : $Builtin.Int8
+  %c1087 = integer_literal $Builtin.Int8, 0
+  %d1088 = builtin "cmp_ne_Int8"(%r1086, %c1087) : $Builtin.Int1
+  cond_fail %d1088 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(0) is 0"
+  %c1089 = integer_literal $Builtin.Int64, 1
+  %r1090 = builtin "trunc_Int64_Int8"(%c1089) : $Builtin.Int8
+  %c1091 = integer_literal $Builtin.Int8, 1
+  %d1092 = builtin "cmp_ne_Int8"(%r1090, %c1091) : $Builtin.Int1
+  cond_fail %d1092 : $Builtin.Int1, "trunc_Int64_Int8(1) is 1"
+  %c1093 = integer_literal $Builtin.Int64, 1
+  %r1094 = builtin "truncOrBitCast_Int64_Int8"(%c1093) : $Builtin.Int8
+  %c1095 = integer_literal $Builtin.Int8, 1
+  %d1096 = builtin "cmp_ne_Int8"(%r1094, %c1095) : $Builtin.Int1
+  cond_fail %d1096 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(1) is 1"
+  %c1097 = integer_literal $Builtin.Int64, 4294967296
+  %r1098 = builtin "trunc_Int64_Int8"(%c1097) : $Builtin.Int8
+  %c1099 = integer_literal $Builtin.Int8, 0
+  %d1100 = builtin "cmp_ne_Int8"(%r1098, %c1099) : $Builtin.Int1
+  cond_fail %d1100 : $Builtin.Int1, "trunc_Int64_Int8(4294967296) is 0"
+  %c1101 = integer_literal $Builtin.Int64, 4294967296
+  %r1102 = builtin "truncOrBitCast_Int64_Int8"(%c1101) : $Builtin.Int8
+  %c1103 = integer_literal $Builtin.Int8, 0
+  %d1104 = builtin "cmp_ne_Int8"(%r1102, %c1103) : $Builtin.Int1
+  cond_fail %d1104 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(4294967296) is 0"
+  %c1105 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1106 = builtin "trunc_Int64_Int8"(%c1105) : $Builtin.Int8
+  %c1107 = integer_literal $Builtin.Int8, 90
+  %d1108 = builtin "cmp_ne_Int8"(%r1106, %c1107) : $Builtin.Int1
+  cond_fail %d1108 : $Builtin.Int1, "trunc_Int64_Int8(6510615555426900570) is 90"
+  %c1109 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1110 = builtin "truncOrBitCast_Int64_Int8"(%c1109) : $Builtin.Int8
+  %c1111 = integer_literal $Builtin.Int8, 90
+  %d1112 = builtin "cmp_ne_Int8"(%r1110, %c1111) : $Builtin.Int1
+  cond_fail %d1112 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(6510615555426900570) is 90"
+  %c1113 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1114 = builtin "trunc_Int64_Int8"(%c1113) : $Builtin.Int8
+  %c1115 = integer_literal $Builtin.Int8, -1
+  %d1116 = builtin "cmp_ne_Int8"(%r1114, %c1115) : $Builtin.Int1
+  cond_fail %d1116 : $Builtin.Int1, "trunc_Int64_Int8(9223372036854775807) is -1"
+  %c1117 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1118 = builtin "truncOrBitCast_Int64_Int8"(%c1117) : $Builtin.Int8
+  %c1119 = integer_literal $Builtin.Int8, -1
+  %d1120 = builtin "cmp_ne_Int8"(%r1118, %c1119) : $Builtin.Int1
+  cond_fail %d1120 : $Builtin.Int1, "truncOrBitCast_Int64_Int8(9223372036854775807) is -1"
+  %c1121 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1122 = builtin "trunc_Int64_Int1"(%c1121) : $Builtin.Int1
+  %c1123 = integer_literal $Builtin.Int1, 0
+  %d1124 = builtin "cmp_ne_Int1"(%r1122, %c1123) : $Builtin.Int1
+  cond_fail %d1124 : $Builtin.Int1, "trunc_Int64_Int1(-9223372036854775808) is 0"
+  %c1125 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1126 = builtin "truncOrBitCast_Int64_Int1"(%c1125) : $Builtin.Int1
+  %c1127 = integer_literal $Builtin.Int1, 0
+  %d1128 = builtin "cmp_ne_Int1"(%r1126, %c1127) : $Builtin.Int1
+  cond_fail %d1128 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(-9223372036854775808) is 0"
+  %c1129 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1130 = builtin "trunc_Int64_Int1"(%c1129) : $Builtin.Int1
+  %c1131 = integer_literal $Builtin.Int1, -1
+  %d1132 = builtin "cmp_ne_Int1"(%r1130, %c1131) : $Builtin.Int1
+  cond_fail %d1132 : $Builtin.Int1, "trunc_Int64_Int1(-9141386507638288913) is -1"
+  %c1133 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1134 = builtin "truncOrBitCast_Int64_Int1"(%c1133) : $Builtin.Int1
+  %c1135 = integer_literal $Builtin.Int1, -1
+  %d1136 = builtin "cmp_ne_Int1"(%r1134, %c1135) : $Builtin.Int1
+  cond_fail %d1136 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(-9141386507638288913) is -1"
+  %c1137 = integer_literal $Builtin.Int64, -1
+  %r1138 = builtin "trunc_Int64_Int1"(%c1137) : $Builtin.Int1
+  %c1139 = integer_literal $Builtin.Int1, -1
+  %d1140 = builtin "cmp_ne_Int1"(%r1138, %c1139) : $Builtin.Int1
+  cond_fail %d1140 : $Builtin.Int1, "trunc_Int64_Int1(-1) is -1"
+  %c1141 = integer_literal $Builtin.Int64, -1
+  %r1142 = builtin "truncOrBitCast_Int64_Int1"(%c1141) : $Builtin.Int1
+  %c1143 = integer_literal $Builtin.Int1, -1
+  %d1144 = builtin "cmp_ne_Int1"(%r1142, %c1143) : $Builtin.Int1
+  cond_fail %d1144 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(-1) is -1"
+  %c1145 = integer_literal $Builtin.Int64, 0
+  %r1146 = builtin "trunc_Int64_Int1"(%c1145) : $Builtin.Int1
+  %c1147 = integer_literal $Builtin.Int1, 0
+  %d1148 = builtin "cmp_ne_Int1"(%r1146, %c1147) : $Builtin.Int1
+  cond_fail %d1148 : $Builtin.Int1, "trunc_Int64_Int1(0) is 0"
+  %c1149 = integer_literal $Builtin.Int64, 0
+  %r1150 = builtin "truncOrBitCast_Int64_Int1"(%c1149) : $Builtin.Int1
+  %c1151 = integer_literal $Builtin.Int1, 0
+  %d1152 = builtin "cmp_ne_Int1"(%r1150, %c1151) : $Builtin.Int1
+  cond_fail %d1152 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(0) is 0"
+  %c1153 = integer_literal $Builtin.Int64, 1
+  %r1154 = builtin "trunc_Int64_Int1"(%c1153) : $Builtin.Int1
+  %c1155 = integer_literal $Builtin.Int1, -1
+  %d1156 = builtin "cmp_ne_Int1"(%r1154, %c1155) : $Builtin.Int1
+  cond_fail %d1156 : $Builtin.Int1, "trunc_Int64_Int1(1) is -1"
+  %c1157 = integer_literal $Builtin.Int64, 1
+  %r1158 = builtin "truncOrBitCast_Int64_Int1"(%c1157) : $Builtin.Int1
+  %c1159 = integer_literal $Builtin.Int1, -1
+  %d1160 = builtin "cmp_ne_Int1"(%r1158, %c1159) : $Builtin.Int1
+  cond_fail %d1160 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(1) is -1"
+  %c1161 = integer_literal $Builtin.Int64, 4294967296
+  %r1162 = builtin "trunc_Int64_Int1"(%c1161) : $Builtin.Int1
+  %c1163 = integer_literal $Builtin.Int1, 0
+  %d1164 = builtin "cmp_ne_Int1"(%r1162, %c1163) : $Builtin.Int1
+  cond_fail %d1164 : $Builtin.Int1, "trunc_Int64_Int1(4294967296) is 0"
+  %c1165 = integer_literal $Builtin.Int64, 4294967296
+  %r1166 = builtin "truncOrBitCast_Int64_Int1"(%c1165) : $Builtin.Int1
+  %c1167 = integer_literal $Builtin.Int1, 0
+  %d1168 = builtin "cmp_ne_Int1"(%r1166, %c1167) : $Builtin.Int1
+  cond_fail %d1168 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(4294967296) is 0"
+  %c1169 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1170 = builtin "trunc_Int64_Int1"(%c1169) : $Builtin.Int1
+  %c1171 = integer_literal $Builtin.Int1, 0
+  %d1172 = builtin "cmp_ne_Int1"(%r1170, %c1171) : $Builtin.Int1
+  cond_fail %d1172 : $Builtin.Int1, "trunc_Int64_Int1(6510615555426900570) is 0"
+  %c1173 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1174 = builtin "truncOrBitCast_Int64_Int1"(%c1173) : $Builtin.Int1
+  %c1175 = integer_literal $Builtin.Int1, 0
+  %d1176 = builtin "cmp_ne_Int1"(%r1174, %c1175) : $Builtin.Int1
+  cond_fail %d1176 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(6510615555426900570) is 0"
+  %c1177 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1178 = builtin "trunc_Int64_Int1"(%c1177) : $Builtin.Int1
+  %c1179 = integer_literal $Builtin.Int1, -1
+  %d1180 = builtin "cmp_ne_Int1"(%r1178, %c1179) : $Builtin.Int1
+  cond_fail %d1180 : $Builtin.Int1, "trunc_Int64_Int1(9223372036854775807) is -1"
+  %c1181 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1182 = builtin "truncOrBitCast_Int64_Int1"(%c1181) : $Builtin.Int1
+  %c1183 = integer_literal $Builtin.Int1, -1
+  %d1184 = builtin "cmp_ne_Int1"(%r1182, %c1183) : $Builtin.Int1
+  cond_fail %d1184 : $Builtin.Int1, "truncOrBitCast_Int64_Int1(9223372036854775807) is -1"
+  %c1185 = integer_literal $Builtin.Int32, -2147483648
+  %r1186 = builtin "trunc_Int32_Int16"(%c1185) : $Builtin.Int16
+  %c1187 = integer_literal $Builtin.Int16, 0
+  %d1188 = builtin "cmp_ne_Int16"(%r1186, %c1187) : $Builtin.Int1
+  cond_fail %d1188 : $Builtin.Int1, "trunc_Int32_Int16(-2147483648) is 0"
+  %c1189 = integer_literal $Builtin.Int32, -2147483648
+  %r1190 = builtin "truncOrBitCast_Int32_Int16"(%c1189) : $Builtin.Int16
+  %c1191 = integer_literal $Builtin.Int16, 0
+  %d1192 = builtin "cmp_ne_Int16"(%r1190, %c1191) : $Builtin.Int1
+  cond_fail %d1192 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(-2147483648) is 0"
+  %c1193 = integer_literal $Builtin.Int32, -1985229329
+  %r1194 = builtin "trunc_Int32_Int16"(%c1193) : $Builtin.Int16
+  %c1195 = integer_literal $Builtin.Int16, -12817
+  %d1196 = builtin "cmp_ne_Int16"(%r1194, %c1195) : $Builtin.Int1
+  cond_fail %d1196 : $Builtin.Int1, "trunc_Int32_Int16(-1985229329) is -12817"
+  %c1197 = integer_literal $Builtin.Int32, -1985229329
+  %r1198 = builtin "truncOrBitCast_Int32_Int16"(%c1197) : $Builtin.Int16
+  %c1199 = integer_literal $Builtin.Int16, -12817
+  %d1200 = builtin "cmp_ne_Int16"(%r1198, %c1199) : $Builtin.Int1
+  cond_fail %d1200 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(-1985229329) is -12817"
+  %c1201 = integer_literal $Builtin.Int32, -1
+  %r1202 = builtin "trunc_Int32_Int16"(%c1201) : $Builtin.Int16
+  %c1203 = integer_literal $Builtin.Int16, -1
+  %d1204 = builtin "cmp_ne_Int16"(%r1202, %c1203) : $Builtin.Int1
+  cond_fail %d1204 : $Builtin.Int1, "trunc_Int32_Int16(-1) is -1"
+  %c1205 = integer_literal $Builtin.Int32, -1
+  %r1206 = builtin "truncOrBitCast_Int32_Int16"(%c1205) : $Builtin.Int16
+  %c1207 = integer_literal $Builtin.Int16, -1
+  %d1208 = builtin "cmp_ne_Int16"(%r1206, %c1207) : $Builtin.Int1
+  cond_fail %d1208 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(-1) is -1"
+  %c1209 = integer_literal $Builtin.Int32, 0
+  %r1210 = builtin "trunc_Int32_Int16"(%c1209) : $Builtin.Int16
+  %c1211 = integer_literal $Builtin.Int16, 0
+  %d1212 = builtin "cmp_ne_Int16"(%r1210, %c1211) : $Builtin.Int1
+  cond_fail %d1212 : $Builtin.Int1, "trunc_Int32_Int16(0) is 0"
+  %c1213 = integer_literal $Builtin.Int32, 0
+  %r1214 = builtin "truncOrBitCast_Int32_Int16"(%c1213) : $Builtin.Int16
+  %c1215 = integer_literal $Builtin.Int16, 0
+  %d1216 = builtin "cmp_ne_Int16"(%r1214, %c1215) : $Builtin.Int1
+  cond_fail %d1216 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(0) is 0"
+  %c1217 = integer_literal $Builtin.Int32, 1
+  %r1218 = builtin "trunc_Int32_Int16"(%c1217) : $Builtin.Int16
+  %c1219 = integer_literal $Builtin.Int16, 1
+  %d1220 = builtin "cmp_ne_Int16"(%r1218, %c1219) : $Builtin.Int1
+  cond_fail %d1220 : $Builtin.Int1, "trunc_Int32_Int16(1) is 1"
+  %c1221 = integer_literal $Builtin.Int32, 1
+  %r1222 = builtin "truncOrBitCast_Int32_Int16"(%c1221) : $Builtin.Int16
+  %c1223 = integer_literal $Builtin.Int16, 1
+  %d1224 = builtin "cmp_ne_Int16"(%r1222, %c1223) : $Builtin.Int1
+  cond_fail %d1224 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(1) is 1"
+  %c1225 = integer_literal $Builtin.Int32, 65536
+  %r1226 = builtin "trunc_Int32_Int16"(%c1225) : $Builtin.Int16
+  %c1227 = integer_literal $Builtin.Int16, 0
+  %d1228 = builtin "cmp_ne_Int16"(%r1226, %c1227) : $Builtin.Int1
+  cond_fail %d1228 : $Builtin.Int1, "trunc_Int32_Int16(65536) is 0"
+  %c1229 = integer_literal $Builtin.Int32, 65536
+  %r1230 = builtin "truncOrBitCast_Int32_Int16"(%c1229) : $Builtin.Int16
+  %c1231 = integer_literal $Builtin.Int16, 0
+  %d1232 = builtin "cmp_ne_Int16"(%r1230, %c1231) : $Builtin.Int1
+  cond_fail %d1232 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(65536) is 0"
+  %c1233 = integer_literal $Builtin.Int32, 1515870810
+  %r1234 = builtin "trunc_Int32_Int16"(%c1233) : $Builtin.Int16
+  %c1235 = integer_literal $Builtin.Int16, 23130
+  %d1236 = builtin "cmp_ne_Int16"(%r1234, %c1235) : $Builtin.Int1
+  cond_fail %d1236 : $Builtin.Int1, "trunc_Int32_Int16(1515870810) is 23130"
+  %c1237 = integer_literal $Builtin.Int32, 1515870810
+  %r1238 = builtin "truncOrBitCast_Int32_Int16"(%c1237) : $Builtin.Int16
+  %c1239 = integer_literal $Builtin.Int16, 23130
+  %d1240 = builtin "cmp_ne_Int16"(%r1238, %c1239) : $Builtin.Int1
+  cond_fail %d1240 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(1515870810) is 23130"
+  %c1241 = integer_literal $Builtin.Int32, 2147483647
+  %r1242 = builtin "trunc_Int32_Int16"(%c1241) : $Builtin.Int16
+  %c1243 = integer_literal $Builtin.Int16, -1
+  %d1244 = builtin "cmp_ne_Int16"(%r1242, %c1243) : $Builtin.Int1
+  cond_fail %d1244 : $Builtin.Int1, "trunc_Int32_Int16(2147483647) is -1"
+  %c1245 = integer_literal $Builtin.Int32, 2147483647
+  %r1246 = builtin "truncOrBitCast_Int32_Int16"(%c1245) : $Builtin.Int16
+  %c1247 = integer_literal $Builtin.Int16, -1
+  %d1248 = builtin "cmp_ne_Int16"(%r1246, %c1247) : $Builtin.Int1
+  cond_fail %d1248 : $Builtin.Int1, "truncOrBitCast_Int32_Int16(2147483647) is -1"
+  %c1249 = integer_literal $Builtin.Int32, -2147483648
+  %r1250 = builtin "trunc_Int32_Int8"(%c1249) : $Builtin.Int8
+  %c1251 = integer_literal $Builtin.Int8, 0
+  %d1252 = builtin "cmp_ne_Int8"(%r1250, %c1251) : $Builtin.Int1
+  cond_fail %d1252 : $Builtin.Int1, "trunc_Int32_Int8(-2147483648) is 0"
+  %c1253 = integer_literal $Builtin.Int32, -2147483648
+  %r1254 = builtin "truncOrBitCast_Int32_Int8"(%c1253) : $Builtin.Int8
+  %c1255 = integer_literal $Builtin.Int8, 0
+  %d1256 = builtin "cmp_ne_Int8"(%r1254, %c1255) : $Builtin.Int1
+  cond_fail %d1256 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(-2147483648) is 0"
+  %c1257 = integer_literal $Builtin.Int32, -1985229329
+  %r1258 = builtin "trunc_Int32_Int8"(%c1257) : $Builtin.Int8
+  %c1259 = integer_literal $Builtin.Int8, -17
+  %d1260 = builtin "cmp_ne_Int8"(%r1258, %c1259) : $Builtin.Int1
+  cond_fail %d1260 : $Builtin.Int1, "trunc_Int32_Int8(-1985229329) is -17"
+  %c1261 = integer_literal $Builtin.Int32, -1985229329
+  %r1262 = builtin "truncOrBitCast_Int32_Int8"(%c1261) : $Builtin.Int8
+  %c1263 = integer_literal $Builtin.Int8, -17
+  %d1264 = builtin "cmp_ne_Int8"(%r1262, %c1263) : $Builtin.Int1
+  cond_fail %d1264 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(-1985229329) is -17"
+  %c1265 = integer_literal $Builtin.Int32, -1
+  %r1266 = builtin "trunc_Int32_Int8"(%c1265) : $Builtin.Int8
+  %c1267 = integer_literal $Builtin.Int8, -1
+  %d1268 = builtin "cmp_ne_Int8"(%r1266, %c1267) : $Builtin.Int1
+  cond_fail %d1268 : $Builtin.Int1, "trunc_Int32_Int8(-1) is -1"
+  %c1269 = integer_literal $Builtin.Int32, -1
+  %r1270 = builtin "truncOrBitCast_Int32_Int8"(%c1269) : $Builtin.Int8
+  %c1271 = integer_literal $Builtin.Int8, -1
+  %d1272 = builtin "cmp_ne_Int8"(%r1270, %c1271) : $Builtin.Int1
+  cond_fail %d1272 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(-1) is -1"
+  %c1273 = integer_literal $Builtin.Int32, 0
+  %r1274 = builtin "trunc_Int32_Int8"(%c1273) : $Builtin.Int8
+  %c1275 = integer_literal $Builtin.Int8, 0
+  %d1276 = builtin "cmp_ne_Int8"(%r1274, %c1275) : $Builtin.Int1
+  cond_fail %d1276 : $Builtin.Int1, "trunc_Int32_Int8(0) is 0"
+  %c1277 = integer_literal $Builtin.Int32, 0
+  %r1278 = builtin "truncOrBitCast_Int32_Int8"(%c1277) : $Builtin.Int8
+  %c1279 = integer_literal $Builtin.Int8, 0
+  %d1280 = builtin "cmp_ne_Int8"(%r1278, %c1279) : $Builtin.Int1
+  cond_fail %d1280 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(0) is 0"
+  %c1281 = integer_literal $Builtin.Int32, 1
+  %r1282 = builtin "trunc_Int32_Int8"(%c1281) : $Builtin.Int8
+  %c1283 = integer_literal $Builtin.Int8, 1
+  %d1284 = builtin "cmp_ne_Int8"(%r1282, %c1283) : $Builtin.Int1
+  cond_fail %d1284 : $Builtin.Int1, "trunc_Int32_Int8(1) is 1"
+  %c1285 = integer_literal $Builtin.Int32, 1
+  %r1286 = builtin "truncOrBitCast_Int32_Int8"(%c1285) : $Builtin.Int8
+  %c1287 = integer_literal $Builtin.Int8, 1
+  %d1288 = builtin "cmp_ne_Int8"(%r1286, %c1287) : $Builtin.Int1
+  cond_fail %d1288 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(1) is 1"
+  %c1289 = integer_literal $Builtin.Int32, 65536
+  %r1290 = builtin "trunc_Int32_Int8"(%c1289) : $Builtin.Int8
+  %c1291 = integer_literal $Builtin.Int8, 0
+  %d1292 = builtin "cmp_ne_Int8"(%r1290, %c1291) : $Builtin.Int1
+  cond_fail %d1292 : $Builtin.Int1, "trunc_Int32_Int8(65536) is 0"
+  %c1293 = integer_literal $Builtin.Int32, 65536
+  %r1294 = builtin "truncOrBitCast_Int32_Int8"(%c1293) : $Builtin.Int8
+  %c1295 = integer_literal $Builtin.Int8, 0
+  %d1296 = builtin "cmp_ne_Int8"(%r1294, %c1295) : $Builtin.Int1
+  cond_fail %d1296 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(65536) is 0"
+  %c1297 = integer_literal $Builtin.Int32, 1515870810
+  %r1298 = builtin "trunc_Int32_Int8"(%c1297) : $Builtin.Int8
+  %c1299 = integer_literal $Builtin.Int8, 90
+  %d1300 = builtin "cmp_ne_Int8"(%r1298, %c1299) : $Builtin.Int1
+  cond_fail %d1300 : $Builtin.Int1, "trunc_Int32_Int8(1515870810) is 90"
+  %c1301 = integer_literal $Builtin.Int32, 1515870810
+  %r1302 = builtin "truncOrBitCast_Int32_Int8"(%c1301) : $Builtin.Int8
+  %c1303 = integer_literal $Builtin.Int8, 90
+  %d1304 = builtin "cmp_ne_Int8"(%r1302, %c1303) : $Builtin.Int1
+  cond_fail %d1304 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(1515870810) is 90"
+  %c1305 = integer_literal $Builtin.Int32, 2147483647
+  %r1306 = builtin "trunc_Int32_Int8"(%c1305) : $Builtin.Int8
+  %c1307 = integer_literal $Builtin.Int8, -1
+  %d1308 = builtin "cmp_ne_Int8"(%r1306, %c1307) : $Builtin.Int1
+  cond_fail %d1308 : $Builtin.Int1, "trunc_Int32_Int8(2147483647) is -1"
+  %c1309 = integer_literal $Builtin.Int32, 2147483647
+  %r1310 = builtin "truncOrBitCast_Int32_Int8"(%c1309) : $Builtin.Int8
+  %c1311 = integer_literal $Builtin.Int8, -1
+  %d1312 = builtin "cmp_ne_Int8"(%r1310, %c1311) : $Builtin.Int1
+  cond_fail %d1312 : $Builtin.Int1, "truncOrBitCast_Int32_Int8(2147483647) is -1"
+  %c1313 = integer_literal $Builtin.Int32, -2147483648
+  %r1314 = builtin "trunc_Int32_Int1"(%c1313) : $Builtin.Int1
+  %c1315 = integer_literal $Builtin.Int1, 0
+  %d1316 = builtin "cmp_ne_Int1"(%r1314, %c1315) : $Builtin.Int1
+  cond_fail %d1316 : $Builtin.Int1, "trunc_Int32_Int1(-2147483648) is 0"
+  %c1317 = integer_literal $Builtin.Int32, -2147483648
+  %r1318 = builtin "truncOrBitCast_Int32_Int1"(%c1317) : $Builtin.Int1
+  %c1319 = integer_literal $Builtin.Int1, 0
+  %d1320 = builtin "cmp_ne_Int1"(%r1318, %c1319) : $Builtin.Int1
+  cond_fail %d1320 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(-2147483648) is 0"
+  %c1321 = integer_literal $Builtin.Int32, -1985229329
+  %r1322 = builtin "trunc_Int32_Int1"(%c1321) : $Builtin.Int1
+  %c1323 = integer_literal $Builtin.Int1, -1
+  %d1324 = builtin "cmp_ne_Int1"(%r1322, %c1323) : $Builtin.Int1
+  cond_fail %d1324 : $Builtin.Int1, "trunc_Int32_Int1(-1985229329) is -1"
+  %c1325 = integer_literal $Builtin.Int32, -1985229329
+  %r1326 = builtin "truncOrBitCast_Int32_Int1"(%c1325) : $Builtin.Int1
+  %c1327 = integer_literal $Builtin.Int1, -1
+  %d1328 = builtin "cmp_ne_Int1"(%r1326, %c1327) : $Builtin.Int1
+  cond_fail %d1328 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(-1985229329) is -1"
+  %c1329 = integer_literal $Builtin.Int32, -1
+  %r1330 = builtin "trunc_Int32_Int1"(%c1329) : $Builtin.Int1
+  %c1331 = integer_literal $Builtin.Int1, -1
+  %d1332 = builtin "cmp_ne_Int1"(%r1330, %c1331) : $Builtin.Int1
+  cond_fail %d1332 : $Builtin.Int1, "trunc_Int32_Int1(-1) is -1"
+  %c1333 = integer_literal $Builtin.Int32, -1
+  %r1334 = builtin "truncOrBitCast_Int32_Int1"(%c1333) : $Builtin.Int1
+  %c1335 = integer_literal $Builtin.Int1, -1
+  %d1336 = builtin "cmp_ne_Int1"(%r1334, %c1335) : $Builtin.Int1
+  cond_fail %d1336 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(-1) is -1"
+  %c1337 = integer_literal $Builtin.Int32, 0
+  %r1338 = builtin "trunc_Int32_Int1"(%c1337) : $Builtin.Int1
+  %c1339 = integer_literal $Builtin.Int1, 0
+  %d1340 = builtin "cmp_ne_Int1"(%r1338, %c1339) : $Builtin.Int1
+  cond_fail %d1340 : $Builtin.Int1, "trunc_Int32_Int1(0) is 0"
+  %c1341 = integer_literal $Builtin.Int32, 0
+  %r1342 = builtin "truncOrBitCast_Int32_Int1"(%c1341) : $Builtin.Int1
+  %c1343 = integer_literal $Builtin.Int1, 0
+  %d1344 = builtin "cmp_ne_Int1"(%r1342, %c1343) : $Builtin.Int1
+  cond_fail %d1344 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(0) is 0"
+  %c1345 = integer_literal $Builtin.Int32, 1
+  %r1346 = builtin "trunc_Int32_Int1"(%c1345) : $Builtin.Int1
+  %c1347 = integer_literal $Builtin.Int1, -1
+  %d1348 = builtin "cmp_ne_Int1"(%r1346, %c1347) : $Builtin.Int1
+  cond_fail %d1348 : $Builtin.Int1, "trunc_Int32_Int1(1) is -1"
+  %c1349 = integer_literal $Builtin.Int32, 1
+  %r1350 = builtin "truncOrBitCast_Int32_Int1"(%c1349) : $Builtin.Int1
+  %c1351 = integer_literal $Builtin.Int1, -1
+  %d1352 = builtin "cmp_ne_Int1"(%r1350, %c1351) : $Builtin.Int1
+  cond_fail %d1352 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(1) is -1"
+  %c1353 = integer_literal $Builtin.Int32, 65536
+  %r1354 = builtin "trunc_Int32_Int1"(%c1353) : $Builtin.Int1
+  %c1355 = integer_literal $Builtin.Int1, 0
+  %d1356 = builtin "cmp_ne_Int1"(%r1354, %c1355) : $Builtin.Int1
+  cond_fail %d1356 : $Builtin.Int1, "trunc_Int32_Int1(65536) is 0"
+  %c1357 = integer_literal $Builtin.Int32, 65536
+  %r1358 = builtin "truncOrBitCast_Int32_Int1"(%c1357) : $Builtin.Int1
+  %c1359 = integer_literal $Builtin.Int1, 0
+  %d1360 = builtin "cmp_ne_Int1"(%r1358, %c1359) : $Builtin.Int1
+  cond_fail %d1360 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(65536) is 0"
+  %c1361 = integer_literal $Builtin.Int32, 1515870810
+  %r1362 = builtin "trunc_Int32_Int1"(%c1361) : $Builtin.Int1
+  %c1363 = integer_literal $Builtin.Int1, 0
+  %d1364 = builtin "cmp_ne_Int1"(%r1362, %c1363) : $Builtin.Int1
+  cond_fail %d1364 : $Builtin.Int1, "trunc_Int32_Int1(1515870810) is 0"
+  %c1365 = integer_literal $Builtin.Int32, 1515870810
+  %r1366 = builtin "truncOrBitCast_Int32_Int1"(%c1365) : $Builtin.Int1
+  %c1367 = integer_literal $Builtin.Int1, 0
+  %d1368 = builtin "cmp_ne_Int1"(%r1366, %c1367) : $Builtin.Int1
+  cond_fail %d1368 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(1515870810) is 0"
+  %c1369 = integer_literal $Builtin.Int32, 2147483647
+  %r1370 = builtin "trunc_Int32_Int1"(%c1369) : $Builtin.Int1
+  %c1371 = integer_literal $Builtin.Int1, -1
+  %d1372 = builtin "cmp_ne_Int1"(%r1370, %c1371) : $Builtin.Int1
+  cond_fail %d1372 : $Builtin.Int1, "trunc_Int32_Int1(2147483647) is -1"
+  %c1373 = integer_literal $Builtin.Int32, 2147483647
+  %r1374 = builtin "truncOrBitCast_Int32_Int1"(%c1373) : $Builtin.Int1
+  %c1375 = integer_literal $Builtin.Int1, -1
+  %d1376 = builtin "cmp_ne_Int1"(%r1374, %c1375) : $Builtin.Int1
+  cond_fail %d1376 : $Builtin.Int1, "truncOrBitCast_Int32_Int1(2147483647) is -1"
+  %c1377 = integer_literal $Builtin.Int16, -32768
+  %r1378 = builtin "trunc_Int16_Int8"(%c1377) : $Builtin.Int8
+  %c1379 = integer_literal $Builtin.Int8, 0
+  %d1380 = builtin "cmp_ne_Int8"(%r1378, %c1379) : $Builtin.Int1
+  cond_fail %d1380 : $Builtin.Int1, "trunc_Int16_Int8(-32768) is 0"
+  %c1381 = integer_literal $Builtin.Int16, -32768
+  %r1382 = builtin "truncOrBitCast_Int16_Int8"(%c1381) : $Builtin.Int8
+  %c1383 = integer_literal $Builtin.Int8, 0
+  %d1384 = builtin "cmp_ne_Int8"(%r1382, %c1383) : $Builtin.Int1
+  cond_fail %d1384 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(-32768) is 0"
+  %c1385 = integer_literal $Builtin.Int16, -12817
+  %r1386 = builtin "trunc_Int16_Int8"(%c1385) : $Builtin.Int8
+  %c1387 = integer_literal $Builtin.Int8, -17
+  %d1388 = builtin "cmp_ne_Int8"(%r1386, %c1387) : $Builtin.Int1
+  cond_fail %d1388 : $Builtin.Int1, "trunc_Int16_Int8(-12817) is -17"
+  %c1389 = integer_literal $Builtin.Int16, -12817
+  %r1390 = builtin "truncOrBitCast_Int16_Int8"(%c1389) : $Builtin.Int8
+  %c1391 = integer_literal $Builtin.Int8, -17
+  %d1392 = builtin "cmp_ne_Int8"(%r1390, %c1391) : $Builtin.Int1
+  cond_fail %d1392 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(-12817) is -17"
+  %c1393 = integer_literal $Builtin.Int16, -1
+  %r1394 = builtin "trunc_Int16_Int8"(%c1393) : $Builtin.Int8
+  %c1395 = integer_literal $Builtin.Int8, -1
+  %d1396 = builtin "cmp_ne_Int8"(%r1394, %c1395) : $Builtin.Int1
+  cond_fail %d1396 : $Builtin.Int1, "trunc_Int16_Int8(-1) is -1"
+  %c1397 = integer_literal $Builtin.Int16, -1
+  %r1398 = builtin "truncOrBitCast_Int16_Int8"(%c1397) : $Builtin.Int8
+  %c1399 = integer_literal $Builtin.Int8, -1
+  %d1400 = builtin "cmp_ne_Int8"(%r1398, %c1399) : $Builtin.Int1
+  cond_fail %d1400 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(-1) is -1"
+  %c1401 = integer_literal $Builtin.Int16, 0
+  %r1402 = builtin "trunc_Int16_Int8"(%c1401) : $Builtin.Int8
+  %c1403 = integer_literal $Builtin.Int8, 0
+  %d1404 = builtin "cmp_ne_Int8"(%r1402, %c1403) : $Builtin.Int1
+  cond_fail %d1404 : $Builtin.Int1, "trunc_Int16_Int8(0) is 0"
+  %c1405 = integer_literal $Builtin.Int16, 0
+  %r1406 = builtin "truncOrBitCast_Int16_Int8"(%c1405) : $Builtin.Int8
+  %c1407 = integer_literal $Builtin.Int8, 0
+  %d1408 = builtin "cmp_ne_Int8"(%r1406, %c1407) : $Builtin.Int1
+  cond_fail %d1408 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(0) is 0"
+  %c1409 = integer_literal $Builtin.Int16, 1
+  %r1410 = builtin "trunc_Int16_Int8"(%c1409) : $Builtin.Int8
+  %c1411 = integer_literal $Builtin.Int8, 1
+  %d1412 = builtin "cmp_ne_Int8"(%r1410, %c1411) : $Builtin.Int1
+  cond_fail %d1412 : $Builtin.Int1, "trunc_Int16_Int8(1) is 1"
+  %c1413 = integer_literal $Builtin.Int16, 1
+  %r1414 = builtin "truncOrBitCast_Int16_Int8"(%c1413) : $Builtin.Int8
+  %c1415 = integer_literal $Builtin.Int8, 1
+  %d1416 = builtin "cmp_ne_Int8"(%r1414, %c1415) : $Builtin.Int1
+  cond_fail %d1416 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(1) is 1"
+  %c1417 = integer_literal $Builtin.Int16, 256
+  %r1418 = builtin "trunc_Int16_Int8"(%c1417) : $Builtin.Int8
+  %c1419 = integer_literal $Builtin.Int8, 0
+  %d1420 = builtin "cmp_ne_Int8"(%r1418, %c1419) : $Builtin.Int1
+  cond_fail %d1420 : $Builtin.Int1, "trunc_Int16_Int8(256) is 0"
+  %c1421 = integer_literal $Builtin.Int16, 256
+  %r1422 = builtin "truncOrBitCast_Int16_Int8"(%c1421) : $Builtin.Int8
+  %c1423 = integer_literal $Builtin.Int8, 0
+  %d1424 = builtin "cmp_ne_Int8"(%r1422, %c1423) : $Builtin.Int1
+  cond_fail %d1424 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(256) is 0"
+  %c1425 = integer_literal $Builtin.Int16, 23130
+  %r1426 = builtin "trunc_Int16_Int8"(%c1425) : $Builtin.Int8
+  %c1427 = integer_literal $Builtin.Int8, 90
+  %d1428 = builtin "cmp_ne_Int8"(%r1426, %c1427) : $Builtin.Int1
+  cond_fail %d1428 : $Builtin.Int1, "trunc_Int16_Int8(23130) is 90"
+  %c1429 = integer_literal $Builtin.Int16, 23130
+  %r1430 = builtin "truncOrBitCast_Int16_Int8"(%c1429) : $Builtin.Int8
+  %c1431 = integer_literal $Builtin.Int8, 90
+  %d1432 = builtin "cmp_ne_Int8"(%r1430, %c1431) : $Builtin.Int1
+  cond_fail %d1432 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(23130) is 90"
+  %c1433 = integer_literal $Builtin.Int16, 32767
+  %r1434 = builtin "trunc_Int16_Int8"(%c1433) : $Builtin.Int8
+  %c1435 = integer_literal $Builtin.Int8, -1
+  %d1436 = builtin "cmp_ne_Int8"(%r1434, %c1435) : $Builtin.Int1
+  cond_fail %d1436 : $Builtin.Int1, "trunc_Int16_Int8(32767) is -1"
+  %c1437 = integer_literal $Builtin.Int16, 32767
+  %r1438 = builtin "truncOrBitCast_Int16_Int8"(%c1437) : $Builtin.Int8
+  %c1439 = integer_literal $Builtin.Int8, -1
+  %d1440 = builtin "cmp_ne_Int8"(%r1438, %c1439) : $Builtin.Int1
+  cond_fail %d1440 : $Builtin.Int1, "truncOrBitCast_Int16_Int8(32767) is -1"
+  %c1441 = integer_literal $Builtin.Int16, -32768
+  %r1442 = builtin "trunc_Int16_Int1"(%c1441) : $Builtin.Int1
+  %c1443 = integer_literal $Builtin.Int1, 0
+  %d1444 = builtin "cmp_ne_Int1"(%r1442, %c1443) : $Builtin.Int1
+  cond_fail %d1444 : $Builtin.Int1, "trunc_Int16_Int1(-32768) is 0"
+  %c1445 = integer_literal $Builtin.Int16, -32768
+  %r1446 = builtin "truncOrBitCast_Int16_Int1"(%c1445) : $Builtin.Int1
+  %c1447 = integer_literal $Builtin.Int1, 0
+  %d1448 = builtin "cmp_ne_Int1"(%r1446, %c1447) : $Builtin.Int1
+  cond_fail %d1448 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(-32768) is 0"
+  %c1449 = integer_literal $Builtin.Int16, -12817
+  %r1450 = builtin "trunc_Int16_Int1"(%c1449) : $Builtin.Int1
+  %c1451 = integer_literal $Builtin.Int1, -1
+  %d1452 = builtin "cmp_ne_Int1"(%r1450, %c1451) : $Builtin.Int1
+  cond_fail %d1452 : $Builtin.Int1, "trunc_Int16_Int1(-12817) is -1"
+  %c1453 = integer_literal $Builtin.Int16, -12817
+  %r1454 = builtin "truncOrBitCast_Int16_Int1"(%c1453) : $Builtin.Int1
+  %c1455 = integer_literal $Builtin.Int1, -1
+  %d1456 = builtin "cmp_ne_Int1"(%r1454, %c1455) : $Builtin.Int1
+  cond_fail %d1456 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(-12817) is -1"
+  %c1457 = integer_literal $Builtin.Int16, -1
+  %r1458 = builtin "trunc_Int16_Int1"(%c1457) : $Builtin.Int1
+  %c1459 = integer_literal $Builtin.Int1, -1
+  %d1460 = builtin "cmp_ne_Int1"(%r1458, %c1459) : $Builtin.Int1
+  cond_fail %d1460 : $Builtin.Int1, "trunc_Int16_Int1(-1) is -1"
+  %c1461 = integer_literal $Builtin.Int16, -1
+  %r1462 = builtin "truncOrBitCast_Int16_Int1"(%c1461) : $Builtin.Int1
+  %c1463 = integer_literal $Builtin.Int1, -1
+  %d1464 = builtin "cmp_ne_Int1"(%r1462, %c1463) : $Builtin.Int1
+  cond_fail %d1464 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(-1) is -1"
+  %c1465 = integer_literal $Builtin.Int16, 0
+  %r1466 = builtin "trunc_Int16_Int1"(%c1465) : $Builtin.Int1
+  %c1467 = integer_literal $Builtin.Int1, 0
+  %d1468 = builtin "cmp_ne_Int1"(%r1466, %c1467) : $Builtin.Int1
+  cond_fail %d1468 : $Builtin.Int1, "trunc_Int16_Int1(0) is 0"
+  %c1469 = integer_literal $Builtin.Int16, 0
+  %r1470 = builtin "truncOrBitCast_Int16_Int1"(%c1469) : $Builtin.Int1
+  %c1471 = integer_literal $Builtin.Int1, 0
+  %d1472 = builtin "cmp_ne_Int1"(%r1470, %c1471) : $Builtin.Int1
+  cond_fail %d1472 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(0) is 0"
+  %c1473 = integer_literal $Builtin.Int16, 1
+  %r1474 = builtin "trunc_Int16_Int1"(%c1473) : $Builtin.Int1
+  %c1475 = integer_literal $Builtin.Int1, -1
+  %d1476 = builtin "cmp_ne_Int1"(%r1474, %c1475) : $Builtin.Int1
+  cond_fail %d1476 : $Builtin.Int1, "trunc_Int16_Int1(1) is -1"
+  %c1477 = integer_literal $Builtin.Int16, 1
+  %r1478 = builtin "truncOrBitCast_Int16_Int1"(%c1477) : $Builtin.Int1
+  %c1479 = integer_literal $Builtin.Int1, -1
+  %d1480 = builtin "cmp_ne_Int1"(%r1478, %c1479) : $Builtin.Int1
+  cond_fail %d1480 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(1) is -1"
+  %c1481 = integer_literal $Builtin.Int16, 256
+  %r1482 = builtin "trunc_Int16_Int1"(%c1481) : $Builtin.Int1
+  %c1483 = integer_literal $Builtin.Int1, 0
+  %d1484 = builtin "cmp_ne_Int1"(%r1482, %c1483) : $Builtin.Int1
+  cond_fail %d1484 : $Builtin.Int1, "trunc_Int16_Int1(256) is 0"
+  %c1485 = integer_literal $Builtin.Int16, 256
+  %r1486 = builtin "truncOrBitCast_Int16_Int1"(%c1485) : $Builtin.Int1
+  %c1487 = integer_literal $Builtin.Int1, 0
+  %d1488 = builtin "cmp_ne_Int1"(%r1486, %c1487) : $Builtin.Int1
+  cond_fail %d1488 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(256) is 0"
+  %c1489 = integer_literal $Builtin.Int16, 23130
+  %r1490 = builtin "trunc_Int16_Int1"(%c1489) : $Builtin.Int1
+  %c1491 = integer_literal $Builtin.Int1, 0
+  %d1492 = builtin "cmp_ne_Int1"(%r1490, %c1491) : $Builtin.Int1
+  cond_fail %d1492 : $Builtin.Int1, "trunc_Int16_Int1(23130) is 0"
+  %c1493 = integer_literal $Builtin.Int16, 23130
+  %r1494 = builtin "truncOrBitCast_Int16_Int1"(%c1493) : $Builtin.Int1
+  %c1495 = integer_literal $Builtin.Int1, 0
+  %d1496 = builtin "cmp_ne_Int1"(%r1494, %c1495) : $Builtin.Int1
+  cond_fail %d1496 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(23130) is 0"
+  %c1497 = integer_literal $Builtin.Int16, 32767
+  %r1498 = builtin "trunc_Int16_Int1"(%c1497) : $Builtin.Int1
+  %c1499 = integer_literal $Builtin.Int1, -1
+  %d1500 = builtin "cmp_ne_Int1"(%r1498, %c1499) : $Builtin.Int1
+  cond_fail %d1500 : $Builtin.Int1, "trunc_Int16_Int1(32767) is -1"
+  %c1501 = integer_literal $Builtin.Int16, 32767
+  %r1502 = builtin "truncOrBitCast_Int16_Int1"(%c1501) : $Builtin.Int1
+  %c1503 = integer_literal $Builtin.Int1, -1
+  %d1504 = builtin "cmp_ne_Int1"(%r1502, %c1503) : $Builtin.Int1
+  cond_fail %d1504 : $Builtin.Int1, "truncOrBitCast_Int16_Int1(32767) is -1"
+  %c1505 = integer_literal $Builtin.Int8, -128
+  %r1506 = builtin "trunc_Int8_Int1"(%c1505) : $Builtin.Int1
+  %c1507 = integer_literal $Builtin.Int1, 0
+  %d1508 = builtin "cmp_ne_Int1"(%r1506, %c1507) : $Builtin.Int1
+  cond_fail %d1508 : $Builtin.Int1, "trunc_Int8_Int1(-128) is 0"
+  %c1509 = integer_literal $Builtin.Int8, -128
+  %r1510 = builtin "truncOrBitCast_Int8_Int1"(%c1509) : $Builtin.Int1
+  %c1511 = integer_literal $Builtin.Int1, 0
+  %d1512 = builtin "cmp_ne_Int1"(%r1510, %c1511) : $Builtin.Int1
+  cond_fail %d1512 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(-128) is 0"
+  %c1513 = integer_literal $Builtin.Int8, -17
+  %r1514 = builtin "trunc_Int8_Int1"(%c1513) : $Builtin.Int1
+  %c1515 = integer_literal $Builtin.Int1, -1
+  %d1516 = builtin "cmp_ne_Int1"(%r1514, %c1515) : $Builtin.Int1
+  cond_fail %d1516 : $Builtin.Int1, "trunc_Int8_Int1(-17) is -1"
+  %c1517 = integer_literal $Builtin.Int8, -17
+  %r1518 = builtin "truncOrBitCast_Int8_Int1"(%c1517) : $Builtin.Int1
+  %c1519 = integer_literal $Builtin.Int1, -1
+  %d1520 = builtin "cmp_ne_Int1"(%r1518, %c1519) : $Builtin.Int1
+  cond_fail %d1520 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(-17) is -1"
+  %c1521 = integer_literal $Builtin.Int8, -1
+  %r1522 = builtin "trunc_Int8_Int1"(%c1521) : $Builtin.Int1
+  %c1523 = integer_literal $Builtin.Int1, -1
+  %d1524 = builtin "cmp_ne_Int1"(%r1522, %c1523) : $Builtin.Int1
+  cond_fail %d1524 : $Builtin.Int1, "trunc_Int8_Int1(-1) is -1"
+  %c1525 = integer_literal $Builtin.Int8, -1
+  %r1526 = builtin "truncOrBitCast_Int8_Int1"(%c1525) : $Builtin.Int1
+  %c1527 = integer_literal $Builtin.Int1, -1
+  %d1528 = builtin "cmp_ne_Int1"(%r1526, %c1527) : $Builtin.Int1
+  cond_fail %d1528 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(-1) is -1"
+  %c1529 = integer_literal $Builtin.Int8, 0
+  %r1530 = builtin "trunc_Int8_Int1"(%c1529) : $Builtin.Int1
+  %c1531 = integer_literal $Builtin.Int1, 0
+  %d1532 = builtin "cmp_ne_Int1"(%r1530, %c1531) : $Builtin.Int1
+  cond_fail %d1532 : $Builtin.Int1, "trunc_Int8_Int1(0) is 0"
+  %c1533 = integer_literal $Builtin.Int8, 0
+  %r1534 = builtin "truncOrBitCast_Int8_Int1"(%c1533) : $Builtin.Int1
+  %c1535 = integer_literal $Builtin.Int1, 0
+  %d1536 = builtin "cmp_ne_Int1"(%r1534, %c1535) : $Builtin.Int1
+  cond_fail %d1536 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(0) is 0"
+  %c1537 = integer_literal $Builtin.Int8, 1
+  %r1538 = builtin "trunc_Int8_Int1"(%c1537) : $Builtin.Int1
+  %c1539 = integer_literal $Builtin.Int1, -1
+  %d1540 = builtin "cmp_ne_Int1"(%r1538, %c1539) : $Builtin.Int1
+  cond_fail %d1540 : $Builtin.Int1, "trunc_Int8_Int1(1) is -1"
+  %c1541 = integer_literal $Builtin.Int8, 1
+  %r1542 = builtin "truncOrBitCast_Int8_Int1"(%c1541) : $Builtin.Int1
+  %c1543 = integer_literal $Builtin.Int1, -1
+  %d1544 = builtin "cmp_ne_Int1"(%r1542, %c1543) : $Builtin.Int1
+  cond_fail %d1544 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(1) is -1"
+  %c1545 = integer_literal $Builtin.Int8, 16
+  %r1546 = builtin "trunc_Int8_Int1"(%c1545) : $Builtin.Int1
+  %c1547 = integer_literal $Builtin.Int1, 0
+  %d1548 = builtin "cmp_ne_Int1"(%r1546, %c1547) : $Builtin.Int1
+  cond_fail %d1548 : $Builtin.Int1, "trunc_Int8_Int1(16) is 0"
+  %c1549 = integer_literal $Builtin.Int8, 16
+  %r1550 = builtin "truncOrBitCast_Int8_Int1"(%c1549) : $Builtin.Int1
+  %c1551 = integer_literal $Builtin.Int1, 0
+  %d1552 = builtin "cmp_ne_Int1"(%r1550, %c1551) : $Builtin.Int1
+  cond_fail %d1552 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(16) is 0"
+  %c1553 = integer_literal $Builtin.Int8, 90
+  %r1554 = builtin "trunc_Int8_Int1"(%c1553) : $Builtin.Int1
+  %c1555 = integer_literal $Builtin.Int1, 0
+  %d1556 = builtin "cmp_ne_Int1"(%r1554, %c1555) : $Builtin.Int1
+  cond_fail %d1556 : $Builtin.Int1, "trunc_Int8_Int1(90) is 0"
+  %c1557 = integer_literal $Builtin.Int8, 90
+  %r1558 = builtin "truncOrBitCast_Int8_Int1"(%c1557) : $Builtin.Int1
+  %c1559 = integer_literal $Builtin.Int1, 0
+  %d1560 = builtin "cmp_ne_Int1"(%r1558, %c1559) : $Builtin.Int1
+  cond_fail %d1560 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(90) is 0"
+  %c1561 = integer_literal $Builtin.Int8, 127
+  %r1562 = builtin "trunc_Int8_Int1"(%c1561) : $Builtin.Int1
+  %c1563 = integer_literal $Builtin.Int1, -1
+  %d1564 = builtin "cmp_ne_Int1"(%r1562, %c1563) : $Builtin.Int1
+  cond_fail %d1564 : $Builtin.Int1, "trunc_Int8_Int1(127) is -1"
+  %c1565 = integer_literal $Builtin.Int8, 127
+  %r1566 = builtin "truncOrBitCast_Int8_Int1"(%c1565) : $Builtin.Int1
+  %c1567 = integer_literal $Builtin.Int1, -1
+  %d1568 = builtin "cmp_ne_Int1"(%r1566, %c1567) : $Builtin.Int1
+  cond_fail %d1568 : $Builtin.Int1, "truncOrBitCast_Int8_Int1(127) is -1"
+  %c1569 = integer_literal $Builtin.Int8, -128
+  %r1570 = builtin "sextOrBitCast_Int8_Int8"(%c1569) : $Builtin.Int8
+  %c1571 = integer_literal $Builtin.Int8, -128
+  %d1572 = builtin "cmp_ne_Int8"(%r1570, %c1571) : $Builtin.Int1
+  cond_fail %d1572 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(-128) is the same value"
+  %c1573 = integer_literal $Builtin.Int8, -128
+  %r1574 = builtin "zextOrBitCast_Int8_Int8"(%c1573) : $Builtin.Int8
+  %c1575 = integer_literal $Builtin.Int8, -128
+  %d1576 = builtin "cmp_ne_Int8"(%r1574, %c1575) : $Builtin.Int1
+  cond_fail %d1576 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(-128) is the same value"
+  %c1577 = integer_literal $Builtin.Int8, -128
+  %r1578 = builtin "truncOrBitCast_Int8_Int8"(%c1577) : $Builtin.Int8
+  %c1579 = integer_literal $Builtin.Int8, -128
+  %d1580 = builtin "cmp_ne_Int8"(%r1578, %c1579) : $Builtin.Int1
+  cond_fail %d1580 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(-128) is the same value"
+  %c1581 = integer_literal $Builtin.Int8, -17
+  %r1582 = builtin "sextOrBitCast_Int8_Int8"(%c1581) : $Builtin.Int8
+  %c1583 = integer_literal $Builtin.Int8, -17
+  %d1584 = builtin "cmp_ne_Int8"(%r1582, %c1583) : $Builtin.Int1
+  cond_fail %d1584 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(-17) is the same value"
+  %c1585 = integer_literal $Builtin.Int8, -17
+  %r1586 = builtin "zextOrBitCast_Int8_Int8"(%c1585) : $Builtin.Int8
+  %c1587 = integer_literal $Builtin.Int8, -17
+  %d1588 = builtin "cmp_ne_Int8"(%r1586, %c1587) : $Builtin.Int1
+  cond_fail %d1588 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(-17) is the same value"
+  %c1589 = integer_literal $Builtin.Int8, -17
+  %r1590 = builtin "truncOrBitCast_Int8_Int8"(%c1589) : $Builtin.Int8
+  %c1591 = integer_literal $Builtin.Int8, -17
+  %d1592 = builtin "cmp_ne_Int8"(%r1590, %c1591) : $Builtin.Int1
+  cond_fail %d1592 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(-17) is the same value"
+  %c1593 = integer_literal $Builtin.Int8, -1
+  %r1594 = builtin "sextOrBitCast_Int8_Int8"(%c1593) : $Builtin.Int8
+  %c1595 = integer_literal $Builtin.Int8, -1
+  %d1596 = builtin "cmp_ne_Int8"(%r1594, %c1595) : $Builtin.Int1
+  cond_fail %d1596 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(-1) is the same value"
+  %c1597 = integer_literal $Builtin.Int8, -1
+  %r1598 = builtin "zextOrBitCast_Int8_Int8"(%c1597) : $Builtin.Int8
+  %c1599 = integer_literal $Builtin.Int8, -1
+  %d1600 = builtin "cmp_ne_Int8"(%r1598, %c1599) : $Builtin.Int1
+  cond_fail %d1600 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(-1) is the same value"
+  %c1601 = integer_literal $Builtin.Int8, -1
+  %r1602 = builtin "truncOrBitCast_Int8_Int8"(%c1601) : $Builtin.Int8
+  %c1603 = integer_literal $Builtin.Int8, -1
+  %d1604 = builtin "cmp_ne_Int8"(%r1602, %c1603) : $Builtin.Int1
+  cond_fail %d1604 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(-1) is the same value"
+  %c1605 = integer_literal $Builtin.Int8, 0
+  %r1606 = builtin "sextOrBitCast_Int8_Int8"(%c1605) : $Builtin.Int8
+  %c1607 = integer_literal $Builtin.Int8, 0
+  %d1608 = builtin "cmp_ne_Int8"(%r1606, %c1607) : $Builtin.Int1
+  cond_fail %d1608 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(0) is the same value"
+  %c1609 = integer_literal $Builtin.Int8, 0
+  %r1610 = builtin "zextOrBitCast_Int8_Int8"(%c1609) : $Builtin.Int8
+  %c1611 = integer_literal $Builtin.Int8, 0
+  %d1612 = builtin "cmp_ne_Int8"(%r1610, %c1611) : $Builtin.Int1
+  cond_fail %d1612 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(0) is the same value"
+  %c1613 = integer_literal $Builtin.Int8, 0
+  %r1614 = builtin "truncOrBitCast_Int8_Int8"(%c1613) : $Builtin.Int8
+  %c1615 = integer_literal $Builtin.Int8, 0
+  %d1616 = builtin "cmp_ne_Int8"(%r1614, %c1615) : $Builtin.Int1
+  cond_fail %d1616 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(0) is the same value"
+  %c1617 = integer_literal $Builtin.Int8, 1
+  %r1618 = builtin "sextOrBitCast_Int8_Int8"(%c1617) : $Builtin.Int8
+  %c1619 = integer_literal $Builtin.Int8, 1
+  %d1620 = builtin "cmp_ne_Int8"(%r1618, %c1619) : $Builtin.Int1
+  cond_fail %d1620 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(1) is the same value"
+  %c1621 = integer_literal $Builtin.Int8, 1
+  %r1622 = builtin "zextOrBitCast_Int8_Int8"(%c1621) : $Builtin.Int8
+  %c1623 = integer_literal $Builtin.Int8, 1
+  %d1624 = builtin "cmp_ne_Int8"(%r1622, %c1623) : $Builtin.Int1
+  cond_fail %d1624 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(1) is the same value"
+  %c1625 = integer_literal $Builtin.Int8, 1
+  %r1626 = builtin "truncOrBitCast_Int8_Int8"(%c1625) : $Builtin.Int8
+  %c1627 = integer_literal $Builtin.Int8, 1
+  %d1628 = builtin "cmp_ne_Int8"(%r1626, %c1627) : $Builtin.Int1
+  cond_fail %d1628 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(1) is the same value"
+  %c1629 = integer_literal $Builtin.Int8, 16
+  %r1630 = builtin "sextOrBitCast_Int8_Int8"(%c1629) : $Builtin.Int8
+  %c1631 = integer_literal $Builtin.Int8, 16
+  %d1632 = builtin "cmp_ne_Int8"(%r1630, %c1631) : $Builtin.Int1
+  cond_fail %d1632 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(16) is the same value"
+  %c1633 = integer_literal $Builtin.Int8, 16
+  %r1634 = builtin "zextOrBitCast_Int8_Int8"(%c1633) : $Builtin.Int8
+  %c1635 = integer_literal $Builtin.Int8, 16
+  %d1636 = builtin "cmp_ne_Int8"(%r1634, %c1635) : $Builtin.Int1
+  cond_fail %d1636 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(16) is the same value"
+  %c1637 = integer_literal $Builtin.Int8, 16
+  %r1638 = builtin "truncOrBitCast_Int8_Int8"(%c1637) : $Builtin.Int8
+  %c1639 = integer_literal $Builtin.Int8, 16
+  %d1640 = builtin "cmp_ne_Int8"(%r1638, %c1639) : $Builtin.Int1
+  cond_fail %d1640 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(16) is the same value"
+  %c1641 = integer_literal $Builtin.Int8, 90
+  %r1642 = builtin "sextOrBitCast_Int8_Int8"(%c1641) : $Builtin.Int8
+  %c1643 = integer_literal $Builtin.Int8, 90
+  %d1644 = builtin "cmp_ne_Int8"(%r1642, %c1643) : $Builtin.Int1
+  cond_fail %d1644 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(90) is the same value"
+  %c1645 = integer_literal $Builtin.Int8, 90
+  %r1646 = builtin "zextOrBitCast_Int8_Int8"(%c1645) : $Builtin.Int8
+  %c1647 = integer_literal $Builtin.Int8, 90
+  %d1648 = builtin "cmp_ne_Int8"(%r1646, %c1647) : $Builtin.Int1
+  cond_fail %d1648 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(90) is the same value"
+  %c1649 = integer_literal $Builtin.Int8, 90
+  %r1650 = builtin "truncOrBitCast_Int8_Int8"(%c1649) : $Builtin.Int8
+  %c1651 = integer_literal $Builtin.Int8, 90
+  %d1652 = builtin "cmp_ne_Int8"(%r1650, %c1651) : $Builtin.Int1
+  cond_fail %d1652 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(90) is the same value"
+  %c1653 = integer_literal $Builtin.Int8, 127
+  %r1654 = builtin "sextOrBitCast_Int8_Int8"(%c1653) : $Builtin.Int8
+  %c1655 = integer_literal $Builtin.Int8, 127
+  %d1656 = builtin "cmp_ne_Int8"(%r1654, %c1655) : $Builtin.Int1
+  cond_fail %d1656 : $Builtin.Int1, "sextOrBitCast_Int8_Int8(127) is the same value"
+  %c1657 = integer_literal $Builtin.Int8, 127
+  %r1658 = builtin "zextOrBitCast_Int8_Int8"(%c1657) : $Builtin.Int8
+  %c1659 = integer_literal $Builtin.Int8, 127
+  %d1660 = builtin "cmp_ne_Int8"(%r1658, %c1659) : $Builtin.Int1
+  cond_fail %d1660 : $Builtin.Int1, "zextOrBitCast_Int8_Int8(127) is the same value"
+  %c1661 = integer_literal $Builtin.Int8, 127
+  %r1662 = builtin "truncOrBitCast_Int8_Int8"(%c1661) : $Builtin.Int8
+  %c1663 = integer_literal $Builtin.Int8, 127
+  %d1664 = builtin "cmp_ne_Int8"(%r1662, %c1663) : $Builtin.Int1
+  cond_fail %d1664 : $Builtin.Int1, "truncOrBitCast_Int8_Int8(127) is the same value"
+  %c1665 = integer_literal $Builtin.Int16, -32768
+  %r1666 = builtin "sextOrBitCast_Int16_Int16"(%c1665) : $Builtin.Int16
+  %c1667 = integer_literal $Builtin.Int16, -32768
+  %d1668 = builtin "cmp_ne_Int16"(%r1666, %c1667) : $Builtin.Int1
+  cond_fail %d1668 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(-32768) is the same value"
+  %c1669 = integer_literal $Builtin.Int16, -32768
+  %r1670 = builtin "zextOrBitCast_Int16_Int16"(%c1669) : $Builtin.Int16
+  %c1671 = integer_literal $Builtin.Int16, -32768
+  %d1672 = builtin "cmp_ne_Int16"(%r1670, %c1671) : $Builtin.Int1
+  cond_fail %d1672 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(-32768) is the same value"
+  %c1673 = integer_literal $Builtin.Int16, -32768
+  %r1674 = builtin "truncOrBitCast_Int16_Int16"(%c1673) : $Builtin.Int16
+  %c1675 = integer_literal $Builtin.Int16, -32768
+  %d1676 = builtin "cmp_ne_Int16"(%r1674, %c1675) : $Builtin.Int1
+  cond_fail %d1676 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(-32768) is the same value"
+  %c1677 = integer_literal $Builtin.Int16, -12817
+  %r1678 = builtin "sextOrBitCast_Int16_Int16"(%c1677) : $Builtin.Int16
+  %c1679 = integer_literal $Builtin.Int16, -12817
+  %d1680 = builtin "cmp_ne_Int16"(%r1678, %c1679) : $Builtin.Int1
+  cond_fail %d1680 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(-12817) is the same value"
+  %c1681 = integer_literal $Builtin.Int16, -12817
+  %r1682 = builtin "zextOrBitCast_Int16_Int16"(%c1681) : $Builtin.Int16
+  %c1683 = integer_literal $Builtin.Int16, -12817
+  %d1684 = builtin "cmp_ne_Int16"(%r1682, %c1683) : $Builtin.Int1
+  cond_fail %d1684 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(-12817) is the same value"
+  %c1685 = integer_literal $Builtin.Int16, -12817
+  %r1686 = builtin "truncOrBitCast_Int16_Int16"(%c1685) : $Builtin.Int16
+  %c1687 = integer_literal $Builtin.Int16, -12817
+  %d1688 = builtin "cmp_ne_Int16"(%r1686, %c1687) : $Builtin.Int1
+  cond_fail %d1688 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(-12817) is the same value"
+  %c1689 = integer_literal $Builtin.Int16, -1
+  %r1690 = builtin "sextOrBitCast_Int16_Int16"(%c1689) : $Builtin.Int16
+  %c1691 = integer_literal $Builtin.Int16, -1
+  %d1692 = builtin "cmp_ne_Int16"(%r1690, %c1691) : $Builtin.Int1
+  cond_fail %d1692 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(-1) is the same value"
+  %c1693 = integer_literal $Builtin.Int16, -1
+  %r1694 = builtin "zextOrBitCast_Int16_Int16"(%c1693) : $Builtin.Int16
+  %c1695 = integer_literal $Builtin.Int16, -1
+  %d1696 = builtin "cmp_ne_Int16"(%r1694, %c1695) : $Builtin.Int1
+  cond_fail %d1696 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(-1) is the same value"
+  %c1697 = integer_literal $Builtin.Int16, -1
+  %r1698 = builtin "truncOrBitCast_Int16_Int16"(%c1697) : $Builtin.Int16
+  %c1699 = integer_literal $Builtin.Int16, -1
+  %d1700 = builtin "cmp_ne_Int16"(%r1698, %c1699) : $Builtin.Int1
+  cond_fail %d1700 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(-1) is the same value"
+  %c1701 = integer_literal $Builtin.Int16, 0
+  %r1702 = builtin "sextOrBitCast_Int16_Int16"(%c1701) : $Builtin.Int16
+  %c1703 = integer_literal $Builtin.Int16, 0
+  %d1704 = builtin "cmp_ne_Int16"(%r1702, %c1703) : $Builtin.Int1
+  cond_fail %d1704 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(0) is the same value"
+  %c1705 = integer_literal $Builtin.Int16, 0
+  %r1706 = builtin "zextOrBitCast_Int16_Int16"(%c1705) : $Builtin.Int16
+  %c1707 = integer_literal $Builtin.Int16, 0
+  %d1708 = builtin "cmp_ne_Int16"(%r1706, %c1707) : $Builtin.Int1
+  cond_fail %d1708 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(0) is the same value"
+  %c1709 = integer_literal $Builtin.Int16, 0
+  %r1710 = builtin "truncOrBitCast_Int16_Int16"(%c1709) : $Builtin.Int16
+  %c1711 = integer_literal $Builtin.Int16, 0
+  %d1712 = builtin "cmp_ne_Int16"(%r1710, %c1711) : $Builtin.Int1
+  cond_fail %d1712 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(0) is the same value"
+  %c1713 = integer_literal $Builtin.Int16, 1
+  %r1714 = builtin "sextOrBitCast_Int16_Int16"(%c1713) : $Builtin.Int16
+  %c1715 = integer_literal $Builtin.Int16, 1
+  %d1716 = builtin "cmp_ne_Int16"(%r1714, %c1715) : $Builtin.Int1
+  cond_fail %d1716 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(1) is the same value"
+  %c1717 = integer_literal $Builtin.Int16, 1
+  %r1718 = builtin "zextOrBitCast_Int16_Int16"(%c1717) : $Builtin.Int16
+  %c1719 = integer_literal $Builtin.Int16, 1
+  %d1720 = builtin "cmp_ne_Int16"(%r1718, %c1719) : $Builtin.Int1
+  cond_fail %d1720 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(1) is the same value"
+  %c1721 = integer_literal $Builtin.Int16, 1
+  %r1722 = builtin "truncOrBitCast_Int16_Int16"(%c1721) : $Builtin.Int16
+  %c1723 = integer_literal $Builtin.Int16, 1
+  %d1724 = builtin "cmp_ne_Int16"(%r1722, %c1723) : $Builtin.Int1
+  cond_fail %d1724 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(1) is the same value"
+  %c1725 = integer_literal $Builtin.Int16, 256
+  %r1726 = builtin "sextOrBitCast_Int16_Int16"(%c1725) : $Builtin.Int16
+  %c1727 = integer_literal $Builtin.Int16, 256
+  %d1728 = builtin "cmp_ne_Int16"(%r1726, %c1727) : $Builtin.Int1
+  cond_fail %d1728 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(256) is the same value"
+  %c1729 = integer_literal $Builtin.Int16, 256
+  %r1730 = builtin "zextOrBitCast_Int16_Int16"(%c1729) : $Builtin.Int16
+  %c1731 = integer_literal $Builtin.Int16, 256
+  %d1732 = builtin "cmp_ne_Int16"(%r1730, %c1731) : $Builtin.Int1
+  cond_fail %d1732 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(256) is the same value"
+  %c1733 = integer_literal $Builtin.Int16, 256
+  %r1734 = builtin "truncOrBitCast_Int16_Int16"(%c1733) : $Builtin.Int16
+  %c1735 = integer_literal $Builtin.Int16, 256
+  %d1736 = builtin "cmp_ne_Int16"(%r1734, %c1735) : $Builtin.Int1
+  cond_fail %d1736 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(256) is the same value"
+  %c1737 = integer_literal $Builtin.Int16, 23130
+  %r1738 = builtin "sextOrBitCast_Int16_Int16"(%c1737) : $Builtin.Int16
+  %c1739 = integer_literal $Builtin.Int16, 23130
+  %d1740 = builtin "cmp_ne_Int16"(%r1738, %c1739) : $Builtin.Int1
+  cond_fail %d1740 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(23130) is the same value"
+  %c1741 = integer_literal $Builtin.Int16, 23130
+  %r1742 = builtin "zextOrBitCast_Int16_Int16"(%c1741) : $Builtin.Int16
+  %c1743 = integer_literal $Builtin.Int16, 23130
+  %d1744 = builtin "cmp_ne_Int16"(%r1742, %c1743) : $Builtin.Int1
+  cond_fail %d1744 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(23130) is the same value"
+  %c1745 = integer_literal $Builtin.Int16, 23130
+  %r1746 = builtin "truncOrBitCast_Int16_Int16"(%c1745) : $Builtin.Int16
+  %c1747 = integer_literal $Builtin.Int16, 23130
+  %d1748 = builtin "cmp_ne_Int16"(%r1746, %c1747) : $Builtin.Int1
+  cond_fail %d1748 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(23130) is the same value"
+  %c1749 = integer_literal $Builtin.Int16, 32767
+  %r1750 = builtin "sextOrBitCast_Int16_Int16"(%c1749) : $Builtin.Int16
+  %c1751 = integer_literal $Builtin.Int16, 32767
+  %d1752 = builtin "cmp_ne_Int16"(%r1750, %c1751) : $Builtin.Int1
+  cond_fail %d1752 : $Builtin.Int1, "sextOrBitCast_Int16_Int16(32767) is the same value"
+  %c1753 = integer_literal $Builtin.Int16, 32767
+  %r1754 = builtin "zextOrBitCast_Int16_Int16"(%c1753) : $Builtin.Int16
+  %c1755 = integer_literal $Builtin.Int16, 32767
+  %d1756 = builtin "cmp_ne_Int16"(%r1754, %c1755) : $Builtin.Int1
+  cond_fail %d1756 : $Builtin.Int1, "zextOrBitCast_Int16_Int16(32767) is the same value"
+  %c1757 = integer_literal $Builtin.Int16, 32767
+  %r1758 = builtin "truncOrBitCast_Int16_Int16"(%c1757) : $Builtin.Int16
+  %c1759 = integer_literal $Builtin.Int16, 32767
+  %d1760 = builtin "cmp_ne_Int16"(%r1758, %c1759) : $Builtin.Int1
+  cond_fail %d1760 : $Builtin.Int1, "truncOrBitCast_Int16_Int16(32767) is the same value"
+  %c1761 = integer_literal $Builtin.Int32, -2147483648
+  %r1762 = builtin "sextOrBitCast_Int32_Int32"(%c1761) : $Builtin.Int32
+  %c1763 = integer_literal $Builtin.Int32, -2147483648
+  %d1764 = builtin "cmp_ne_Int32"(%r1762, %c1763) : $Builtin.Int1
+  cond_fail %d1764 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(-2147483648) is the same value"
+  %c1765 = integer_literal $Builtin.Int32, -2147483648
+  %r1766 = builtin "zextOrBitCast_Int32_Int32"(%c1765) : $Builtin.Int32
+  %c1767 = integer_literal $Builtin.Int32, -2147483648
+  %d1768 = builtin "cmp_ne_Int32"(%r1766, %c1767) : $Builtin.Int1
+  cond_fail %d1768 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(-2147483648) is the same value"
+  %c1769 = integer_literal $Builtin.Int32, -2147483648
+  %r1770 = builtin "truncOrBitCast_Int32_Int32"(%c1769) : $Builtin.Int32
+  %c1771 = integer_literal $Builtin.Int32, -2147483648
+  %d1772 = builtin "cmp_ne_Int32"(%r1770, %c1771) : $Builtin.Int1
+  cond_fail %d1772 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(-2147483648) is the same value"
+  %c1773 = integer_literal $Builtin.Int32, -1985229329
+  %r1774 = builtin "sextOrBitCast_Int32_Int32"(%c1773) : $Builtin.Int32
+  %c1775 = integer_literal $Builtin.Int32, -1985229329
+  %d1776 = builtin "cmp_ne_Int32"(%r1774, %c1775) : $Builtin.Int1
+  cond_fail %d1776 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(-1985229329) is the same value"
+  %c1777 = integer_literal $Builtin.Int32, -1985229329
+  %r1778 = builtin "zextOrBitCast_Int32_Int32"(%c1777) : $Builtin.Int32
+  %c1779 = integer_literal $Builtin.Int32, -1985229329
+  %d1780 = builtin "cmp_ne_Int32"(%r1778, %c1779) : $Builtin.Int1
+  cond_fail %d1780 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(-1985229329) is the same value"
+  %c1781 = integer_literal $Builtin.Int32, -1985229329
+  %r1782 = builtin "truncOrBitCast_Int32_Int32"(%c1781) : $Builtin.Int32
+  %c1783 = integer_literal $Builtin.Int32, -1985229329
+  %d1784 = builtin "cmp_ne_Int32"(%r1782, %c1783) : $Builtin.Int1
+  cond_fail %d1784 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(-1985229329) is the same value"
+  %c1785 = integer_literal $Builtin.Int32, -1
+  %r1786 = builtin "sextOrBitCast_Int32_Int32"(%c1785) : $Builtin.Int32
+  %c1787 = integer_literal $Builtin.Int32, -1
+  %d1788 = builtin "cmp_ne_Int32"(%r1786, %c1787) : $Builtin.Int1
+  cond_fail %d1788 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(-1) is the same value"
+  %c1789 = integer_literal $Builtin.Int32, -1
+  %r1790 = builtin "zextOrBitCast_Int32_Int32"(%c1789) : $Builtin.Int32
+  %c1791 = integer_literal $Builtin.Int32, -1
+  %d1792 = builtin "cmp_ne_Int32"(%r1790, %c1791) : $Builtin.Int1
+  cond_fail %d1792 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(-1) is the same value"
+  %c1793 = integer_literal $Builtin.Int32, -1
+  %r1794 = builtin "truncOrBitCast_Int32_Int32"(%c1793) : $Builtin.Int32
+  %c1795 = integer_literal $Builtin.Int32, -1
+  %d1796 = builtin "cmp_ne_Int32"(%r1794, %c1795) : $Builtin.Int1
+  cond_fail %d1796 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(-1) is the same value"
+  %c1797 = integer_literal $Builtin.Int32, 0
+  %r1798 = builtin "sextOrBitCast_Int32_Int32"(%c1797) : $Builtin.Int32
+  %c1799 = integer_literal $Builtin.Int32, 0
+  %d1800 = builtin "cmp_ne_Int32"(%r1798, %c1799) : $Builtin.Int1
+  cond_fail %d1800 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(0) is the same value"
+  %c1801 = integer_literal $Builtin.Int32, 0
+  %r1802 = builtin "zextOrBitCast_Int32_Int32"(%c1801) : $Builtin.Int32
+  %c1803 = integer_literal $Builtin.Int32, 0
+  %d1804 = builtin "cmp_ne_Int32"(%r1802, %c1803) : $Builtin.Int1
+  cond_fail %d1804 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(0) is the same value"
+  %c1805 = integer_literal $Builtin.Int32, 0
+  %r1806 = builtin "truncOrBitCast_Int32_Int32"(%c1805) : $Builtin.Int32
+  %c1807 = integer_literal $Builtin.Int32, 0
+  %d1808 = builtin "cmp_ne_Int32"(%r1806, %c1807) : $Builtin.Int1
+  cond_fail %d1808 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(0) is the same value"
+  %c1809 = integer_literal $Builtin.Int32, 1
+  %r1810 = builtin "sextOrBitCast_Int32_Int32"(%c1809) : $Builtin.Int32
+  %c1811 = integer_literal $Builtin.Int32, 1
+  %d1812 = builtin "cmp_ne_Int32"(%r1810, %c1811) : $Builtin.Int1
+  cond_fail %d1812 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(1) is the same value"
+  %c1813 = integer_literal $Builtin.Int32, 1
+  %r1814 = builtin "zextOrBitCast_Int32_Int32"(%c1813) : $Builtin.Int32
+  %c1815 = integer_literal $Builtin.Int32, 1
+  %d1816 = builtin "cmp_ne_Int32"(%r1814, %c1815) : $Builtin.Int1
+  cond_fail %d1816 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(1) is the same value"
+  %c1817 = integer_literal $Builtin.Int32, 1
+  %r1818 = builtin "truncOrBitCast_Int32_Int32"(%c1817) : $Builtin.Int32
+  %c1819 = integer_literal $Builtin.Int32, 1
+  %d1820 = builtin "cmp_ne_Int32"(%r1818, %c1819) : $Builtin.Int1
+  cond_fail %d1820 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(1) is the same value"
+  %c1821 = integer_literal $Builtin.Int32, 65536
+  %r1822 = builtin "sextOrBitCast_Int32_Int32"(%c1821) : $Builtin.Int32
+  %c1823 = integer_literal $Builtin.Int32, 65536
+  %d1824 = builtin "cmp_ne_Int32"(%r1822, %c1823) : $Builtin.Int1
+  cond_fail %d1824 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(65536) is the same value"
+  %c1825 = integer_literal $Builtin.Int32, 65536
+  %r1826 = builtin "zextOrBitCast_Int32_Int32"(%c1825) : $Builtin.Int32
+  %c1827 = integer_literal $Builtin.Int32, 65536
+  %d1828 = builtin "cmp_ne_Int32"(%r1826, %c1827) : $Builtin.Int1
+  cond_fail %d1828 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(65536) is the same value"
+  %c1829 = integer_literal $Builtin.Int32, 65536
+  %r1830 = builtin "truncOrBitCast_Int32_Int32"(%c1829) : $Builtin.Int32
+  %c1831 = integer_literal $Builtin.Int32, 65536
+  %d1832 = builtin "cmp_ne_Int32"(%r1830, %c1831) : $Builtin.Int1
+  cond_fail %d1832 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(65536) is the same value"
+  %c1833 = integer_literal $Builtin.Int32, 1515870810
+  %r1834 = builtin "sextOrBitCast_Int32_Int32"(%c1833) : $Builtin.Int32
+  %c1835 = integer_literal $Builtin.Int32, 1515870810
+  %d1836 = builtin "cmp_ne_Int32"(%r1834, %c1835) : $Builtin.Int1
+  cond_fail %d1836 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(1515870810) is the same value"
+  %c1837 = integer_literal $Builtin.Int32, 1515870810
+  %r1838 = builtin "zextOrBitCast_Int32_Int32"(%c1837) : $Builtin.Int32
+  %c1839 = integer_literal $Builtin.Int32, 1515870810
+  %d1840 = builtin "cmp_ne_Int32"(%r1838, %c1839) : $Builtin.Int1
+  cond_fail %d1840 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(1515870810) is the same value"
+  %c1841 = integer_literal $Builtin.Int32, 1515870810
+  %r1842 = builtin "truncOrBitCast_Int32_Int32"(%c1841) : $Builtin.Int32
+  %c1843 = integer_literal $Builtin.Int32, 1515870810
+  %d1844 = builtin "cmp_ne_Int32"(%r1842, %c1843) : $Builtin.Int1
+  cond_fail %d1844 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(1515870810) is the same value"
+  %c1845 = integer_literal $Builtin.Int32, 2147483647
+  %r1846 = builtin "sextOrBitCast_Int32_Int32"(%c1845) : $Builtin.Int32
+  %c1847 = integer_literal $Builtin.Int32, 2147483647
+  %d1848 = builtin "cmp_ne_Int32"(%r1846, %c1847) : $Builtin.Int1
+  cond_fail %d1848 : $Builtin.Int1, "sextOrBitCast_Int32_Int32(2147483647) is the same value"
+  %c1849 = integer_literal $Builtin.Int32, 2147483647
+  %r1850 = builtin "zextOrBitCast_Int32_Int32"(%c1849) : $Builtin.Int32
+  %c1851 = integer_literal $Builtin.Int32, 2147483647
+  %d1852 = builtin "cmp_ne_Int32"(%r1850, %c1851) : $Builtin.Int1
+  cond_fail %d1852 : $Builtin.Int1, "zextOrBitCast_Int32_Int32(2147483647) is the same value"
+  %c1853 = integer_literal $Builtin.Int32, 2147483647
+  %r1854 = builtin "truncOrBitCast_Int32_Int32"(%c1853) : $Builtin.Int32
+  %c1855 = integer_literal $Builtin.Int32, 2147483647
+  %d1856 = builtin "cmp_ne_Int32"(%r1854, %c1855) : $Builtin.Int1
+  cond_fail %d1856 : $Builtin.Int1, "truncOrBitCast_Int32_Int32(2147483647) is the same value"
+  %c1857 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1858 = builtin "sextOrBitCast_Int64_Int64"(%c1857) : $Builtin.Int64
+  %c1859 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1860 = builtin "cmp_ne_Int64"(%r1858, %c1859) : $Builtin.Int1
+  cond_fail %d1860 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(-9223372036854775808) is the same value"
+  %c1861 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1862 = builtin "zextOrBitCast_Int64_Int64"(%c1861) : $Builtin.Int64
+  %c1863 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1864 = builtin "cmp_ne_Int64"(%r1862, %c1863) : $Builtin.Int1
+  cond_fail %d1864 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(-9223372036854775808) is the same value"
+  %c1865 = integer_literal $Builtin.Int64, -9223372036854775808
+  %r1866 = builtin "truncOrBitCast_Int64_Int64"(%c1865) : $Builtin.Int64
+  %c1867 = integer_literal $Builtin.Int64, -9223372036854775808
+  %d1868 = builtin "cmp_ne_Int64"(%r1866, %c1867) : $Builtin.Int1
+  cond_fail %d1868 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(-9223372036854775808) is the same value"
+  %c1869 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1870 = builtin "sextOrBitCast_Int64_Int64"(%c1869) : $Builtin.Int64
+  %c1871 = integer_literal $Builtin.Int64, -9141386507638288913
+  %d1872 = builtin "cmp_ne_Int64"(%r1870, %c1871) : $Builtin.Int1
+  cond_fail %d1872 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(-9141386507638288913) is the same value"
+  %c1873 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1874 = builtin "zextOrBitCast_Int64_Int64"(%c1873) : $Builtin.Int64
+  %c1875 = integer_literal $Builtin.Int64, -9141386507638288913
+  %d1876 = builtin "cmp_ne_Int64"(%r1874, %c1875) : $Builtin.Int1
+  cond_fail %d1876 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(-9141386507638288913) is the same value"
+  %c1877 = integer_literal $Builtin.Int64, -9141386507638288913
+  %r1878 = builtin "truncOrBitCast_Int64_Int64"(%c1877) : $Builtin.Int64
+  %c1879 = integer_literal $Builtin.Int64, -9141386507638288913
+  %d1880 = builtin "cmp_ne_Int64"(%r1878, %c1879) : $Builtin.Int1
+  cond_fail %d1880 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(-9141386507638288913) is the same value"
+  %c1881 = integer_literal $Builtin.Int64, -1
+  %r1882 = builtin "sextOrBitCast_Int64_Int64"(%c1881) : $Builtin.Int64
+  %c1883 = integer_literal $Builtin.Int64, -1
+  %d1884 = builtin "cmp_ne_Int64"(%r1882, %c1883) : $Builtin.Int1
+  cond_fail %d1884 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(-1) is the same value"
+  %c1885 = integer_literal $Builtin.Int64, -1
+  %r1886 = builtin "zextOrBitCast_Int64_Int64"(%c1885) : $Builtin.Int64
+  %c1887 = integer_literal $Builtin.Int64, -1
+  %d1888 = builtin "cmp_ne_Int64"(%r1886, %c1887) : $Builtin.Int1
+  cond_fail %d1888 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(-1) is the same value"
+  %c1889 = integer_literal $Builtin.Int64, -1
+  %r1890 = builtin "truncOrBitCast_Int64_Int64"(%c1889) : $Builtin.Int64
+  %c1891 = integer_literal $Builtin.Int64, -1
+  %d1892 = builtin "cmp_ne_Int64"(%r1890, %c1891) : $Builtin.Int1
+  cond_fail %d1892 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(-1) is the same value"
+  %c1893 = integer_literal $Builtin.Int64, 0
+  %r1894 = builtin "sextOrBitCast_Int64_Int64"(%c1893) : $Builtin.Int64
+  %c1895 = integer_literal $Builtin.Int64, 0
+  %d1896 = builtin "cmp_ne_Int64"(%r1894, %c1895) : $Builtin.Int1
+  cond_fail %d1896 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(0) is the same value"
+  %c1897 = integer_literal $Builtin.Int64, 0
+  %r1898 = builtin "zextOrBitCast_Int64_Int64"(%c1897) : $Builtin.Int64
+  %c1899 = integer_literal $Builtin.Int64, 0
+  %d1900 = builtin "cmp_ne_Int64"(%r1898, %c1899) : $Builtin.Int1
+  cond_fail %d1900 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(0) is the same value"
+  %c1901 = integer_literal $Builtin.Int64, 0
+  %r1902 = builtin "truncOrBitCast_Int64_Int64"(%c1901) : $Builtin.Int64
+  %c1903 = integer_literal $Builtin.Int64, 0
+  %d1904 = builtin "cmp_ne_Int64"(%r1902, %c1903) : $Builtin.Int1
+  cond_fail %d1904 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(0) is the same value"
+  %c1905 = integer_literal $Builtin.Int64, 1
+  %r1906 = builtin "sextOrBitCast_Int64_Int64"(%c1905) : $Builtin.Int64
+  %c1907 = integer_literal $Builtin.Int64, 1
+  %d1908 = builtin "cmp_ne_Int64"(%r1906, %c1907) : $Builtin.Int1
+  cond_fail %d1908 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(1) is the same value"
+  %c1909 = integer_literal $Builtin.Int64, 1
+  %r1910 = builtin "zextOrBitCast_Int64_Int64"(%c1909) : $Builtin.Int64
+  %c1911 = integer_literal $Builtin.Int64, 1
+  %d1912 = builtin "cmp_ne_Int64"(%r1910, %c1911) : $Builtin.Int1
+  cond_fail %d1912 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(1) is the same value"
+  %c1913 = integer_literal $Builtin.Int64, 1
+  %r1914 = builtin "truncOrBitCast_Int64_Int64"(%c1913) : $Builtin.Int64
+  %c1915 = integer_literal $Builtin.Int64, 1
+  %d1916 = builtin "cmp_ne_Int64"(%r1914, %c1915) : $Builtin.Int1
+  cond_fail %d1916 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(1) is the same value"
+  %c1917 = integer_literal $Builtin.Int64, 4294967296
+  %r1918 = builtin "sextOrBitCast_Int64_Int64"(%c1917) : $Builtin.Int64
+  %c1919 = integer_literal $Builtin.Int64, 4294967296
+  %d1920 = builtin "cmp_ne_Int64"(%r1918, %c1919) : $Builtin.Int1
+  cond_fail %d1920 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(4294967296) is the same value"
+  %c1921 = integer_literal $Builtin.Int64, 4294967296
+  %r1922 = builtin "zextOrBitCast_Int64_Int64"(%c1921) : $Builtin.Int64
+  %c1923 = integer_literal $Builtin.Int64, 4294967296
+  %d1924 = builtin "cmp_ne_Int64"(%r1922, %c1923) : $Builtin.Int1
+  cond_fail %d1924 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(4294967296) is the same value"
+  %c1925 = integer_literal $Builtin.Int64, 4294967296
+  %r1926 = builtin "truncOrBitCast_Int64_Int64"(%c1925) : $Builtin.Int64
+  %c1927 = integer_literal $Builtin.Int64, 4294967296
+  %d1928 = builtin "cmp_ne_Int64"(%r1926, %c1927) : $Builtin.Int1
+  cond_fail %d1928 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(4294967296) is the same value"
+  %c1929 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1930 = builtin "sextOrBitCast_Int64_Int64"(%c1929) : $Builtin.Int64
+  %c1931 = integer_literal $Builtin.Int64, 6510615555426900570
+  %d1932 = builtin "cmp_ne_Int64"(%r1930, %c1931) : $Builtin.Int1
+  cond_fail %d1932 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(6510615555426900570) is the same value"
+  %c1933 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1934 = builtin "zextOrBitCast_Int64_Int64"(%c1933) : $Builtin.Int64
+  %c1935 = integer_literal $Builtin.Int64, 6510615555426900570
+  %d1936 = builtin "cmp_ne_Int64"(%r1934, %c1935) : $Builtin.Int1
+  cond_fail %d1936 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(6510615555426900570) is the same value"
+  %c1937 = integer_literal $Builtin.Int64, 6510615555426900570
+  %r1938 = builtin "truncOrBitCast_Int64_Int64"(%c1937) : $Builtin.Int64
+  %c1939 = integer_literal $Builtin.Int64, 6510615555426900570
+  %d1940 = builtin "cmp_ne_Int64"(%r1938, %c1939) : $Builtin.Int1
+  cond_fail %d1940 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(6510615555426900570) is the same value"
+  %c1941 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1942 = builtin "sextOrBitCast_Int64_Int64"(%c1941) : $Builtin.Int64
+  %c1943 = integer_literal $Builtin.Int64, 9223372036854775807
+  %d1944 = builtin "cmp_ne_Int64"(%r1942, %c1943) : $Builtin.Int1
+  cond_fail %d1944 : $Builtin.Int1, "sextOrBitCast_Int64_Int64(9223372036854775807) is the same value"
+  %c1945 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1946 = builtin "zextOrBitCast_Int64_Int64"(%c1945) : $Builtin.Int64
+  %c1947 = integer_literal $Builtin.Int64, 9223372036854775807
+  %d1948 = builtin "cmp_ne_Int64"(%r1946, %c1947) : $Builtin.Int1
+  cond_fail %d1948 : $Builtin.Int1, "zextOrBitCast_Int64_Int64(9223372036854775807) is the same value"
+  %c1949 = integer_literal $Builtin.Int64, 9223372036854775807
+  %r1950 = builtin "truncOrBitCast_Int64_Int64"(%c1949) : $Builtin.Int64
+  %c1951 = integer_literal $Builtin.Int64, 9223372036854775807
+  %d1952 = builtin "cmp_ne_Int64"(%r1950, %c1951) : $Builtin.Int1
+  cond_fail %d1952 : $Builtin.Int1, "truncOrBitCast_Int64_Int64(9223372036854775807) is the same value"
+  %zero = integer_literal $Builtin.Int32, 0
+  return %zero
+}

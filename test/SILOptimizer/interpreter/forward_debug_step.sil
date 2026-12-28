@@ -1,0 +1,142 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+// RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=insts %s -o /dev/null 2>&1 | grep -c ' debug_step$' | %FileCheck %s --check-prefix=TRACE
+
+// debug_step does nothing. SIL documentation (docs/SIL/Instructions.md): it
+// "is inserted by Onone optimizations as a replacement for deleted
+// instructions to ensure that it's possible to set a breakpoint on its
+// location. It is code-generated to a NOP instruction." The program sums 1
+// to 5 in a loop with debug_steps before and after each instruction that
+// computes, at the start of the loop's blocks and before the terminators;
+// the sum comes out as it would without them, and the trace shows each
+// debug_step run as an instruction of its own.
+
+// CHECK: 15
+// CHECK-NEXT: 120
+// CHECK-NEXT: sil-interpreter: main returned 135
+
+// The trace has one line for each debug_step run: @sum runs 3 in its entry
+// block, 1 in each of the 6 runs of its header block, 2 in each of the 5 of
+// its body block, and 1 in its exit block, 20 in all; @fact runs 2 in each
+// of 4 runs of its body block and 1 in its exit block, 9; @main runs 2.
+// TRACE: 31
+
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @printDecimal : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %ten = integer_literal $Builtin.Int64, 10
+  %1 = builtin "cmp_sge_Int64"(%0, %ten) : $Builtin.Int1
+  cond_br %1, bb1, bb3
+
+bb1:
+  %2 = builtin "sdiv_Int64"(%0, %ten) : $Builtin.Int64
+  %3 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%2) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb2
+
+bb3:
+  br bb2
+
+bb2:
+  %5 = builtin "srem_Int64"(%0, %ten) : $Builtin.Int64
+  %zero = integer_literal $Builtin.Int64, 48
+  %6 = builtin "add_Int64"(%5, %zero) : $Builtin.Int64
+  %7 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %8 = apply %7(%6) : $@convention(thin) (Builtin.Int64) -> ()
+  %9 = tuple ()
+  return %9
+}
+
+sil [ossa] @printLine : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+  %3 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+
+// n + (n - 1) + ... + 1, with a debug_step between any two instructions.
+sil [ossa] @sum : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  debug_step
+  %zero = integer_literal $Builtin.Int64, 0
+  debug_step
+  debug_step
+  br bb1(%0 : $Builtin.Int64, %zero : $Builtin.Int64)
+
+bb1(%i : $Builtin.Int64, %acc : $Builtin.Int64):
+  debug_step
+  %z = integer_literal $Builtin.Int64, 0
+  %done = builtin "cmp_sle_Int64"(%i, %z) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  %acc2 = builtin "add_Int64"(%acc, %i) : $Builtin.Int64
+  debug_step
+  %one = integer_literal $Builtin.Int64, 1
+  %i2 = builtin "sub_Int64"(%i, %one) : $Builtin.Int64
+  debug_step
+  br bb1(%i2 : $Builtin.Int64, %acc2 : $Builtin.Int64)
+
+bb3:
+  debug_step
+  return %acc : $Builtin.Int64
+}
+
+// A debug_step as the only instruction before a return, with the value
+// computed before it.
+sil [ossa] @fact : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %one = integer_literal $Builtin.Int64, 1
+  br bb1(%0 : $Builtin.Int64, %one : $Builtin.Int64)
+
+bb1(%i : $Builtin.Int64, %acc : $Builtin.Int64):
+  %z = integer_literal $Builtin.Int64, 1
+  %done = builtin "cmp_sle_Int64"(%i, %z) : $Builtin.Int1
+  cond_br %done, bb3, bb2
+
+bb2:
+  debug_step
+  %acc2 = builtin "mul_Int64"(%acc, %i) : $Builtin.Int64
+  debug_step
+  %i2 = builtin "sub_Int64"(%i, %z) : $Builtin.Int64
+  br bb1(%i2 : $Builtin.Int64, %acc2 : $Builtin.Int64)
+
+bb3:
+  debug_step
+  return %acc : $Builtin.Int64
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %print = function_ref @printLine : $@convention(thin) (Builtin.Int64) -> ()
+  %sum = function_ref @sum : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %fact = function_ref @fact : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %five = integer_literal $Builtin.Int64, 5
+  %r1 = apply %sum(%five) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %r2 = apply %fact(%five) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  debug_step
+  apply %print(%r1) : $@convention(thin) (Builtin.Int64) -> ()
+  apply %print(%r2) : $@convention(thin) (Builtin.Int64) -> ()
+  debug_step
+  %t = builtin "add_Int64"(%r1, %r2) : $Builtin.Int64
+  return %t
+}

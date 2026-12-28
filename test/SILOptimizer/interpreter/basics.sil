@@ -1,5 +1,8 @@
 // RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
-// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M | %FileCheck %s --check-prefix=FRONTEND
+// RUN: %empty-directory(%t)
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M > %t/frontend.out 2> %t/frontend.err
+// RUN: %FileCheck %s --check-prefix=FRONTEND < %t/frontend.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/frontend.err
 
 // The SIL interpreter runs @main and prints what the program wrote through
 // putchar, then how main ended. This file covers T1 of the interpreter
@@ -11,22 +14,24 @@ sil_stage canonical
 import Builtin
 import Swift
 
-// CHECK:      6765
-// CHECK-NEXT: 5050
-// CHECK-NEXT: 44
-// CHECK-NEXT: 1
-// CHECK-NEXT: 1
-// CHECK-NEXT: 0
-// CHECK-NEXT: 100
-// CHECK-NEXT: 1
-// CHECK-NEXT: 255
-// CHECK-NEXT: sil-interpreter: main returned 7
+// CHECK:      {{^}}6765{{$}}
+// CHECK-NEXT: {{^}}5050{{$}}
+// CHECK-NEXT: {{^}}44{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}100{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}255{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 7{{$}}
+// CHECK-NOT: {{.}}
 
 // Under swift-frontend -interpret-sil, main's result is the exit status.
-// FRONTEND:      6765
-// FRONTEND:      255
-// FRONTEND-NEXT: exit status: 7
+// FRONTEND:      {{^}}6765{{$}}
+// FRONTEND:      {{^}}255{{$}}
+// FRONTEND-NEXT: {{^}}exit status: 7{{$}}
 // FRONTEND-NOT:  sil-interpreter
+// QUIET-NOT:     {{.}}
 
 sil @putchar : $@convention(c) (Int32) -> Int32
 

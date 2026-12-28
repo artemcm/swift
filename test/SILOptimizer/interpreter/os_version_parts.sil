@@ -51,7 +51,7 @@ bb0:
 // At API level 30, 30.1 and 30.300 are available, since only the major
 // counts, and 31, asked in a library's code, is not: 1 + 4 + 8.
 // ANDROID-NOT: error
-// ANDROID: exit status: 13
+// ANDROID: {{^}}exit status: 13{{$}}
 sil_stage canonical
 import Builtin
 
@@ -113,7 +113,7 @@ bb0:
 //--- android_negative.sil
 // API level 30 is at least -1: 1 + 6.
 // ANDROID-NEGATIVE-NOT: error
-// ANDROID-NEGATIVE: exit status: 7
+// ANDROID-NEGATIVE: {{^}}exit status: 7{{$}}
 sil_stage canonical
 import Builtin
 

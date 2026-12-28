@@ -45,7 +45,8 @@ func run() {
   _ = putchar(10)
 }
 
-// CHECK: NY
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}NY{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 run()

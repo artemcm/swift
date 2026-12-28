@@ -19,7 +19,8 @@
 // more, the signed division of the minimum by -1 (at 64 bits and
 // narrower), and unsigned division by zero.
 
-// CHECKS: sil-interpreter: main returned 0
+// CHECKS: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECKS-NOT: {{.}}
 // SHIFT:  error: cannot interpret program: shift by 8 of an integer of 8 bits: the result is undefined
 // SDIV:   error: cannot interpret program: signed division overflow: the result is undefined
 // SREM:   error: cannot interpret program: signed division overflow: the result is undefined

@@ -17,7 +17,8 @@ import Builtin
 // Each pass through the loop stores the pointer to the block before into a
 // new block, so the last pointer holds a chain of 200,000 blocks, which goes
 // when main returns.
-// LOOP: sil-interpreter: main returned 0
+// LOOP: {{^}}sil-interpreter: main returned 0{{$}}
+// LOOP-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
 bb0:
   %0 = alloc_stack $Builtin.RawPointer
@@ -52,7 +53,7 @@ bb3:
 // frames hold too many values; the run then stops, and the frames go, the
 // innermost first, so the outermost variable's block holds a chain of all
 // the others.
-// RECURSION-STATUS: exit status: 1
+// RECURSION-STATUS: {{^}}exit status: 1{{$}}
 // RECURSION: recursion.swift:[[@LINE+5]]:3: error: cannot interpret program: frames hold more than 8000000 values
 // RECURSION-NOT: Stack dump
 func f(_ p: UnsafeMutablePointer<UnsafeMutableRawPointer?>) {

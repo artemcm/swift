@@ -1,0 +1,95 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/eleven.sil -o /dev/null 2>&1 | grep -e "error:" -e "note:" | %FileCheck %s --check-prefix=ELEVEN
+// RUN: not %target-sil-opt -sil-interpreter %t/twelve.sil -o /dev/null 2>&1 | grep -e "error:" -e "note:" | %FileCheck %s --check-prefix=TWELVE
+
+// A stop's backtrace: a note for each frame, innermost first. A deeper
+// stack shows the eight innermost frames and the two outermost, with
+// `... <n> more frames` for those between (Implementation.md section 5),
+// but only when that hides two frames or more: a stack of eleven frames
+// shows all eleven, as a note for the one frame takes no more room than
+// the count would. Here @f recurses down to 0 and traps; main calls it with
+// 9 (eleven frames, main's and ten of @f's) and with 10 (twelve).
+
+//--- eleven.sil
+// ELEVEN: eleven.sil:{{[0-9]+}}:8: error: interpreted program trapped: trap
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @f
+// ELEVEN-NEXT: eleven.sil:{{[0-9]+}}:8: note: in @main
+// ELEVEN-NOT: more frames
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @f : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %z = integer_literal $Builtin.Int64, 0
+  %c = builtin "cmp_eq_Int64"(%0, %z) : $Builtin.Int1
+  cond_br %c, bb1, bb2
+bb1:
+  %t = builtin "int_trap"() : $Never
+  unreachable
+bb2:
+  %one = integer_literal $Builtin.Int64, 1
+  %n = builtin "sub_Int64"(%0, %one) : $Builtin.Int64
+  %f = function_ref @f : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %r = apply %f(%n) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  return %r
+}
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 9
+  %f = function_ref @f : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %r = apply %f(%0) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  return %r
+}
+
+//--- twelve.sil
+// TWELVE: twelve.sil:{{[0-9]+}}:8: error: interpreted program trapped: trap
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: <unknown>:0: note: ... 2 more frames
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @f
+// TWELVE-NEXT: twelve.sil:{{[0-9]+}}:8: note: in @main
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @f : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %z = integer_literal $Builtin.Int64, 0
+  %c = builtin "cmp_eq_Int64"(%0, %z) : $Builtin.Int1
+  cond_br %c, bb1, bb2
+bb1:
+  %t = builtin "int_trap"() : $Never
+  unreachable
+bb2:
+  %one = integer_literal $Builtin.Int64, 1
+  %n = builtin "sub_Int64"(%0, %one) : $Builtin.Int64
+  %f = function_ref @f : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %r = apply %f(%n) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  return %r
+}
+
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 10
+  %f = function_ref @f : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %r = apply %f(%0) : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  return %r
+}

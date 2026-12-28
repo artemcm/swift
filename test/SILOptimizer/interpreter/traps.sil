@@ -3,21 +3,29 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/overflow.sil -o /dev/null > %t/overflow.out 2> %t/overflow.err
 // RUN: %FileCheck %s --check-prefix=OVERFLOW < %t/overflow.err
 // RUN: not %target-sil-opt -sil-interpreter %t/divide.sil -o /dev/null > %t/divide.out 2> %t/divide.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/divide.out
 // RUN: %FileCheck %s --check-prefix=DIVIDE < %t/divide.err
 // RUN: not %target-sil-opt -sil-interpreter %t/nobody.sil -o /dev/null > %t/nobody.out 2> %t/nobody.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/nobody.out
 // RUN: %FileCheck %s --check-prefix=NOBODY < %t/nobody.err
 // RUN: not %target-sil-opt -sil-interpreter %t/recursion.sil -o /dev/null > %t/recursion.out 2> %t/recursion.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/recursion.out
 // RUN: %FileCheck %s --check-prefix=RECURSION < %t/recursion.err
 // RUN: %{python} %S/Inputs/stop_record.py %t/recursion.json %target-sil-opt -sil-interpreter -interpret-sil-recent=0 %t/recursion.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RECURSION-RECORD
 // RUN: not %target-sil-opt -sil-interpreter %t/unsupported.sil -o /dev/null > %t/unsupported.out 2> %t/unsupported.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/unsupported.out
 // RUN: %FileCheck %s --check-prefix=NOHANDLER < %t/unsupported.err
 // RUN: not %target-sil-opt -sil-interpreter %t/raw.sil -o /dev/null > %t/raw.out 2> %t/raw.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/raw.out
 // RUN: %FileCheck %s --check-prefix=RAW < %t/raw.err
 // RUN: not %target-sil-opt -sil-interpreter %t/lowered.sil -o /dev/null > %t/lowered.out 2> %t/lowered.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/lowered.out
 // RUN: %FileCheck %s --check-prefix=LOWERED < %t/lowered.err
 // RUN: not %target-sil-opt -sil-interpreter %t/argc.sil -o /dev/null > %t/argc.out 2> %t/argc.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/argc.out
 // RUN: %FileCheck %s --check-prefix=ARGC < %t/argc.err
 // RUN: not %target-sil-opt -sil-interpreter %t/fptosi.sil -o /dev/null > %t/fptosi.out 2> %t/fptosi.err
+// RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/fptosi.out
 // RUN: %FileCheck %s --check-prefix=FPTOSI < %t/fptosi.err
 // RUN: %FileCheck %s --check-prefix=OVERFLOW-OUT < %t/overflow.out
 
@@ -26,7 +34,9 @@
 // interpreter cannot run, a limit, or a result LLVM leaves undefined
 // (division by zero) is "cannot interpret program". Either is an error at the instruction, then a note per frame of
 // the interpreted stack, innermost first; deep stacks elide their middle.
-// What the program wrote before the trap stays on stdout.
+// What the program wrote before the trap stays on stdout; a stop before any
+// output leaves stdout empty (NO-OUTPUT).
+// NO-OUTPUT-NOT: {{.}}
 
 //--- overflow.sil
 sil_stage canonical
@@ -35,8 +45,8 @@ import Swift
 
 sil @putchar : $@convention(c) (Int32) -> Int32
 
-// OVERFLOW-OUT:     A
-// OVERFLOW-OUT-NOT: main returned
+// OVERFLOW-OUT:     {{^}}A{{$}}
+// OVERFLOW-OUT-NOT: {{.}}
 // OVERFLOW:     overflow.sil:[[@LINE+11]]:{{[0-9]+}}: error: interpreted program trapped: arithmetic overflow
 // OVERFLOW:     overflow.sil:[[@LINE+10]]:{{[0-9]+}}: note: in @increment
 // OVERFLOW:     overflow.sil:[[@LINE+24]]:{{[0-9]+}}: note: in @main

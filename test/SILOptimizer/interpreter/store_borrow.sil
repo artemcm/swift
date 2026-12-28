@@ -15,7 +15,8 @@ import Builtin
 import Swift
 
 // The value, and its field through a projection of the result: 20 + 20.
-// TRIVIAL: sil-interpreter: main returned 40
+// TRIVIAL: {{^}}sil-interpreter: main returned 40{{$}}
+// TRIVIAL-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = integer_literal $Builtin.Int32, 20
@@ -50,7 +51,8 @@ bb0(%0 : $Int32):
 
 // A struct that holds a closure, borrowed: the closure called through the
 // result gives 300, and the other field 5.
-// NONTRIVIAL: sil-interpreter: main returned 305
+// NONTRIVIAL: {{^}}sil-interpreter: main returned 305{{$}}
+// NONTRIVIAL-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = function_ref @get : $@convention(thin) (Int32) -> Int32
@@ -96,7 +98,8 @@ sil_global hidden @g : $NC
 // destroys: the run goes on past end_borrow and dealloc_stack, and the
 // global still holds the value afterwards: 7 through the result, and 7 from
 // the global.
-// DEINIT: sil-interpreter: main returned 14
+// DEINIT: {{^}}sil-interpreter: main returned 14{{$}}
+// DEINIT-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
 bb0:
   alloc_global @g

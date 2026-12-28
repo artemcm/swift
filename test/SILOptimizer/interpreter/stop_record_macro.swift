@@ -23,7 +23,7 @@
 macro asAny<T>(_ value: T) -> Any = #externalMacro(module: "StopMacros", type: "AsAnyMacro")
 
 // CHECK: error: cannot interpret program: instruction not implemented: `{{.*}}init_existential_addr
-// CHECK: exit status: 1
+// CHECK: {{^}}exit status: 1{{$}}
 // CHECK: instruction: "init_existential_addr"
 // CHECK: location: {"file": "@__swiftmacro_{{.+}}.swift", "line": 1, "column": {{[0-9]+}}}
 let value = #asAny(1)

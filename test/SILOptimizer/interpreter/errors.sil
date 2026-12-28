@@ -16,7 +16,7 @@
 // existential box. So the error here is main's argument, which the
 // interpreter cannot look into but may pass on.
 
-// STATUS: exit status: [[TRAP_STATUS]]
+// STATUS: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 
 //--- try.sil
 sil_stage canonical

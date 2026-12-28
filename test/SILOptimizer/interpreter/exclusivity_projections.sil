@@ -1,0 +1,193 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: not %target-sil-opt -sil-interpreter %t/nested_first_field.sil -o /dev/null 2>&1 | %FileCheck %t/nested_first_field.sil
+// RUN: not %target-sil-opt -sil-interpreter %t/nested_first_field_inside.sil -o /dev/null 2>&1 | %FileCheck %t/nested_first_field_inside.sil
+// RUN: not %target-sil-opt -sil-interpreter %t/take_payload.sil -o /dev/null 2>&1 | %FileCheck %t/take_payload.sil
+// RUN: not %target-sil-opt -sil-interpreter %t/init_payload.sil -o /dev/null 2>&1 | %FileCheck %t/init_payload.sil
+// RUN: %target-sil-opt -sil-interpreter %t/siblings.sil -o /dev/null | %FileCheck %t/siblings.sil
+
+// The runtime's exclusivity check (swift_beginAccess) compares start
+// addresses. A first field starts where its container starts, at every
+// level, so s.a.x, where x is the first field of a and a the first field of
+// s, starts where s does, and an access to it conflicts with an access to
+// s. An enum's payload is stored at the start of the enum (IRGen lays the
+// payload out at offset 0, the tag after it or in spare bits), so an access
+// through init_enum_data_addr or unchecked_take_enum_data_addr conflicts
+// with an access to the enum. Fields that start elsewhere do not conflict:
+// a later field, a later field of a first field, and a later element of a
+// payload.
+
+//--- nested_first_field.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Inner {
+  var x: Builtin.Int32
+  var y: Builtin.Int32
+}
+
+struct Outer {
+  var a: Inner
+  var b: Builtin.Int32
+}
+
+sil_global @g : $Outer = {
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Inner (%0, %0)
+  %initval = struct $Outer (%1, %0)
+}
+
+// s.a.x inside an access to s.
+// CHECK: nested_first_field.sil:[[@LINE+7]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}.0.0, but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Outer
+  %1 = begin_access [modify] [dynamic] %0
+  %2 = struct_element_addr %1, #Outer.a
+  %3 = struct_element_addr %2, #Inner.x
+  %4 = begin_access [modify] [dynamic] %3
+  end_access %4
+  end_access %1
+  %7 = integer_literal $Builtin.Int32, 0
+  return %7
+}
+
+//--- nested_first_field_inside.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Inner {
+  var x: Builtin.Int32
+  var y: Builtin.Int32
+}
+
+struct Outer {
+  var a: Inner
+  var b: Builtin.Int32
+}
+
+sil_global @g : $Outer = {
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Inner (%0, %0)
+  %initval = struct $Outer (%1, %0)
+}
+
+// s inside an access to s.a.x.
+// CHECK: nested_first_field_inside.sil:[[@LINE+7]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}, but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Outer
+  %1 = struct_element_addr %0, #Outer.a
+  %2 = struct_element_addr %1, #Inner.x
+  %3 = begin_access [modify] [dynamic] %2
+  %4 = begin_access [modify] [dynamic] %0
+  end_access %4
+  end_access %3
+  %7 = integer_literal $Builtin.Int32, 0
+  return %7
+}
+
+//--- take_payload.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The payload of some, from unchecked_take_enum_data_addr, inside an access
+// to the Optional.
+// CHECK: take_payload.sil:[[@LINE+9]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}.payload(1), but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Optional<Builtin.Int64>
+  %1 = integer_literal $Builtin.Int64, 5
+  %2 = enum $Optional<Builtin.Int64>, #Optional.some!enumelt, %1
+  store %2 to [trivial] %0
+  %4 = begin_access [modify] [dynamic] %0
+  %5 = unchecked_take_enum_data_addr %4, #Optional.some!enumelt
+  %6 = begin_access [read] [dynamic] %5
+  %7 = load [trivial] %6
+  end_access %6
+  end_access %4
+  dealloc_stack %0
+  return %7
+}
+
+//--- init_payload.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The payload of some, from init_enum_data_addr, inside an access to the
+// Optional.
+// CHECK: init_payload.sil:[[@LINE+9]]:8: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}.payload(1), but modification requires exclusive access
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Optional<Builtin.Int64>
+  %1 = enum $Optional<Builtin.Int64>, #Optional.none!enumelt
+  store %1 to [trivial] %0
+  %3 = begin_access [modify] [dynamic] %0
+  %4 = init_enum_data_addr %3, #Optional.some!enumelt
+  %5 = integer_literal $Builtin.Int64, 5
+  %6 = begin_access [modify] [dynamic] %4
+  store %5 to [trivial] %6
+  end_access %6
+  inject_enum_addr %3, #Optional.some!enumelt
+  end_access %3
+  dealloc_stack %0
+  return %5
+}
+
+//--- siblings.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Inner {
+  var x: Builtin.Int32
+  var y: Builtin.Int32
+}
+
+struct Outer {
+  var a: Inner
+  var b: Builtin.Int32
+}
+
+sil_global @g : $Outer = {
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Inner (%0, %0)
+  %initval = struct $Outer (%1, %0)
+}
+
+// s.a.y, s.b, and s.a.x open at once, all modifying: each starts at a
+// different address. Then the second element of a payload inside an access
+// to its enum.
+// CHECK: sil-interpreter: main returned 0
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = global_addr @g : $*Outer
+  %1 = struct_element_addr %0, #Outer.a
+  %2 = struct_element_addr %1, #Inner.y
+  %3 = begin_access [modify] [dynamic] %2
+  %4 = struct_element_addr %0, #Outer.b
+  %5 = begin_access [modify] [dynamic] %4
+  %6 = struct_element_addr %1, #Inner.x
+  %7 = begin_access [modify] [dynamic] %6
+  end_access %7
+  end_access %5
+  end_access %3
+
+  %e = alloc_stack $Optional<(Builtin.Int32, Builtin.Int32)>
+  %z = integer_literal $Builtin.Int32, 0
+  %t = tuple (%z, %z)
+  %some = enum $Optional<(Builtin.Int32, Builtin.Int32)>, #Optional.some!enumelt, %t
+  store %some to [trivial] %e
+  %ea = begin_access [modify] [dynamic] %e
+  %p = unchecked_take_enum_data_addr %ea, #Optional.some!enumelt
+  %p1 = tuple_element_addr %p, 1
+  %pa = begin_access [modify] [dynamic] %p1
+  end_access %pa
+  end_access %ea
+  dealloc_stack %e
+  return %z
+}

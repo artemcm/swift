@@ -1,6 +1,7 @@
 // RUN: %empty-directory(%t)
-// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M > %t/read.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M > %t/read.out 2> %t/read.err
 // RUN: %FileCheck %s --check-prefix=READ < %t/read.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/read.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -D TRAP > %t/trap.out 2> %t/trap.err
 // RUN: %FileCheck %s --check-prefix=TRAP-OUT -DTRAP_STATUS=%trap-status < %t/trap.out
 // RUN: %FileCheck %s --check-prefix=TRAP-ERR < %t/trap.err
@@ -44,9 +45,11 @@ _ = putchar(10)
 bumpTop()
 #endif
 
-// READ:      7
-// READ-NEXT: exit status: 0
+// READ:      {{^}}7{{$}}
+// READ-NEXT: {{^}}exit status: 0{{$}}
+// READ-NOT:  {{.}}
+// QUIET-NOT: {{.}}
 
-// TRAP-OUT:      7
-// TRAP-OUT-NEXT: exit status: [[TRAP_STATUS]]
+// TRAP-OUT:      {{^}}7{{$}}
+// TRAP-OUT-NEXT: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 // TRAP-ERR: error: interpreted program trapped: arithmetic overflow

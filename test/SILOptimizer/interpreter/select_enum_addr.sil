@@ -21,7 +21,8 @@ enum E {
 
 // A matching case gives 1; a case not listed, the default 30; a case with
 // a payload, 100; and with every case listed and no default, b gives 2000.
-// CASES: sil-interpreter: main returned 2131
+// CASES: {{^}}sil-interpreter: main returned 2131{{$}}
+// CASES-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = alloc_stack $E
@@ -75,7 +76,8 @@ bb0(%0 : $*Optional<T>):
 }
 
 // isSome(some(7)) * 10 + isSome(none)
-// GENERIC: sil-interpreter: main returned 10
+// GENERIC: {{^}}sil-interpreter: main returned 10{{$}}
+// GENERIC-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = alloc_stack $Optional<Int32>

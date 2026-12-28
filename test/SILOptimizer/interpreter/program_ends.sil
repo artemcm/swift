@@ -16,8 +16,8 @@
 // not success; a skipped interpreter pass is diagnosed. A shim stands in
 // only for a function the module does not define itself.
 
-// STATUS: exit status: [[TRAP_STATUS]]
-// FAILED: exit status: 1
+// STATUS: {{^}}exit status: [[TRAP_STATUS]]{{$}}
+// FAILED: {{^}}exit status: 1{{$}}
 
 //--- int_trap.sil
 sil_stage canonical
@@ -50,7 +50,8 @@ import Swift
 
 // The module's own putchar writes nothing and returns 7.
 // OWN-PUTCHAR-NOT: A
-// OWN-PUTCHAR: sil-interpreter: main returned 7
+// OWN-PUTCHAR: {{^}}sil-interpreter: main returned 7{{$}}
+// OWN-PUTCHAR-NOT: {{.}}
 sil [ossa] @putchar : $@convention(c) (Int32) -> Int32 {
 bb0(%0 : $Int32):
   %1 = integer_literal $Builtin.Int32, 7

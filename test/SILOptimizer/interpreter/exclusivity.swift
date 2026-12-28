@@ -4,6 +4,7 @@
 // RUN: %FileCheck %s --check-prefix=CHECKED-ERR < %t/checked.err
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M -enforce-exclusivity=unchecked > %t/unchecked.out 2> %t/unchecked.err
 // RUN: %FileCheck %s --check-prefix=UNCHECKED < %t/unchecked.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/unchecked.err
 
 // Accesses that the compiler cannot prove exclusive are marked [dynamic]
 // and checked at run time. The interpreter checks them as the runtime does,
@@ -30,11 +31,15 @@ bump(&counter)
 _ = putchar(48 + counter)
 _ = putchar(10)
 
-// CHECKED-OUT:     0
-// CHECKED-OUT-NOT: 2
-// CHECKED-OUT:     exit status: 134
+// The program stops after its first putchar, before any newline, so the
+// status shares the line with the "0".
+// CHECKED-OUT:     {{^}}0exit status: 134{{$}}
+// CHECKED-OUT-NOT: {{.}}
 // CHECKED-ERR:     exclusivity.swift:{{[0-9]+}}:{{[0-9]+}}: error: interpreted program trapped: Simultaneous accesses to #{{[0-9]+}}, but modification requires exclusive access
 // CHECKED-ERR:     note: in 'bump'
 
-// UNCHECKED:      02
-// UNCHECKED-NEXT: exit status: 0
+// UNCHECKED:      {{^}}02{{$}}
+// UNCHECKED-NEXT: {{^}}exit status: 0{{$}}
+// UNCHECKED-NOT:  {{.}}
+
+// QUIET-NOT:      {{.}}

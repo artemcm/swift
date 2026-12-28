@@ -5,7 +5,8 @@
 // constrains how long the base must live, which the interpreter does not
 // model. convert_escape_to_noescape gives the same closure.
 
-// CHECK: sil-interpreter: main returned 2842
+// CHECK: {{^}}sil-interpreter: main returned 2842{{$}}
+// CHECK-NOT: {{.}}
 
 sil_stage canonical
 import Builtin

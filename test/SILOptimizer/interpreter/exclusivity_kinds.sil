@@ -12,7 +12,8 @@
 // the open accesses but not recorded, so no access inside it conflicts
 // with it.
 
-// NO-CONFLICT: sil-interpreter: main returned 0
+// NO-CONFLICT: {{^}}sil-interpreter: main returned 0{{$}}
+// NO-CONFLICT-NOT: {{.}}
 // CONFLICT:    error: interpreted program trapped: Simultaneous accesses
 
 //--- reads.sil

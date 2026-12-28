@@ -24,7 +24,7 @@
 //--- at_or_below.sil
 // 13.0, 12.5, and 10.0 at macOS 13.0: 1 + 2 + 4.
 // AT-OR-BELOW-NOT: error
-// AT-OR-BELOW: exit status: 7
+// AT-OR-BELOW: {{^}}exit status: 7{{$}}
 sil_stage canonical
 import Builtin
 
@@ -60,7 +60,7 @@ bb0:
   %a = builtin "targetOSVersionAtLeast"(%v13, %one, %z) : $Builtin.Int32
   return %a
 }
-// ABOVE:      exit status: 1
+// ABOVE:      {{^}}exit status: 1{{$}}
 // ABOVE-NEXT: kind: "limitation"
 // ABOVE-NEXT: category: "run"
 // ABOVE-NEXT: instruction: "builtin"
@@ -109,7 +109,7 @@ bb0:
 // and by the shim, in deserialized code and in a back-deployment thunk;
 // 12.0, at or below it, is true there: 0 + 0 + 0 + 8.
 // LIBRARY-NOT: error
-// LIBRARY: exit status: 8
+// LIBRARY: {{^}}exit status: 8{{$}}
 sil_stage canonical
 import Builtin
 
@@ -164,7 +164,7 @@ bb0:
 //--- unversioned.sil
 // Linux has no OS versioning: 1.0 is false, in the program's own code too.
 // UNVERSIONED-NOT: error
-// UNVERSIONED: exit status: 5
+// UNVERSIONED: {{^}}exit status: 5{{$}}
 sil_stage canonical
 import Builtin
 

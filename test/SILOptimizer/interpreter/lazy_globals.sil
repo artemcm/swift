@@ -21,7 +21,7 @@
 // Elsewhere swift_once aborts (Linux) or waits forever (Windows), which
 // the interpreter does not model: it stops instead.
 
-// STATUS: exit status: [[TRAP_STATUS]]
+// STATUS: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 
 //--- once.sil
 sil_stage canonical
@@ -75,7 +75,8 @@ bb0:
 // ONCE:      return @initG = ()
 // ONCE-NEXT: write #[[TOKEN]] = -1{{$}}
 // ONCE-NOT:  write #[[TOKEN]]
-// ONCE:      sil-interpreter: main returned 401
+// ONCE: {{^}}sil-interpreter: main returned 401{{$}}
+// ONCE-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer
@@ -123,7 +124,8 @@ bb0(%0 : $Builtin.RawPointer):
   return %6
 }
 
-// CONTEXT: sil-interpreter: main returned 9
+// CONTEXT: {{^}}sil-interpreter: main returned 9{{$}}
+// CONTEXT-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = alloc_stack $Int32
@@ -233,7 +235,7 @@ bb0:
   return %5
 }
 
-// REENTRY-LINUX: exit status: 1
+// REENTRY-LINUX: {{^}}exit status: 1{{$}}
 sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
 bb0:
   %0 = function_ref @gAddressor : $@convention(thin) () -> Builtin.RawPointer

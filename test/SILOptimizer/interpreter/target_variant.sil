@@ -22,7 +22,7 @@
 // are available, and so is the target's own version 14, but not 15, asked
 // in a library's code: 4 + 1 + 2 + 8.
 // CATALYST-NOT: error
-// CATALYST: exit status: 15
+// CATALYST: {{^}}exit status: 15{{$}}
 
 sil_stage canonical
 import Builtin
@@ -78,7 +78,7 @@ bb0:
 // (false, asked in a library's code), macOS 11 or iOS 99 is true, and the
 // variant query iOS 13 is true for the iOS 14 variant: 4 + 2 * 1 + 8 * 1.
 // ZIPPERED-NOT: error
-// ZIPPERED: exit status: 14
+// ZIPPERED: {{^}}exit status: 14{{$}}
 
 sil_stage canonical
 import Builtin

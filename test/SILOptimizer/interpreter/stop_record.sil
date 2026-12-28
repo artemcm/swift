@@ -56,7 +56,7 @@ bb0:
   return %3
 }
 
-// ESCAPES:      exit status: 1
+// ESCAPES:      {{^}}exit status: 1{{$}}
 // ESCAPES-NEXT: kind: "trap"
 // ESCAPES-NEXT: category: "program"
 // ESCAPES-NEXT: instruction: "cond_fail"
@@ -89,7 +89,7 @@ bb0:
   return %3
 }
 
-// UNDEFINED:      exit status: 1
+// UNDEFINED:      {{^}}exit status: 1{{$}}
 // UNDEFINED-NEXT: kind: "undefined"
 // UNDEFINED-NEXT: category: "operation"
 // UNDEFINED-NEXT: instruction: "builtin"
@@ -115,7 +115,7 @@ bb0:
   return %3
 }
 
-// BUILTIN:      exit status: 1
+// BUILTIN:      {{^}}exit status: 1{{$}}
 // BUILTIN-NEXT: kind: "limitation"
 // BUILTIN-NEXT: category: "builtin"
 // BUILTIN-NEXT: instruction: "builtin"
@@ -141,7 +141,7 @@ bb0:
   return %3
 }
 
-// DECODER:      exit status: 1
+// DECODER:      {{^}}exit status: 1{{$}}
 // DECODER-NEXT: kind: "limitation"
 // DECODER-NEXT: category: "decoder"
 // DECODER-NEXT: instruction: "builtin"
@@ -166,7 +166,7 @@ bb0:
   return %1
 }
 
-// MEMORY:      exit status: 1
+// MEMORY:      {{^}}exit status: 1{{$}}
 // MEMORY-NEXT: kind: "limitation"
 // MEMORY-NEXT: category: "memory"
 // MEMORY-NEXT: instruction: "load"
@@ -202,7 +202,7 @@ bb0:
   return %2
 }
 
-// INITIALIZER:      exit status: 1
+// INITIALIZER:      {{^}}exit status: 1{{$}}
 // INITIALIZER-NEXT: kind: "limitation"
 // INITIALIZER-NEXT: category: "decoder"
 // INITIALIZER-NEXT: instruction: "global_addr"
@@ -226,7 +226,7 @@ bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>
   return %3
 }
 
-// ARGC:      exit status: 1
+// ARGC:      {{^}}exit status: 1{{$}}
 // ARGC-NEXT: kind: "limitation"
 // ARGC-NEXT: category: "run"
 // ARGC-NEXT: instruction: "struct_extract"
@@ -251,7 +251,8 @@ bb0:
 }
 
 // RETURNED:      sil-interpreter: main returned 42
-// RETURNED-NEXT: exit status: 0
+// RETURNED-NEXT: {{^}}exit status: 0{{$}}
+// RETURNED-NOT: {{.}}
 // RETURNED-NEXT: kind: "exit"
 // RETURNED-NEXT: category: "returned"
 // RETURNED-NEXT: instruction: null
@@ -273,7 +274,7 @@ bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>
   return %0
 }
 
-// OPAQUE:      exit status: 1
+// OPAQUE:      {{^}}exit status: 1{{$}}
 // OPAQUE-NEXT: kind: "limitation"
 // OPAQUE-NEXT: category: "run"
 // OPAQUE-NEXT: instruction: null
@@ -287,7 +288,8 @@ bb0(%0 : $Int32, %1 : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>
 // sil-opt reports such a value, and the run goes on to its end: an exit
 // with no status.
 // OPAQUE-SIL-OPT:      sil-interpreter: main returned <argument 0 of main>
-// OPAQUE-SIL-OPT-NEXT: exit status: 0
+// OPAQUE-SIL-OPT-NEXT: {{^}}exit status: 0{{$}}
+// OPAQUE-SIL-OPT-NOT: {{.}}
 // OPAQUE-SIL-OPT-NEXT: kind: "exit"
 // OPAQUE-SIL-OPT-NEXT: category: "returned"
 // OPAQUE-SIL-OPT:      message: "main returned <argument 0 of main>"
@@ -305,7 +307,7 @@ bb0:
   return %0
 }
 
-// NO-MAIN:      exit status: 1
+// NO-MAIN:      {{^}}exit status: 1{{$}}
 // NO-MAIN-NEXT: kind: "limitation"
 // NO-MAIN-NEXT: category: "run"
 // NO-MAIN-NEXT: instruction: null
@@ -324,7 +326,7 @@ import Swift
 // DECLARED: error: cannot interpret program: @main is declared in this module but defined elsewhere
 sil @main : $@convention(c) () -> Int32
 
-// DECLARED:      exit status: 1
+// DECLARED:      {{^}}exit status: 1{{$}}
 // DECLARED-NEXT: kind: "limitation"
 // DECLARED-NEXT: category: "run"
 // DECLARED-NEXT: instruction: null
@@ -347,7 +349,7 @@ bb0:
 }
 
 // LOWERED:      error: cannot interpret program: function @main is not in OSSA; the interpreter runs SIL before ownership lowering
-// LOWERED:      exit status: 1
+// LOWERED:      {{^}}exit status: 1{{$}}
 // LOWERED-NEXT: kind: "limitation"
 // LOWERED-NEXT: category: "decoder"
 // LOWERED-NEXT: instruction: null
@@ -372,7 +374,7 @@ bb0:
   return %1
 }
 
-// WIDE:      exit status: 254
+// WIDE:      {{^}}exit status: 254{{$}}
 // WIDE-NEXT: kind: "exit"
 // WIDE:      message: "main returned -2"
 // WIDE-NEXT: status: 254
@@ -397,7 +399,7 @@ bb0:
   return %1
 }
 
-// PAYLOAD:      exit status: 1
+// PAYLOAD:      {{^}}exit status: 1{{$}}
 // PAYLOAD-NEXT: kind: "limitation"
 // PAYLOAD-NEXT: category: "decoder"
 // PAYLOAD-NEXT: instruction: "global_addr"

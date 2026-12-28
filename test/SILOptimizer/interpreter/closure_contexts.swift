@@ -18,6 +18,7 @@ _ = putchar(f() + 48)
 _ = putchar(f() + 49)
 _ = putchar(10)
 
-// CHECK:      56
-// CHECK-NEXT: exit status: 0
+// CHECK:      {{^}}56{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}

@@ -80,7 +80,8 @@ line(79)
 
 // NONE:      {{^}}1{{$}}
 // NONE-NEXT: {{^}}O{{$}}
-// NONE-NEXT: exit status: 0
+// NONE-NEXT: {{^}}exit status: 0{{$}}
+// NONE-NOT: {{.}}
 // QUIET-NOT: {{.}}
 
 // The end of a local's scope (destroy_addr); natively, A after a.
@@ -94,7 +95,7 @@ scopeEnd()
 
 // SCOPE:      {{^}}O{{$}}
 // SCOPE-NEXT: {{^}}a{{$}}
-// SCOPE-NEXT: exit status: 1
+// SCOPE-NEXT: {{^}}exit status: 1{{$}}
 // SCOPE-NEXT: error: cannot interpret program: destroying NC runs its deinit, which the interpreter does not run yet
 // SCOPE-NEXT: {{^}}  let a = NC(c: 65){{$}}
 
@@ -104,7 +105,7 @@ _ = NC(c: 66)
 #endif
 
 // VALUE:      {{^}}O{{$}}
-// VALUE-NEXT: exit status: 1
+// VALUE-NEXT: {{^}}exit status: 1{{$}}
 // VALUE-NEXT: error: cannot interpret program: destroying NC runs its deinit, which the interpreter does not run yet
 // VALUE-NEXT: {{^}}_ = NC(c: 66){{$}}
 
@@ -119,7 +120,7 @@ reassign()
 #endif
 
 // REASSIGN:      {{^}}O{{$}}
-// REASSIGN-NEXT: exit status: 1
+// REASSIGN-NEXT: {{^}}exit status: 1{{$}}
 // REASSIGN-NEXT: error: cannot interpret program: destroying NC runs its deinit, which the interpreter does not run yet
 // REASSIGN-NEXT: {{^}}  v = NC(c: 68){{$}}
 
@@ -130,7 +131,7 @@ consumeIt(NC(c: 69))
 #endif
 
 // GENERIC:      {{^}}O{{$}}
-// GENERIC-NEXT: exit status: 1
+// GENERIC-NEXT: {{^}}exit status: 1{{$}}
 // GENERIC-NEXT: error: cannot interpret program: destroying NC runs its deinit, which the interpreter does not run yet
 // GENERIC-NEXT: {{^}}func consumeIt<T: ~Copyable>(_ t: consuming T) {}{{$}}
 // GENERIC:      note: in @main
@@ -142,7 +143,7 @@ consumeIt(Wrapper(t: NC(c: 73)))
 #endif
 
 // WRAPPED:      {{^}}O{{$}}
-// WRAPPED-NEXT: exit status: 1
+// WRAPPED-NEXT: {{^}}exit status: 1{{$}}
 // WRAPPED-NEXT: error: cannot interpret program: destroying Wrapper<NC> runs the deinit of NC, which the interpreter does not run yet
 
 // A field's deinit, in a struct without one; natively, F after 1.
@@ -156,7 +157,7 @@ holder()
 
 // FIELD:      {{^}}O{{$}}
 // FIELD-NEXT: {{^}}1{{$}}
-// FIELD-NEXT: exit status: 1
+// FIELD-NEXT: {{^}}exit status: 1{{$}}
 // FIELD-NEXT: error: cannot interpret program: destroying Holder runs the deinit of NC, which the interpreter does not run yet
 
 // The payload of the case the enum holds; natively, G.
@@ -169,7 +170,7 @@ full()
 #endif
 
 // CASE:      {{^}}O{{$}}
-// CASE-NEXT: exit status: 1
+// CASE-NEXT: {{^}}exit status: 1{{$}}
 // CASE-NEXT: error: cannot interpret program: destroying Slot runs the deinit of NC, which the interpreter does not run yet
 
 // An Optional that holds a value; natively, H.
@@ -182,5 +183,5 @@ some()
 #endif
 
 // SOME:      {{^}}O{{$}}
-// SOME-NEXT: exit status: 1
+// SOME-NEXT: {{^}}exit status: 1{{$}}
 // SOME-NEXT: error: cannot interpret program: destroying Optional<NC> runs the deinit of NC, which the interpreter does not run yet

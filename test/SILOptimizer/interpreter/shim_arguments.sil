@@ -70,8 +70,9 @@ import Swift
 sil @putchar : $@convention(c) (UInt8) -> Int32
 
 // The sum is taken at 32 bits: 65 + 1000.
-// PUTCHAR-BYTE: A
-// PUTCHAR-BYTE-NEXT: sil-interpreter: main returned 1065
+// PUTCHAR-BYTE: {{^}}A{{$}}
+// PUTCHAR-BYTE-NEXT: {{^}}sil-interpreter: main returned 1065{{$}}
+// PUTCHAR-BYTE-NOT: {{.}}
 sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
 bb0:
   %0 = function_ref @putchar : $@convention(c) (UInt8) -> Int32
@@ -94,8 +95,9 @@ import Builtin
 
 sil @putchar : $@convention(c) (Builtin.Int32) -> ()
 
-// PUTCHAR-VOID: H
-// PUTCHAR-VOID-NEXT: sil-interpreter: main returned 0
+// PUTCHAR-VOID: {{^}}H{{$}}
+// PUTCHAR-VOID-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// PUTCHAR-VOID-NOT: {{.}}
 sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
 bb0:
   %0 = function_ref @putchar : $@convention(c) (Builtin.Int32) -> ()

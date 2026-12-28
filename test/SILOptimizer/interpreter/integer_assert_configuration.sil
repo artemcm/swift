@@ -1,0 +1,26 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null -assert-conf-id=0 | %FileCheck %s --check-prefix=DEBUG
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null -assert-conf-id=1 | %FileCheck %s --check-prefix=RELEASE
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null -assert-conf-id=2 | %FileCheck %s --check-prefix=UNCHECKED
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null -assert-conf-id=3 | %FileCheck %s --check-prefix=UNKNOWN
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null -assert-conf-id=255 | %FileCheck %s --check-prefix=UNKNOWN
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s --check-prefix=DEBUG
+
+// The assert_configuration builtin gives an Int32 that follows the
+// -assert-conf-id option: 0 (the default) for debug, 1 for release, 2 for
+// unchecked, and 0 again for an id the compiler does not define
+// (InstructionSemantics.md section 4.1; the ids are those of
+// SILOptions::AssertConfiguration). main returns the builtin's result.
+
+// DEBUG:     sil-interpreter: main returned 0
+// RELEASE:   sil-interpreter: main returned 1
+// UNCHECKED: sil-interpreter: main returned 2
+// UNKNOWN:   sil-interpreter: main returned 0
+
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = builtin "assert_configuration"() : $Builtin.Int32
+  return %0
+}

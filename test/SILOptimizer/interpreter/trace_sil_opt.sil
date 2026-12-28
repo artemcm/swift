@@ -9,7 +9,8 @@
 // CHECK-NEXT: {{^#1       bb0\(%0 = \(21\)\)$}}
 // CHECK-NEXT: {{^#2     return @double = \(42\)$}}
 // CHECK-NEXT: {{^#3     return @main = \(42\)$}}
-// CHECK:      sil-interpreter: main returned 42
+// CHECK: {{^}}sil-interpreter: main returned 42{{$}}
+// CHECK-NOT: {{.}}
 
 // BOGUS: error: invalid value 'bogus' for -interpret-sil-trace
 

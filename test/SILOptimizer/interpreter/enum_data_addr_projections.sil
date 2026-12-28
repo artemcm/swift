@@ -1,0 +1,119 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/inplace.sil -o /dev/null | %FileCheck %t/inplace.sil
+// RUN: not %target-sil-opt -sil-interpreter %t/inplace_other_case.sil -o /dev/null 2>&1 | %FileCheck %t/inplace_other_case.sil
+// RUN: %target-sil-opt -sil-interpreter %t/borrow.sil -o /dev/null | %FileCheck %t/borrow.sil
+// RUN: not %target-sil-opt -sil-interpreter %t/borrow_other_case.sil -o /dev/null 2>&1 | %FileCheck %t/borrow_other_case.sil
+
+// unchecked_inplace_enum_data_addr and unchecked_borrow_enum_data_addr give
+// the address of the payload of the named case, in place in the enum's
+// memory, and leave the enum unchanged (docs/SIL/Instructions.md: the
+// in-place projection neither modifies nor copies the representation; for
+// the borrow, "the memory at %0 is not modified by the instruction", and its
+// scratch operand is only used if necessary). Reading through either
+// address when the enum holds another case is undefined behavior natively;
+// the interpreter stops at the read.
+
+//--- inplace.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The payload, 42, read through the projection, then written through it as
+// 7; the Optional then holds some(7): 42 * 10 + 7. (An Optional has one
+// payload case, so its projection is nondestructive, as the verifier
+// requires.)
+// CHECK: sil-interpreter: main returned 427
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Optional<Builtin.Int64>
+  %1 = integer_literal $Builtin.Int64, 42
+  %2 = enum $Optional<Builtin.Int64>, #Optional.some!enumelt, %1
+  store %2 to [trivial] %0
+  %4 = unchecked_inplace_enum_data_addr %0, #Optional.some!enumelt
+  %5 = load [trivial] %4
+  %6 = integer_literal $Builtin.Int64, 7
+  store %6 to [trivial] %4
+  %8 = load [trivial] %0
+  %9 = unchecked_enum_data %8, #Optional.some!enumelt
+  dealloc_stack %0
+  %11 = integer_literal $Builtin.Int64, 10
+  %12 = builtin "mul_Int64"(%5, %11) : $Builtin.Int64
+  %13 = builtin "add_Int64"(%12, %9) : $Builtin.Int64
+  return %13
+}
+
+//--- inplace_other_case.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// CHECK: inplace_other_case.sil:[[@LINE+7]]:8: error: cannot interpret program: payload of case 1 read from case 0 at <stack allocation>.payload(1){{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $Optional<Builtin.Int64>
+  %1 = enum $Optional<Builtin.Int64>, #Optional.none!enumelt
+  store %1 to [trivial] %0
+  %3 = unchecked_inplace_enum_data_addr %0, #Optional.some!enumelt
+  %4 = load [trivial] %3
+  dealloc_stack %0
+  return %4
+}
+
+//--- borrow.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+enum E {
+  case a(Builtin.Int64)
+  case b(Builtin.Int64)
+}
+
+// The payload of case b, 42, read through the projection; the enum still
+// holds b(42) after it: 42 * 100 + 42. The scratch memory is deallocated
+// as it was allocated, uninitialized.
+// CHECK: sil-interpreter: main returned 4242
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $E
+  %1 = alloc_stack $E
+  %2 = integer_literal $Builtin.Int64, 42
+  %3 = enum $E, #E.b!enumelt, %2
+  store %3 to [trivial] %0
+  %5 = unchecked_borrow_enum_data_addr %0, #E.b!enumelt in %1
+  %6 = load [trivial] %5
+  %7 = load [trivial] %0
+  %8 = unchecked_enum_data %7, #E.b!enumelt
+  dealloc_stack %1
+  dealloc_stack %0
+  %11 = integer_literal $Builtin.Int64, 100
+  %12 = builtin "mul_Int64"(%6, %11) : $Builtin.Int64
+  %13 = builtin "add_Int64"(%12, %8) : $Builtin.Int64
+  return %13
+}
+
+//--- borrow_other_case.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+enum E {
+  case a(Builtin.Int64)
+  case b(Builtin.Int64)
+}
+
+// CHECK: borrow_other_case.sil:[[@LINE+9]]:8: error: cannot interpret program: payload of case 1 read from case 0(5 : Int64) at <stack allocation>.payload(1){{$}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
+bb0:
+  %0 = alloc_stack $E
+  %1 = alloc_stack $E
+  %2 = integer_literal $Builtin.Int64, 5
+  %3 = enum $E, #E.a!enumelt, %2
+  store %3 to [trivial] %0
+  %5 = unchecked_borrow_enum_data_addr %0, #E.b!enumelt in %1
+  %6 = load [trivial] %5
+  dealloc_stack %1
+  dealloc_stack %0
+  return %6
+}

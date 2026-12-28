@@ -21,23 +21,24 @@
 // SIL-DAG: builtin "int_ctlz_Int64"
 // SIL-DAG: builtin "int_cttz_Int64"
 
-// CHECK: 08 00 00 08 08 00 
-// CHECK-NEXT: 08 96 04 00 01 96 
-// CHECK-NEXT: 08 ff 08 00 00 
-// CHECK-NEXT: 08 10 01 03 04 
-// CHECK-NEXT: 10 0000 00 10 10 0000 
-// CHECK-NEXT: 10 0180 02 07 07 8001 
-// CHECK-NEXT: 10 ffff 10 00 00 ffff 
-// CHECK-NEXT: 20 80000000 01 00 1f 00000080 
-// CHECK-NEXT: 20 fffffffe 1f 00 01 feffffff 
-// CHECK-NEXT: 20 00c0ffee 10 08 01 eeffc000 
-// CHECK-NEXT: 40 0000000000000000 00 40 40 0000000000000000 
-// CHECK-NEXT: 40 0123456789abcdef 20 07 00 efcdab8967452301 
-// CHECK-NEXT: 40 ffffffffffffffff 40 00 00 ffffffffffffffff 
-// CHECK-NEXT: 40 8000000000000000 01 00 3f 0000000000000080 
-// CHECK-NEXT: 40 ffffffffffffffff 40 00 00 ffffffffffffffff 
-// CHECK-NEXT: 40 0000010000000000 01 17 28 0000000000010000 
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}08 00 00 08 08 00 {{$}}
+// CHECK-NEXT: {{^}}08 96 04 00 01 96 {{$}}
+// CHECK-NEXT: {{^}}08 ff 08 00 00 {{$}}
+// CHECK-NEXT: {{^}}08 10 01 03 04 {{$}}
+// CHECK-NEXT: {{^}}10 0000 00 10 10 0000 {{$}}
+// CHECK-NEXT: {{^}}10 0180 02 07 07 8001 {{$}}
+// CHECK-NEXT: {{^}}10 ffff 10 00 00 ffff {{$}}
+// CHECK-NEXT: {{^}}20 80000000 01 00 1f 00000080 {{$}}
+// CHECK-NEXT: {{^}}20 fffffffe 1f 00 01 feffffff {{$}}
+// CHECK-NEXT: {{^}}20 00c0ffee 10 08 01 eeffc000 {{$}}
+// CHECK-NEXT: {{^}}40 0000000000000000 00 40 40 0000000000000000 {{$}}
+// CHECK-NEXT: {{^}}40 0123456789abcdef 20 07 00 efcdab8967452301 {{$}}
+// CHECK-NEXT: {{^}}40 ffffffffffffffff 40 00 00 ffffffffffffffff {{$}}
+// CHECK-NEXT: {{^}}40 8000000000000000 01 00 3f 0000000000000080 {{$}}
+// CHECK-NEXT: {{^}}40 ffffffffffffffff 40 00 00 ffffffffffffffff {{$}}
+// CHECK-NEXT: {{^}}40 0000010000000000 01 17 28 0000000000010000 {{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 
 @_silgen_name("putchar")

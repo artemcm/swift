@@ -35,11 +35,11 @@
 // take apart stops it too. Destroys that run no deinit run on, and so does a
 // dead-end destroy, which destroys nothing.
 
-// ASSIGN:      exit status: 1
+// ASSIGN:      {{^}}exit status: 1{{$}}
 // ASSIGN-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // ASSIGN-NEXT: {{^}}  store %4 to [assign] %0{{$}}
 
-// COPY:      exit status: 1
+// COPY:      {{^}}exit status: 1{{$}}
 // COPY-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
 // COPY-NEXT: {{^}}  copy_addr [take] %0 to %1{{$}}
 
@@ -48,35 +48,35 @@
 // value is destroyed; assigning `nil` over a value runs the value's deinit.
 // (sil-opt runs these without the mandatory pipeline, which folds a copy of
 // a known `nil`.)
-// ASSIGN-OVER-NONE:      exit status: 1
+// ASSIGN-OVER-NONE:      {{^}}exit status: 1{{$}}
 // ASSIGN-OVER-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
 // ASSIGN-OVER-NONE-NEXT: {{^}}  destroy_addr %0{{$}}
 
-// ASSIGN-NONE:      exit status: 1
+// ASSIGN-NONE:      {{^}}exit status: 1{{$}}
 // ASSIGN-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
 // ASSIGN-NONE-NEXT: {{^}}  store %5 to [assign] %0{{$}}
 
-// COPY-OVER-NONE:      exit status: 1
+// COPY-OVER-NONE:      {{^}}exit status: 1{{$}}
 // COPY-OVER-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
 // COPY-OVER-NONE-NEXT: {{^}}  destroy_addr %0{{$}}
 
-// COPY-NONE:      exit status: 1
+// COPY-NONE:      {{^}}exit status: 1{{$}}
 // COPY-NONE-NEXT: error: cannot interpret program: destroying Optional<S> runs the deinit of S, which the interpreter does not run yet
 // COPY-NONE-NEXT: {{^}}  copy_addr [take] %1 to %0{{$}}
 
-// ENUM:      exit status: 1
+// ENUM:      {{^}}exit status: 1{{$}}
 // ENUM-NEXT: error: cannot interpret program: destroying E runs its deinit, which the interpreter does not run yet
 
-// TUPLE:      exit status: 1
+// TUPLE:      {{^}}exit status: 1{{$}}
 // TUPLE-NEXT: error: cannot interpret program: destroying (S, Builtin.Int32) runs the deinit of S, which the interpreter does not run yet
 
-// PARTIAL:      exit status: 1
+// PARTIAL:      {{^}}exit status: 1{{$}}
 // PARTIAL-NEXT: error: cannot interpret program: the deinits that destroying H runs are not known
 
-// NO-DEINIT: exit status: 7
+// NO-DEINIT: {{^}}exit status: 7{{$}}
 // QUIET-NOT: {{.}}
 
-// DEAD-END:      exit status: [[TRAP_STATUS]]
+// DEAD-END:      {{^}}exit status: [[TRAP_STATUS]]{{$}}
 // DEAD-END-NEXT: error: interpreted program trapped: unreachable executed
 
 //--- assign.sil

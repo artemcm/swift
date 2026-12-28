@@ -1,0 +1,107 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-swift-frontend -interpret-sil %t/names.swift -module-name M | od -An -tx1 | %FileCheck %s --check-prefix=NAMES
+// RUN: %target-sil-opt -sil-interpreter %t/no_newline.sil -o /dev/null | %FileCheck %s --check-prefix=NO-NEWLINE --match-full-lines
+// RUN: %target-sil-opt -sil-interpreter %t/newline.sil -o /dev/null | %FileCheck %s --check-prefix=NEWLINE --match-full-lines
+// RUN: %{python} %S/Inputs/broken_stdout.py unwritable %target-sil-opt -sil-interpreter %t/line_flush.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=LINE-FLUSH
+// REQUIRES: OS=macosx
+
+// putchar, by both of its names: imported from Darwin, which SIL calls by
+// the mangled name of its foreign entry point ($sSo7putcharys5Int32VACFTo),
+// and declared with @_silgen_name("putchar"). C's putchar writes the low
+// byte of its argument and returns that byte as an unsigned char (C11
+// 7.21.7.8 and 7.21.7.3), so putchar(321) writes A and gives 65, and
+// putchar(-191) writes A and gives 65, not -191. Expected output from
+// native `swiftc -Onone` for names.swift, and from C for the SIL cases.
+//
+// sil-opt reports `sil-interpreter: main returned <n>` on a line of its own:
+// after a newline it adds when the program's output does not end in one,
+// and with no blank line when it does.
+//
+// Output is passed on at each newline: with stdout unwritable, the run
+// stops at the putchar that writes the newline, before the program goes on
+// to trap. (Held until the run ends, the output would be dropped at the
+// trap, which reports the trap instead.)
+
+//--- names.swift
+import Darwin
+
+@_silgen_name("putchar")
+func cputchar(_ c: Int32) -> Int32
+
+let a = putchar(321)              // Darwin's putchar: writes A (0x41)
+_ = putchar(a == 65 ? 89 : 78)    // Y: the byte written, not 321
+let b = cputchar(-191)            // writes A (0x41)
+_ = cputchar(b == 65 ? 89 : 78)   // Y: zero-extended, not -191
+_ = putchar(10)
+let c = cputchar(0x1FF)           // writes 0xFF
+_ = putchar(c == 255 ? 89 : 78)   // Y
+_ = cputchar(10)
+
+// NAMES: 41 59 41 59 0a ff 59 0a
+
+//--- no_newline.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @$sSo7putcharys5Int32VACFTo : $@convention(c) (Int32) -> Int32
+
+// The program writes A and returns what putchar gave.
+// NO-NEWLINE:      A
+// NO-NEWLINE-NEXT: sil-interpreter: main returned 65
+// NO-NEWLINE-EMPTY:
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @$sSo7putcharys5Int32VACFTo : $@convention(c) (Int32) -> Int32
+  %1 = integer_literal $Builtin.Int32, 321
+  %2 = struct $Int32 (%1)
+  %3 = apply %0(%2) : $@convention(c) (Int32) -> Int32
+  %4 = struct_extract %3, #Int32._value
+  %5 = builtin "zext_Int32_Int64"(%4) : $Builtin.Int64
+  return %5
+}
+
+//--- newline.sil
+sil_stage canonical
+import Builtin
+
+sil @putchar : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+
+// The program writes A and a newline, and returns what the first putchar
+// gave, zero-extended from C's int: 65.
+// NEWLINE:      A
+// NEWLINE-NEXT: sil-interpreter: main returned 65
+// NEWLINE-EMPTY:
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @putchar : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+  %1 = integer_literal $Builtin.Int32, -191
+  %2 = apply %0(%1) : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+  %3 = integer_literal $Builtin.Int32, 10
+  %4 = apply %0(%3) : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+  %5 = builtin "sext_Int32_Int64"(%2) : $Builtin.Int64
+  return %5
+}
+
+//--- line_flush.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+
+// LINE-FLUSH-NOT: trapped
+// LINE-FLUSH: line_flush.sil:[[@LINE+9]]:8: error: cannot interpret program: the program's output cannot be written: Bad file descriptor
+// LINE-FLUSH-NOT: trapped
+// LINE-FLUSH: exit status: 1
+sil [ossa] @main : $@convention(thin) () -> Builtin.Int64 {
+bb0:
+  %0 = function_ref @putchar : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+  %1 = integer_literal $Builtin.Int32, 72
+  %2 = apply %0(%1) : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+  %3 = integer_literal $Builtin.Int32, 10
+  %4 = apply %0(%3) : $@convention(c) (Builtin.Int32) -> Builtin.Int32
+  %5 = builtin "int_trap"() : $Never
+  unreachable
+}

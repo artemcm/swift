@@ -32,7 +32,7 @@ if #available(macOS 14, *) {
   _ = putchar(89)
 }
 // AVAILABLE: A
-// AVAILABLE: exit status: 1
+// AVAILABLE: {{^}}exit status: 1{{$}}
 
 //--- unavailable.swift
 @_silgen_name("putchar")
@@ -47,7 +47,7 @@ func f() -> Int32 {
 }
 _ = putchar(f())
 // UNAVAILABLE: note: in 'f'
-// UNAVAILABLE: exit status: 1
+// UNAVAILABLE: {{^}}exit status: 1{{$}}
 
 //--- unreleased.swift
 @_silgen_name("putchar")

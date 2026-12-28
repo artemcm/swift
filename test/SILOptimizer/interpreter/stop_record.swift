@@ -99,16 +99,18 @@
 // RUN: %FileCheck %s --check-prefix=SAVED-SIL < %t/saved.sil
 // SAVED:      5
 // SAVED-NEXT: error: error opening '{{.*}}saved.sil' for output: {{.+}}
-// SAVED-NEXT: exit status: 1
+// SAVED-NEXT: {{^}}exit status: 1{{$}}
 // SAVED-SIL: sil_stage canonical
 // The value of an option that names no file, such as -module-name's, may
 // be the record's path, and the record replaces an earlier one there.
 // RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec > %t/rec.out 2>&1
 // RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec >> %t/rec.out 2>&1
 // RUN: %FileCheck %s --check-prefix=NOT-A-FILE < %t/rec.out
-// NOT-A-FILE: exit status: 0
+// NOT-A-FILE: {{^}}exit status: 0{{$}}
+// NOT-A-FILE-NOT: {{.}}
 // NOT-A-FILE-NEXT: kind: "exit"
-// NOT-A-FILE: exit status: 0
+// NOT-A-FILE: {{^}}exit status: 0{{$}}
+// NOT-A-FILE-NOT: {{.}}
 // NOT-A-FILE-NEXT: kind: "exit"
 // A run that ends at an argument refused before the SIL options are read
 // removes an earlier record too: one the frontend does not know, and one
@@ -140,7 +142,7 @@
 // RUN: %FileCheck %s --check-prefix=UNWRITABLE < %t/unwritable.out
 // UNWRITABLE:      5
 // UNWRITABLE-NEXT: error: error opening '{{.*}}record.json' for output: {{.+}}
-// UNWRITABLE-NEXT: exit status: 1
+// UNWRITABLE-NEXT: {{^}}exit status: 1{{$}}
 
 // The record goes to a file: not to stdout, "-", which the program's
 // output takes, and not to an empty path.
@@ -182,7 +184,8 @@ _ = putchar(53)
 _ = putchar(10)
 
 // EXIT:      5
-// EXIT-NEXT: exit status: 0
+// EXIT-NEXT: {{^}}exit status: 0{{$}}
+// EXIT-NOT: {{.}}
 // EXIT-NEXT: kind: "exit"
 // EXIT-NEXT: category: "returned"
 // EXIT-NEXT: instruction: null
@@ -204,7 +207,7 @@ func add(_ a: Int8, _ b: Int8) -> Int8 {
 
 _ = add(100, 100)
 
-// TRAP:      exit status: [[TRAP_STATUS]]
+// TRAP:      {{^}}exit status: [[TRAP_STATUS]]{{$}}
 // TRAP-NEXT: kind: "trap"
 // TRAP-NEXT: category: "program"
 // TRAP-NEXT: instruction: "cond_fail"
@@ -226,7 +229,7 @@ func bump(_ x: inout Int32) {
 
 bump(&counter)
 
-// ABORT:      exit status: 134
+// ABORT:      {{^}}exit status: 134{{$}}
 // ABORT-NEXT: kind: "abort"
 // ABORT-NEXT: category: "program"
 // ABORT-NEXT: instruction: "begin_access"
@@ -245,7 +248,7 @@ final class Box {
 // CLASS: class.swift:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: instruction not implemented: `{{.*}}alloc_ref $Box`
 let box = Box()
 
-// CLASS:      exit status: 1
+// CLASS:      {{^}}exit status: 1{{$}}
 // CLASS-NEXT: kind: "limitation"
 // CLASS-NEXT: category: "instruction"
 // CLASS-NEXT: instruction: "alloc_ref"
@@ -264,7 +267,7 @@ while n < 1000 {
 
 // LIMIT: limit.swift:[[LINE:[0-9]+]]:[[COLUMN:[0-9]+]]: error: cannot interpret program: step limit of 100 reached
 
-// LIMIT:      exit status: 1
+// LIMIT:      {{^}}exit status: 1{{$}}
 // LIMIT-NEXT: kind: "limitation"
 // LIMIT-NEXT: category: "limit"
 // LIMIT-NEXT: instruction: "{{[a-z_]+}}"

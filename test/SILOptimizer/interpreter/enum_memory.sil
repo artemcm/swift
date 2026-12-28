@@ -39,7 +39,8 @@ bb3:
 }
 
 // 42 from some(42), then 7 from none with default 7: 42 * 100 + 7.
-// CHECK: sil-interpreter: main returned 4207
+// CHECK: {{^}}sil-interpreter: main returned 4207{{$}}
+// CHECK-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %value = alloc_stack $Int32

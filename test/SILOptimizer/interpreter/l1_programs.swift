@@ -73,19 +73,20 @@ func counter() -> () -> Int {
 out(counter()())
 #endif
 
-// CHECK:      24
-// CHECK-NEXT: 10
-// CHECK-NEXT: 9
-// CHECK-NEXT: 22
-// CHECK-NEXT: 12
-// CHECK-NEXT: 2250
-// CHECK-NEXT: 1999023
-// CHECK-NEXT: 2147483
-// CHECK-NEXT: 0
-// CHECK-NEXT: exit status: 0
+// CHECK:      {{^}}24{{$}}
+// CHECK-NEXT: {{^}}10{{$}}
+// CHECK-NEXT: {{^}}9{{$}}
+// CHECK-NEXT: {{^}}22{{$}}
+// CHECK-NEXT: {{^}}12{{$}}
+// CHECK-NEXT: {{^}}2250{{$}}
+// CHECK-NEXT: {{^}}1999023{{$}}
+// CHECK-NEXT: {{^}}2147483{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT:  {{.}}
 
-// BOX-OUT:      2147483
+// BOX-OUT:      {{^}}2147483{{$}}
 // BOX-OUT-NEXT: {{^}}0{{$}}
-// BOX-OUT-NEXT: exit status: 1
+// BOX-OUT-NEXT: {{^}}exit status: 1{{$}}
 // BOX-ERR:      error: cannot interpret program: instruction not implemented: `{{.*}}alloc_box

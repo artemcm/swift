@@ -1,6 +1,7 @@
 // RUN: %empty-directory(%t)
-// RUN: %{python} %S/Inputs/exit_status.py %silint -target %target-triple -sdk %sdk %s -module-name M > %t/run.out
+// RUN: %{python} %S/Inputs/exit_status.py %silint -target %target-triple -sdk %sdk %s -module-name M > %t/run.out 2> %t/run.err
 // RUN: %FileCheck %s --check-prefix=OUT < %t/run.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/run.err
 // RUN: %{python} %S/Inputs/exit_status.py %silint -target %target-triple -sdk %sdk %s -module-name M -D TRAP > %t/trap.out 2> %t/trap.err
 // RUN: %FileCheck %s --check-prefix=TRAP-OUT -DTRAP_STATUS=%trap-status < %t/trap.out
 // RUN: %FileCheck %s --check-prefix=TRAP-ERR < %t/trap.err
@@ -45,12 +46,15 @@ _ = putchar(10)
 _ = bump(Int.max)
 #endif
 
-// OUT:      Hi
-// OUT-NEXT: exit status: 0
+// OUT:      {{^}}Hi{{$}}
+// OUT-NEXT: {{^}}exit status: 0{{$}}
+// OUT-NOT:  {{.}}
+// QUIET-NOT: {{.}}
 
-// TRAP-OUT:      Hi
-// TRAP-OUT-NEXT: exit status: [[TRAP_STATUS]]
+// TRAP-OUT:      {{^}}Hi{{$}}
+// TRAP-OUT-NEXT: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 // TRAP-ERR: error: interpreted program trapped: arithmetic overflow
 
-// OUT-ONLY: Hi
+// OUT-ONLY: {{^}}Hi{{$}}
+// OUT-ONLY-NOT: {{.}}
 // FALLBACK: warning: no such sysroot directory: '{{.*}}no-such-sdk'

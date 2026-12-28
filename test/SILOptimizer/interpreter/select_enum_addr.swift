@@ -32,9 +32,10 @@ func run(_ start: Int?) -> Int {
   return c?.n ?? 0
 }
 
-// CHECK: 18
-// CHECK-NEXT: 0
-// CHECK-NEXT: exit status: 0
+// CHECK: {{^}}18{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
+// CHECK-NOT: {{.}}
 // QUIET-NOT: {{.}}
 digits(run(3))
 _ = putchar(10)
