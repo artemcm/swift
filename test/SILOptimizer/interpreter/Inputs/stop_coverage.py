@@ -4,7 +4,7 @@
 A stop site is a place in the interpreter module or its pass that ends a
 run with a message of its own:
 
-- a call of `limitation`, `programTrap` or `programAbort`;
+- a call of `limitation`, `programTrap`, `programAbort` or `undefinedResult`;
 - a `MemoryError`, `BuiltinError`, `OperandError` or `DecodeError` made
   with a message, or an `UndefinedOperand` thrown (the decoder's catch
   gives it the text "operand defined outside the function");
@@ -288,7 +288,7 @@ def message_constants(texts):
     return constants
 
 
-CALL = re.compile(r"(?<![\w.])(?:\w+\.)?(limitation|programTrap|programAbort)\(|"
+CALL = re.compile(r"(?<![\w.])(?:\w+\.)?(limitation|programTrap|programAbort|undefinedResult)\(|"
                   r"\b(MemoryError|BuiltinError|OperandError|DecodeError)\(|"
                   r"\b(UndefinedOperand)\(\)|"
                   r"\.(unsupported|trap|fatalError)\(|"
@@ -315,7 +315,7 @@ def find_sites(path, text, formats, constants):
         open_paren = m.end() - 1
         end = skip_balanced(text, open_paren)
         arguments = split_arguments(strip_comments(text[open_paren + 1:end - 1]))
-        if kind in ("limitation", "programTrap", "programAbort"):
+        if kind in ("limitation", "programTrap", "programAbort", "undefinedResult"):
             message = arguments[0] if arguments else ""
         elif kind in ("MemoryError", "BuiltinError", "OperandError", "DecodeError", "typeQuery"):
             message = labeled(arguments, "else" if kind == "typeQuery" else "message")

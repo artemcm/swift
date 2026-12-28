@@ -19,7 +19,7 @@ import Swift
 
 // DIVIDE: string_literal utf8 "see http: //x"
 // DIVIDE: builtin "sdiv_Int32"({{.*}}) : $Builtin.Int32  // stopped
-// DIVIDE: error: interpreted program trapped: division by zero
+// DIVIDE: error: cannot interpret program: division by zero: the result is undefined
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
   %0 = string_literal utf8 "see http: //x"

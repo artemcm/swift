@@ -10,14 +10,15 @@
 //
 //===----------------------------------------------------------------------===//
 
-/// Undefined behaviour in a builtin. Division by zero and the like trap
-/// instead of choosing a value. A result that LLVM leaves undefined where
-/// native code does not trap (a zero count of zero with the zero-is-poison
-/// flag, `assumeNonNegative` of a negative value), which only SIL reaches,
-/// stops the run instead, with kind `undefined` (`Roadmap.md` decision 10).
+/// Undefined behaviour in a builtin: a result that LLVM leaves undefined,
+/// such as division by zero, a shift by the width or more, or a count of
+/// zeros of zero with the zero-is-poison flag. Native arm64 code traps at
+/// none of them (it keeps whatever the hardware gives), and only SIL, or
+/// Swift built with `-parse-stdlib`, reaches them, so the run stops with
+/// kind `undefined` rather than choose a value (`Roadmap.md` decision 10).
 struct BuiltinError: StopReason {
   let message: String
-  var kind: StopKind = .trap
+  var kind: StopKind { .undefined }
   var category: StopCategory { .operation }
 }
 
@@ -52,7 +53,7 @@ enum Builtins {
       return .int(IntValue(bits: args[0].bits.byteSwapped >> UInt64(64 - w), width: w))
     case .assumeNonNegative:
       guard args[0].signed >= 0 else {
-        throw BuiltinError(message: "assumeNonNegative of \(args[0].signed): the result is undefined", kind: .undefined)
+        throw BuiltinError(message: "assumeNonNegative of \(args[0].signed): the result is undefined")
       }
       return .int(args[0])
     }
@@ -69,7 +70,7 @@ enum Builtins {
       if x.bits == 0 {
         guard !args[1].isTrue else {
           let name = count == .leadingZeros ? "int_ctlz" : "int_cttz"
-          throw BuiltinError(message: "\(name) of 0 with is_zero_poison set: the result is undefined", kind: .undefined)
+          throw BuiltinError(message: "\(name) of 0 with is_zero_poison set: the result is undefined")
         }
         n = w
       } else {
@@ -90,7 +91,7 @@ enum Builtins {
     case .xor: return IntValue(bits: a.bits ^ b.bits, width: w)
     case .shl, .lshr, .ashr:
       guard b.unsigned < UInt64(w) else {
-        throw BuiltinError(message: "shift by \(b.unsigned) of an \(w)-bit integer")
+        throw BuiltinError(message: "shift by \(b.unsigned) of an integer of \(w) bits: the result is undefined")
       }
       let n = b.unsigned
       switch op {
@@ -99,13 +100,13 @@ enum Builtins {
       default: return IntValue(signed: a.signed >> Int64(n), width: w)
       }
     case .sdiv, .srem:
-      guard b.signed != 0 else { throw BuiltinError(message: "division by zero") }
+      guard b.signed != 0 else { throw BuiltinError(message: "division by zero: the result is undefined") }
       if a.signed == minSigned(w) && b.signed == -1 {
-        throw BuiltinError(message: "signed division overflow")
+        throw BuiltinError(message: "signed division overflow: the result is undefined")
       }
       return IntValue(signed: op == .sdiv ? a.signed / b.signed : a.signed % b.signed, width: w)
     case .udiv, .urem:
-      guard b.unsigned != 0 else { throw BuiltinError(message: "division by zero") }
+      guard b.unsigned != 0 else { throw BuiltinError(message: "division by zero: the result is undefined") }
       return IntValue(bits: op == .udiv ? a.unsigned / b.unsigned : a.unsigned % b.unsigned, width: w)
     }
   }

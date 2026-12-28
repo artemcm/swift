@@ -5,7 +5,7 @@
 // RUN: %{python} %S/Inputs/stop_coverage.py --missing %swift_src_root | %FileCheck %s
 
 // CHECK-NOT: NOT COVERED
-// CHECK: stop_coverage: kinds: BuiltinError {{[1-9][0-9]*}}, DecodeError {{[1-9][0-9]*}}, MemoryError {{[1-9][0-9]*}}, OperandError {{[1-9][0-9]*}}, UndefinedOperand {{[1-9][0-9]*}}, diagnostic {{[1-9][0-9]*}}, fatalError {{[1-9][0-9]*}}, limitation {{[1-9][0-9]*}}, programAbort {{[1-9][0-9]*}}, programTrap {{[1-9][0-9]*}}, trap {{[1-9][0-9]*}}, typeQuery {{[1-9][0-9]*}}, unsupported {{[1-9][0-9]*}}
+// CHECK: stop_coverage: kinds: BuiltinError {{[1-9][0-9]*}}, DecodeError {{[1-9][0-9]*}}, MemoryError {{[1-9][0-9]*}}, OperandError {{[1-9][0-9]*}}, UndefinedOperand {{[1-9][0-9]*}}, diagnostic {{[1-9][0-9]*}}, fatalError {{[1-9][0-9]*}}, limitation {{[1-9][0-9]*}}, programAbort {{[1-9][0-9]*}}, programTrap {{[1-9][0-9]*}}, trap {{[1-9][0-9]*}}, typeQuery {{[1-9][0-9]*}}, undefinedResult {{[1-9][0-9]*}}, unsupported {{[1-9][0-9]*}}
 // CHECK: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 0 with neither
 
 // The checker finds every kind of stop site in the tree (the kinds line),
@@ -54,9 +54,10 @@
 // UNTESTED-NEXT: Untested.swift:24  limitation  "a stop after a slash pair in a string"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:25  limitation  "a stop called through self"  NOT COVERED
 // UNTESTED-NEXT: Untested.swift:26  programTrap  "zip"  NOT COVERED
+// UNTESTED-NEXT: Untested.swift:27  undefinedResult  "an undefined result that no test checks"  NOT COVERED
 // UNTESTED-NEXT: - Untested.swift:9: the note names missing_test.sil, which is not a test in test/SILOptimizer/interpreter
 // UNTESTED-NEXT: stop_coverage: kinds: {{.*}}
-// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 18 with neither
+// UNTESTED-NEXT: stop_coverage: {{[0-9]+}} sites: {{[0-9]+}} with a test, {{[0-9]+}} with a note, 19 with neither
 
 //--- Untested.swift
 func f() throws { throw limitation("a stop that no test checks") }
@@ -85,3 +86,4 @@ let u = typeQuery(0, else: "a type query that no test checks")
 func v() throws { let url = "a//b"; throw engine.limitation("a stop after a slash pair in a string") }
 func w() throws { throw self.limitation("a stop called through self") }
 func x() throws { throw programTrap("zip") }
+func y() throws { throw undefinedResult("an undefined result that no test checks") }

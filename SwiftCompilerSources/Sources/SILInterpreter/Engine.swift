@@ -97,13 +97,14 @@ public enum StopKind: String, Sendable {
   /// The program does something the interpreter cannot interpret yet, or a
   /// limit is reached.
   case limitation
-  /// The program reaches a result that LLVM leaves undefined where native
-  /// code does not trap, such as `int_ctlz` of 0 with the zero-is-poison
-  /// flag (`Roadmap.md` decision 10). The run stops as for a limitation.
+  /// The program reaches a result that LLVM leaves undefined, where native
+  /// code does not trap but keeps whatever the hardware gives: division by
+  /// zero, `int_ctlz` of 0 with the zero-is-poison flag, a throw to a caller
+  /// that does not catch it (`Roadmap.md` decision 10). The run stops as for
+  /// a limitation.
   case undefined
   /// A trap of the program itself (`cond_fail`, `unreachable`, a fatal
-  /// error, undefined behaviour in a builtin), which compiled code ends with
-  /// a trap instruction.
+  /// error), which compiled code ends with a trap instruction.
   case trap
   /// A failure of the program that compiled code ends with `abort()`
   /// (SIGABRT), as the runtime's exclusivity checking does.
@@ -133,8 +134,8 @@ public enum StopCategory: String, Sendable {
   /// reinterpreted as another type, a pointer `address_to_pointer` did not
   /// make, or a global read before it is allocated.
   case memory
-  /// A builtin operation that traps, such as division by zero, or whose
-  /// result is undefined.
+  /// An operation whose result is undefined: a builtin, such as division by
+  /// zero, or a throw to a caller that does not catch it.
   case operation
   /// Another trap or abort of the program: `cond_fail`, `unreachable`, a
   /// fatal error, an exclusivity conflict.
@@ -737,9 +738,11 @@ public struct Engine<Host: InterpreterHost> {
           traceEvent(.threw, of: frame,
                      "throw \(Tracer.name(of: frame.code.function))" + (error.map { " = \(Tracer.format($0))" } ?? ""))
           guard case .tryCall(_, let errorBlock) = frame.continuation else {
-            // Only try_apply calls a function that can throw: a throw elsewhere
-            // means the program let an error escape main.
-            throw programTrap("an error was thrown and not caught")
+            // Only try_apply calls a function that can throw. A throw out of
+            // an apply [nothrow], or out of the entry point, returns to code
+            // that reads no error: compiled code runs on with whatever the
+            // registers hold.
+            throw undefinedResult("an error was thrown where no try_apply catches it: the result is undefined")
           }
           popFinishedFrame()
           try enter(block: errorBlock, argument: error, in: callerFrame())
@@ -1439,6 +1442,11 @@ public struct Engine<Host: InterpreterHost> {
 
   func programAbort(_ message: String) -> Trap {
     Trap(kind: .abort, category: .program, message: message)
+  }
+
+  /// A stop at an operation whose result is undefined (`StopKind.undefined`).
+  func undefinedResult(_ message: String) -> Trap {
+    Trap(kind: .undefined, category: .operation, message: message)
   }
 
   func limitation(_ message: String, category: StopCategory = .run) -> Trap {

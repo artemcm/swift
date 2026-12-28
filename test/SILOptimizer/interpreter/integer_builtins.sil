@@ -14,16 +14,16 @@
 // signedness, each also at the widths where its signed counterpart gives
 // another answer. checks.sil compares every result with the one LLVM's
 // instruction gives and returns the comparisons that failed, bit N for the
-// Nth. The other files are undefined behaviour in LLVM, which the
-// interpreter traps on: a shift by the width or more, the signed division
-// of the minimum by -1 (at 64 bits and narrower), and unsigned division by
-// zero.
+// Nth. The other files are undefined behaviour in LLVM, which stops the
+// interpreter (undefined_results.sil has more): a shift by the width or
+// more, the signed division of the minimum by -1 (at 64 bits and
+// narrower), and unsigned division by zero.
 
 // CHECKS: sil-interpreter: main returned 0
-// SHIFT:  error: interpreted program trapped: shift by 8 of an 8-bit integer
-// SDIV:   error: interpreted program trapped: signed division overflow
-// SREM:   error: interpreted program trapped: signed division overflow
-// UDIV:   error: interpreted program trapped: division by zero
+// SHIFT:  error: cannot interpret program: shift by 8 of an integer of 8 bits: the result is undefined
+// SDIV:   error: cannot interpret program: signed division overflow: the result is undefined
+// SREM:   error: cannot interpret program: signed division overflow: the result is undefined
+// UDIV:   error: cannot interpret program: division by zero: the result is undefined
 
 //--- checks.sil
 sil_stage canonical

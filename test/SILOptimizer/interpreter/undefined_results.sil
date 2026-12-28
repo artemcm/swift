@@ -1,0 +1,325 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %{python} %S/Inputs/stop_record.py %t/shl.json %target-sil-opt -sil-interpreter %t/shl.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SHL
+// RUN: %{python} %S/Inputs/stop_record.py %t/lshr.json %target-sil-opt -sil-interpreter %t/lshr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=LSHR
+// RUN: %{python} %S/Inputs/stop_record.py %t/ashr.json %target-sil-opt -sil-interpreter %t/ashr.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=ASHR
+// RUN: %{python} %S/Inputs/stop_record.py %t/sdiv.json %target-sil-opt -sil-interpreter %t/sdiv.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SDIV
+// RUN: %{python} %S/Inputs/stop_record.py %t/srem.json %target-sil-opt -sil-interpreter %t/srem.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SREM
+// RUN: %{python} %S/Inputs/stop_record.py %t/udiv.json %target-sil-opt -sil-interpreter %t/udiv.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UDIV
+// RUN: %{python} %S/Inputs/stop_record.py %t/urem.json %target-sil-opt -sil-interpreter %t/urem.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=UREM
+// RUN: %{python} %S/Inputs/stop_record.py %t/sdiv_min.json %target-sil-opt -sil-interpreter %t/sdiv_min.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SDIV-MIN
+// RUN: %{python} %S/Inputs/stop_record.py %t/srem_min.json %target-sil-opt -sil-interpreter %t/srem_min.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=SREM-MIN
+// RUN: %{python} %S/Inputs/stop_record.py %t/fptosi.json %target-sil-opt -sil-interpreter %t/fptosi.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FPTOSI
+// RUN: %{python} %S/Inputs/stop_record.py %t/fptosi_nan.json %target-sil-opt -sil-interpreter %t/fptosi_nan.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FPTOSI-NAN
+// RUN: %{python} %S/Inputs/stop_record.py %t/fptoui.json %target-sil-opt -sil-interpreter %t/fptoui.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=FPTOUI
+// RUN: %{python} %S/Inputs/stop_record.py %t/nothrow.json %target-swift-frontend -interpret-sil %t/nothrow.sil 2>&1 | %FileCheck %s --check-prefix=NOTHROW
+// RUN: %{python} %S/Inputs/stop_record.py %t/main_throws.json %target-sil-opt -sil-interpreter %t/main_throws.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MAIN-THROWS
+
+// Results that LLVM leaves undefined stop the run with kind undefined and
+// exit status 1 (Roadmap.md decision 10), where native arm64 code traps at
+// none of them but keeps what the hardware gives (sdiv by 0 gives 0, a
+// shift by 64 shifts by 0): a shift by the width or more, division or
+// remainder by zero, the signed division of the minimum by -1, a float to
+// integer conversion out of range, and an error thrown to a caller that
+// reads none (an apply [nothrow], or the entry point). Only SIL, or Swift
+// built with -parse-stdlib, reaches them; Swift's own operators check
+// first. swift-frontend gives the same status as sil-opt (NOTHROW).
+
+//--- shl.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SHL: error: cannot interpret program: shift by 64 of an integer of 64 bits: the result is undefined
+// SHL: exit status: 1
+// SHL-NEXT: kind: "undefined"
+// SHL-NEXT: category: "operation"
+// SHL-NEXT: instruction: "builtin"
+// SHL-NEXT: builtin: "shl_Int64"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 3
+  %1 = integer_literal $Builtin.Int64, 64
+  %2 = builtin "shl_Int64"(%0, %1) : $Builtin.Int64
+  %3 = builtin "trunc_Int64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- lshr.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// LSHR: error: cannot interpret program: shift by 40 of an integer of 32 bits: the result is undefined
+// LSHR: exit status: 1
+// LSHR-NEXT: kind: "undefined"
+// LSHR-NEXT: category: "operation"
+// LSHR-NEXT: instruction: "builtin"
+// LSHR-NEXT: builtin: "lshr_Int32"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 3
+  %1 = integer_literal $Builtin.Int32, 40
+  %2 = builtin "lshr_Int32"(%0, %1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- ashr.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// A count read as unsigned: -1 is a shift by 65535.
+// ASHR: error: cannot interpret program: shift by 65535 of an integer of 16 bits: the result is undefined
+// ASHR: exit status: 1
+// ASHR-NEXT: kind: "undefined"
+// ASHR-NEXT: category: "operation"
+// ASHR-NEXT: instruction: "builtin"
+// ASHR-NEXT: builtin: "ashr_Int16"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int16, -8
+  %1 = integer_literal $Builtin.Int16, -1
+  %2 = builtin "ashr_Int16"(%0, %1) : $Builtin.Int16
+  %3 = builtin "sext_Int16_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- sdiv.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SDIV: error: cannot interpret program: division by zero: the result is undefined
+// SDIV: exit status: 1
+// SDIV-NEXT: kind: "undefined"
+// SDIV-NEXT: category: "operation"
+// SDIV-NEXT: instruction: "builtin"
+// SDIV-NEXT: builtin: "sdiv_Int64"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 7
+  %1 = integer_literal $Builtin.Int64, 0
+  %2 = builtin "sdiv_Int64"(%0, %1) : $Builtin.Int64
+  %3 = builtin "trunc_Int64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- srem.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SREM: error: cannot interpret program: division by zero: the result is undefined
+// SREM: exit status: 1
+// SREM-NEXT: kind: "undefined"
+// SREM-NEXT: category: "operation"
+// SREM-NEXT: instruction: "builtin"
+// SREM-NEXT: builtin: "srem_Int32"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  %1 = integer_literal $Builtin.Int32, 0
+  %2 = builtin "srem_Int32"(%0, %1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- udiv.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// UDIV: error: cannot interpret program: division by zero: the result is undefined
+// UDIV: exit status: 1
+// UDIV-NEXT: kind: "undefined"
+// UDIV-NEXT: category: "operation"
+// UDIV-NEXT: instruction: "builtin"
+// UDIV-NEXT: builtin: "udiv_Int8"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int8, 7
+  %1 = integer_literal $Builtin.Int8, 0
+  %2 = builtin "udiv_Int8"(%0, %1) : $Builtin.Int8
+  %3 = builtin "zext_Int8_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- urem.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// UREM: error: cannot interpret program: division by zero: the result is undefined
+// UREM: exit status: 1
+// UREM-NEXT: kind: "undefined"
+// UREM-NEXT: category: "operation"
+// UREM-NEXT: instruction: "builtin"
+// UREM-NEXT: builtin: "urem_Int64"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 7
+  %1 = integer_literal $Builtin.Int64, 0
+  %2 = builtin "urem_Int64"(%0, %1) : $Builtin.Int64
+  %3 = builtin "trunc_Int64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- sdiv_min.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SDIV-MIN: error: cannot interpret program: signed division overflow: the result is undefined
+// SDIV-MIN: exit status: 1
+// SDIV-MIN-NEXT: kind: "undefined"
+// SDIV-MIN-NEXT: category: "operation"
+// SDIV-MIN-NEXT: instruction: "builtin"
+// SDIV-MIN-NEXT: builtin: "sdiv_Int64"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int64, -9223372036854775808
+  %1 = integer_literal $Builtin.Int64, -1
+  %2 = builtin "sdiv_Int64"(%0, %1) : $Builtin.Int64
+  %3 = builtin "trunc_Int64_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- srem_min.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// SREM-MIN: error: cannot interpret program: signed division overflow: the result is undefined
+// SREM-MIN: exit status: 1
+// SREM-MIN-NEXT: kind: "undefined"
+// SREM-MIN-NEXT: category: "operation"
+// SREM-MIN-NEXT: instruction: "builtin"
+// SREM-MIN-NEXT: builtin: "srem_Int16"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int16, -32768
+  %1 = integer_literal $Builtin.Int16, -1
+  %2 = builtin "srem_Int16"(%0, %1) : $Builtin.Int16
+  %3 = builtin "sext_Int16_Int32"(%2) : $Builtin.Int32
+  %4 = struct $Int32 (%3)
+  return %4
+}
+
+//--- fptosi.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// The message shows the operand as given, not rounded toward zero.
+// FPTOSI: error: cannot interpret program: fptosi of 2147483648.5, which does not fit in Int32: the result is undefined
+// FPTOSI: exit status: 1
+// FPTOSI-NEXT: kind: "undefined"
+// FPTOSI-NEXT: category: "operation"
+// FPTOSI-NEXT: instruction: "builtin"
+// FPTOSI-NEXT: builtin: "fptosi_FPIEEE64_Int32"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x41E0000000100000 // 2147483648.5
+  %1 = builtin "fptosi_FPIEEE64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  return %2
+}
+
+//--- fptosi_nan.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// FPTOSI-NAN: error: cannot interpret program: fptosi of nan, which does not fit in Int64: the result is undefined
+// FPTOSI-NAN: exit status: 1
+// FPTOSI-NAN-NEXT: kind: "undefined"
+// FPTOSI-NAN-NEXT: category: "operation"
+// FPTOSI-NAN-NEXT: instruction: "builtin"
+// FPTOSI-NAN-NEXT: builtin: "fptosi_FPIEEE64_Int64"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE64, 0x7FF8000000000000 // nan
+  %1 = builtin "fptosi_FPIEEE64_Int64"(%0) : $Builtin.Int64
+  %2 = builtin "trunc_Int64_Int32"(%1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- fptoui.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// -1.5 rounds toward zero to -1, which UInt8 does not hold.
+// FPTOUI: error: cannot interpret program: fptoui of -1.5, which does not fit in UInt8: the result is undefined
+// FPTOUI: exit status: 1
+// FPTOUI-NEXT: kind: "undefined"
+// FPTOUI-NEXT: category: "operation"
+// FPTOUI-NEXT: instruction: "builtin"
+// FPTOUI-NEXT: builtin: "fptoui_FPIEEE32_Int8"
+sil [ossa] @main : $@convention(c) () -> Int32 {
+bb0:
+  %0 = float_literal $Builtin.FPIEEE32, 0xBFC00000 // -1.5
+  %1 = builtin "fptoui_FPIEEE32_Int8"(%0) : $Builtin.Int8
+  %2 = builtin "zext_Int8_Int32"(%1) : $Builtin.Int32
+  %3 = struct $Int32 (%2)
+  return %3
+}
+
+//--- nothrow.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// An apply [nothrow] of a function that throws: the caller reads no error.
+// NOTHROW: error: cannot interpret program: an error was thrown where no try_apply catches it: the result is undefined
+// NOTHROW: note: in @thrower
+// NOTHROW: note: in @main
+// NOTHROW: exit status: 1
+// NOTHROW-NEXT: kind: "undefined"
+// NOTHROW-NEXT: category: "operation"
+// NOTHROW-NEXT: instruction: "throw"
+// NOTHROW-NEXT: builtin: null
+// NOTHROW-NEXT: function: "thrower"
+sil [ossa] @thrower : $@convention(thin) () -> @error Int {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 3
+  %1 = struct $Int (%0)
+  throw %1
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @thrower : $@convention(thin) () -> @error Int
+  %1 = apply [nothrow] %0() : $@convention(thin) () -> @error Int
+  %2 = integer_literal $Builtin.Int32, 0
+  return %2
+}
+
+//--- main_throws.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// An entry point that throws: whatever runs it reads no error.
+// MAIN-THROWS: error: cannot interpret program: an error was thrown where no try_apply catches it: the result is undefined
+// MAIN-THROWS: exit status: 1
+// MAIN-THROWS-NEXT: kind: "undefined"
+// MAIN-THROWS-NEXT: category: "operation"
+// MAIN-THROWS-NEXT: instruction: "throw"
+// MAIN-THROWS-NEXT: builtin: null
+// MAIN-THROWS-NEXT: function: "main"
+sil [ossa] @main : $@convention(thin) () -> (Builtin.Int32, @error Int) {
+bb0:
+  %0 = integer_literal $Builtin.Int64, 3
+  %1 = struct $Int (%0)
+  throw %1
+}

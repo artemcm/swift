@@ -22,9 +22,9 @@
 // RUN: %FileCheck %s --check-prefix=OVERFLOW-OUT < %t/overflow.out
 
 // Every way the SIL interpreter stops before main returns. A trap of the
-// program (overflow, division by zero) is "interpreted program trapped"; a
-// construct the interpreter cannot run, or a limit, is "cannot interpret
-// program". Either is an error at the instruction, then a note per frame of
+// program (overflow) is "interpreted program trapped"; a construct the
+// interpreter cannot run, a limit, or a result LLVM leaves undefined
+// (division by zero) is "cannot interpret program". Either is an error at the instruction, then a note per frame of
 // the interpreted stack, innermost first; deep stacks elide their middle.
 // What the program wrote before the trap stays on stdout.
 
@@ -74,7 +74,7 @@ sil_stage canonical
 import Builtin
 import Swift
 
-// DIVIDE: divide.sil:[[@LINE+6]]:{{[0-9]+}}: error: interpreted program trapped: division by zero
+// DIVIDE: divide.sil:[[@LINE+6]]:{{[0-9]+}}: error: cannot interpret program: division by zero: the result is undefined
 // DIVIDE: divide.sil:[[@LINE+5]]:{{[0-9]+}}: note: in @main
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:
@@ -199,9 +199,9 @@ import Builtin
 import Swift
 
 // fptosi of a value that does not fit is undefined in LLVM (poison); the
-// interpreter traps instead of choosing a value. (Swift's conversions check
+// interpreter stops instead of choosing a value. (Swift's conversions check
 // the range before they reach the builtin.)
-// FPTOSI: error: interpreted program trapped: fptosi of 1e+300, which does not fit in Int64
+// FPTOSI: error: cannot interpret program: fptosi of 1e+300, which does not fit in Int64: the result is undefined
 // FPTOSI: note: in @main
 sil [ossa] @main : $@convention(c) () -> Int32 {
 bb0:

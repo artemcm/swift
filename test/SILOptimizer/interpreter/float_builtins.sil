@@ -11,11 +11,11 @@
 // (computed with Python's doubles, rounded once to 32 bits for Float) and
 // returns the checks that failed, bit N for the Nth. A conversion to an
 // unsigned integer that does not fit is undefined behaviour in LLVM, which
-// the interpreter traps on.
+// stops the interpreter.
 
 // CHECKS:       sil-interpreter: main returned 0
-// FPTOUI:       error: interpreted program trapped: fptoui of -1.0, which does not fit in UInt32
-// FPTOUI-LARGE: error: interpreted program trapped: fptoui of 1.8446744073709552e+19, which does not fit in UInt64
+// FPTOUI:       error: cannot interpret program: fptoui of -1.0, which does not fit in UInt32: the result is undefined
+// FPTOUI-LARGE: error: cannot interpret program: fptoui of 1.8446744073709552e+19, which does not fit in UInt64: the result is undefined
 
 //--- checks.sil
 sil_stage canonical

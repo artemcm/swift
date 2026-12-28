@@ -157,17 +157,20 @@ enum Floats {
       }
       return .float(FloatValue(signed ? Double(n.signed) : Double(n.unsigned), width: 64))
     case .toInteger(let signed, let width):
-      let d = try float(0).double.rounded(.towardZero)
+      // The message shows the operand as given; the range check is of its
+      // value rounded toward zero, which is what the conversion keeps.
+      let operand = try float(0).double
+      let d = operand.rounded(.towardZero)
       if signed {
         let limit = width == 64 ? 9.223372036854775808e18 : Double(Int64(1) << Int64(width - 1))
         guard d >= -limit && d < limit else {
-          throw BuiltinError(message: "fptosi of \(d), which does not fit in Int\(width)")
+          throw BuiltinError(message: "fptosi of \(operand), which does not fit in Int\(width): the result is undefined")
         }
         return .int(IntValue(signed: Int64(d), width: width))
       }
       let limit = width == 64 ? 1.8446744073709551616e19 : Double(UInt64(1) << UInt64(width))
       guard d >= 0 && d < limit else {
-        throw BuiltinError(message: "fptoui of \(d), which does not fit in UInt\(width)")
+        throw BuiltinError(message: "fptoui of \(operand), which does not fit in UInt\(width): the result is undefined")
       }
       return .int(IntValue(bits: UInt64(d), width: width))
     case .resize(let width):
