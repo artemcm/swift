@@ -206,7 +206,7 @@ private func write(_ record: StopRecord, _ context: ModulePassContext) {
   let text = record.json(context.diagnosticEngine)
   let error = path._withBridgedStringRef { bridgedPath in
     text._withBridgedStringRef { bridgedText in
-      String(taking: context.bridgedPassContext.writeFile(bridgedPath, bridgedText))
+      String(taking: context.bridgedPassContext.writeNewFile(bridgedPath, bridgedText))
     }
   }
   if !error.isEmpty {

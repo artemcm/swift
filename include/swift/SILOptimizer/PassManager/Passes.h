@@ -70,18 +70,16 @@ namespace swift {
   /// Prepares `path`, where the SIL interpreter writes its stop record
   /// (-interpret-sil-stop-json), for a run: returns false, and does nothing,
   /// if it is not a file's path (it is empty, or "-", which would mean stdout,
-  /// where the program's output goes), or names one of `files`, which the run
-  /// reads or writes and the record would replace (by name, made absolute, or
-  /// as the same file), or one of `otherValues`, values of options that need
-  /// not name files, which count only as the file already at `path` (unless
-  /// that is an earlier record, which no run reads); else
-  /// removes an earlier run's record there, so that a run that ends before the
-  /// interpreter writes its own leaves none, and returns true. It removes only
-  /// a regular file that starts as a record does, so a file the path names by
-  /// mistake stays. It bypasses the virtual file system, which cannot remove a
-  /// file, and the IO sandbox.
-  bool prepareInterpreterStopRecord(StringRef path, ArrayRef<StringRef> files,
-                                    ArrayRef<StringRef> otherValues = {});
+  /// where the program's output goes), if anything but an earlier run's
+  /// record is there (a regular file that starts as a record does; not a
+  /// symbolic link), or if it names one of `files`, which the run writes
+  /// (by name, made absolute, or as the same file) and which the record
+  /// would replace; else removes the earlier record, so that a run that ends
+  /// before the interpreter writes its own leaves none, and returns true.
+  /// The record is written by exclusive create, so a file that comes to the
+  /// path during the run stays too. It bypasses the virtual file system,
+  /// which cannot remove a file, and the IO sandbox.
+  bool prepareInterpreterStopRecord(StringRef path, ArrayRef<StringRef> files);
 
   /// Identifiers for all passes. Used to procedurally create passes from
   /// lists of passes.

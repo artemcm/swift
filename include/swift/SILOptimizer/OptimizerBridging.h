@@ -333,13 +333,15 @@ struct BridgedPassContext {
   /// failed, or an empty string. A write to a pipe without a reader fails
   /// rather than raising SIGPIPE.
   BridgedOwnedString writeToStdout(BridgedStringRef bytes) const;
-  /// Writes \p bytes to the file at \p path, replacing it. Returns why that
+  /// Writes \p bytes to a new file at \p path, made by exclusive create, so
+  /// it fails if anything is there, a file or a symbolic link: a file that
+  /// came to the path while the program ran is not replaced. Returns why it
   /// failed, or an empty string. It writes outside the virtual file system
   /// and the output backend, so only for an action that is neither sandboxed
   /// nor cached, as -interpret-sil is (it is how the interpreter writes its
-  /// stop record).
-  BridgedOwnedString writeFile(BridgedStringRef path,
-                               BridgedStringRef bytes) const;
+  /// stop record, whose path the run checked before it began).
+  BridgedOwnedString writeNewFile(BridgedStringRef path,
+                                  BridgedStringRef bytes) const;
   /// `text` as a JSON string, quoted and escaped as llvm::json writes it.
   static BridgedOwnedString jsonQuoted(BridgedStringRef text);
   SWIFT_IMPORT_UNSAFE BridgedSubstitutionMap

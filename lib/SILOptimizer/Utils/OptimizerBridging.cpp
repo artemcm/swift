@@ -363,11 +363,13 @@ BridgedPassContext::writeToStdout(BridgedStringRef bytes) const {
   return BridgedOwnedString(message);
 }
 
-BridgedOwnedString BridgedPassContext::writeFile(BridgedStringRef path,
-                                                 BridgedStringRef bytes) const {
+BridgedOwnedString
+BridgedPassContext::writeNewFile(BridgedStringRef path,
+                                 BridgedStringRef bytes) const {
   // Opened by name, since raw_fd_ostream would take "-" for stdout.
   int fd;
-  std::error_code error = llvm::sys::fs::openFileForWrite(path.unbridged(), fd);
+  std::error_code error = llvm::sys::fs::openFileForWrite(
+      path.unbridged(), fd, llvm::sys::fs::CD_CreateNew);
   if (error)
     return BridgedOwnedString(error.message());
   {

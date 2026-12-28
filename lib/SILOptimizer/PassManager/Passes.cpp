@@ -42,19 +42,35 @@
 using namespace swift;
 
 bool swift::prepareInterpreterStopRecord(StringRef path,
-                                         ArrayRef<StringRef> files,
-                                         ArrayRef<StringRef> otherValues) {
+                                         ArrayRef<StringRef> files) {
   if (path.empty() || path == "-")
     return false;
   // The frontend parses its arguments in the IO sandbox.
   auto bypassSandbox = llvm::sys::sandbox::scopedDisable();
-  // A file names the record's file if the two names are the same once made
-  // absolute against the working directory, or if the file system takes them
-  // for one file: only it knows where a name's ".." and symbolic links lead,
-  // and which names it takes for one entry (in another case, or another
-  // Unicode normalization). A file the run writes need not exist yet, so if
-  // the record's file does not, it is made for the question, and taken away
-  // after it.
+  // Only an earlier run's record may be at the path. Anything else there
+  // stays, and the path is refused: a file the run reads, under any of the
+  // names an option or a file system can give it, or one named by mistake; a
+  // directory; or a symbolic link, which leads where a later write can go.
+  // The interpreter's pass writes one JSON object, whose first field is the
+  // kind (StopRecord in SILInterpreterPass.swift).
+  llvm::sys::fs::file_status pathStatus;
+  bool pathExists =
+      !llvm::sys::fs::status(path, pathStatus, /*Follow=*/false);
+  if (pathExists) {
+    if (!llvm::sys::fs::is_regular_file(pathStatus))
+      return false;
+    StringRef recordStart = "{\"kind\": \"";
+    auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
+    if (!start || (*start)->getBuffer() != recordStart)
+      return false;
+  }
+  // A file the run writes need not exist yet, and the record must not
+  // replace it: it names the record's file if the two names are the same
+  // once made absolute against the working directory, or if the file system
+  // takes them for one file: only it knows where a name's ".." and symbolic
+  // links lead, and which names it takes for one entry (in another case, or
+  // another Unicode normalization). If nothing is at the path, a file is
+  // made there for the question, and taken away after it.
   SmallString<128> workingDirectory;
   bool knowsWorkingDirectory = !llvm::sys::fs::current_path(workingDirectory);
   auto absolute = [&](StringRef file) {
@@ -65,31 +81,6 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     return result;
   };
   SmallString<128> absolutePath = absolute(path);
-  llvm::sys::fs::file_status pathStatus;
-  bool pathExists = !llvm::sys::fs::status(path, pathStatus);
-  // A symbolic link to nothing leads to a file that a later write, such as
-  // the run's own output, could make: which one cannot be known now.
-  if (!pathExists && llvm::sys::fs::is_symlink_file(path))
-    return false;
-  // The interpreter's pass writes one JSON object, whose first field is the
-  // kind (StopRecord in SILInterpreterPass.swift).
-  auto isEarlierRecord = [&] {
-    StringRef recordStart = "{\"kind\": \"";
-    if (!pathExists || !llvm::sys::fs::is_regular_file(pathStatus))
-      return false;
-    auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
-    return start && (*start)->getBuffer() == recordStart;
-  };
-  bool earlierRecord = isEarlierRecord();
-  if (pathExists && !earlierRecord) {
-    for (StringRef value : otherValues) {
-      llvm::sys::fs::file_status status;
-      if (!value.empty() && value != "-" &&
-          !llvm::sys::fs::status(value, status) &&
-          llvm::sys::fs::equivalent(status, pathStatus))
-        return false;
-    }
-  }
   bool made = false, known = pathExists;
   if (!pathExists) {
     auto file = llvm::sys::fs::openNativeFileForWrite(
@@ -101,10 +92,11 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
       known = !llvm::sys::fs::status(*file, pathStatus);
       llvm::sys::fs::closeFile(*file);
     } else {
-      // Its directory cannot take it, or another process made it since.
+      // Its directory cannot take it, so the record's write will fail too;
+      // or another process made it since, which stays.
       llvm::consumeError(file.takeError());
-      known = pathExists = !llvm::sys::fs::status(path, pathStatus);
-      earlierRecord = isEarlierRecord();
+      if (!llvm::sys::fs::status(path, pathStatus, /*Follow=*/false))
+        return false;
     }
   }
   bool named = false;
@@ -123,7 +115,8 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
     llvm::sys::fs::remove(path);
   if (named)
     return false;
-  if (earlierRecord)
+  // What is there is an earlier record.
+  if (pathExists)
     llvm::sys::fs::remove(path);
   return true;
 }

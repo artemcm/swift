@@ -54,14 +54,55 @@
 // FILE-LIST: error: invalid value '{{.*}}files.txt' in '-interpret-sil-stop-json={{.*}}files.txt'
 // FILE-LIST-KEPT: exit.swift
 // LISTED: error: invalid value '{{.*}}listed.swift' in '-interpret-sil-stop-json={{.*}}listed.swift'
-// Nor a symbolic link to nothing, which leads to a file a write could make,
-// such as the SIL output.
+// Nor a symbolic link, here to nothing, which leads to a file a write could
+// make, such as the SIL output.
 // RUN: ln -s %t/linked_output.sil %t/dangling.json
 // RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -sil-output-path %t/linked_output.sil -interpret-sil-stop-json=%t/dangling.json 2>&1 | %FileCheck %s --check-prefix=DANGLING
 // RUN: test ! -e %t/linked_output.sil
 // DANGLING: error: invalid value '{{.*}}dangling.json' in '-interpret-sil-stop-json={{.*}}dangling.json'
-// But the value of an option that names no file, such as -module-name's,
-// may be the record's path, and the record replaces an earlier one there.
+// Nor anything else there before the run that is not a record, whichever
+// argument leads to it, if any: a file the path names by mistake, which
+// stays; the file a VFS overlay maps an input onto; a header a joined -Xcc
+// value names; a symbolic link to an earlier record; or a directory.
+// RUN: echo 'notes, not a record' > %t/notes.txt
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/notes.txt 2>&1 | %FileCheck %s --check-prefix=NOTES-REFUSED
+// RUN: %FileCheck %s --check-prefix=NOTES < %t/notes.txt
+// NOTES-REFUSED: error: invalid value '{{.*}}notes.txt' in '-interpret-sil-stop-json={{.*}}notes.txt'
+// NOTES: notes, not a record
+// RUN: cp %t/exit.swift %t/real_main.swift
+// RUN: sed -e 's|VIRTUAL|%/t/virtual_main.swift|' -e 's|REAL|%/t/real_main.swift|' %t/overlay.template > %t/overlay.yaml
+// RUN: %target-swift-frontend -interpret-sil -diagnostic-style llvm -vfsoverlay %t/overlay.yaml %t/virtual_main.swift -module-name M | %FileCheck %s --check-prefix=OVERLAY-RUNS
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm -vfsoverlay %t/overlay.yaml %t/virtual_main.swift -module-name M -interpret-sil-stop-json=%t/real_main.swift 2>&1 | %FileCheck %s --check-prefix=OVERLAY
+// RUN: cmp %t/exit.swift %t/real_main.swift
+// OVERLAY-RUNS: 5
+// OVERLAY: error: invalid value '{{.*}}real_main.swift' in '-interpret-sil-stop-json={{.*}}real_main.swift'
+// RUN: echo '#define STOP_RECORD_HEADER 1' > %t/header.h
+// RUN: cp %t/header.h %t/header-copy.h
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -Xcc -include%t/header.h -interpret-sil-stop-json=%t/header.h 2>&1 | %FileCheck %s --check-prefix=HEADER
+// RUN: cmp %t/header.h %t/header-copy.h
+// HEADER: error: invalid value '{{.*}}header.h' in '-interpret-sil-stop-json={{.*}}header.h'
+// RUN: %{python} %S/Inputs/stop_record.py %t/linked_record.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
+// RUN: cp %t/linked_record.json %t/linked_record-copy.json
+// RUN: ln -s %t/linked_record.json %t/link.json
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/link.json 2>&1 | %FileCheck %s --check-prefix=LINK
+// RUN: test -L %t/link.json
+// RUN: cmp %t/linked_record.json %t/linked_record-copy.json
+// LINK: error: invalid value '{{.*}}link.json' in '-interpret-sil-stop-json={{.*}}link.json'
+// RUN: mkdir %t/directory.json
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/directory.json 2>&1 | %FileCheck %s --check-prefix=DIRECTORY
+// DIRECTORY: error: invalid value '{{.*}}directory.json' in '-interpret-sil-stop-json={{.*}}directory.json'
+// A file that comes to the path while the run goes on stays too: here the
+// SIL -save-sil writes before the program runs. The record is written by
+// exclusive create, so its write fails, as at a path it cannot write.
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -Xllvm -save-sil=%t/saved.sil -interpret-sil-stop-json=%t/saved.sil > %t/saved.out 2>&1
+// RUN: %FileCheck %s --check-prefix=SAVED < %t/saved.out
+// RUN: %FileCheck %s --check-prefix=SAVED-SIL < %t/saved.sil
+// SAVED:      5
+// SAVED-NEXT: error: error opening '{{.*}}saved.sil' for output: {{.+}}
+// SAVED-NEXT: exit status: 1
+// SAVED-SIL: sil_stage canonical
+// The value of an option that names no file, such as -module-name's, may
+// be the record's path, and the record replaces an earlier one there.
 // RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec > %t/rec.out 2>&1
 // RUN: cd %t && %{python} %S/Inputs/stop_record.py %t/rec %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name rec >> %t/rec.out 2>&1
 // RUN: %FileCheck %s --check-prefix=NOT-A-FILE < %t/rec.out
@@ -80,19 +121,14 @@
 // RUN: test ! -e %t/reused.json
 // UNKNOWN: error: unknown argument: '-no-such-option'
 // NOT-ALLOWED: error: argument '-enable-deterministic-check' is not allowed with '-interpret-sil'
-// Only a record is removed: a file the path names by mistake stays.
-// RUN: echo 'notes, not a record' > %t/notes.txt
-// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/notes.txt -interpret-sil-max-steps=0 2>/dev/null
-// RUN: %FileCheck %s --check-prefix=NOTES < %t/notes.txt
-// NOTES: notes, not a record
 // The record is -interpret-sil's: another action refuses the option, and
 // leaves the file at the path.
 // RUN: %{python} %S/Inputs/stop_record.py %t/reused.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M > /dev/null 2>&1
 // RUN: not %target-swift-frontend -typecheck -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/reused.json 2>&1 | %FileCheck %s --check-prefix=ACTION
 // RUN: test -s %t/reused.json
 // ACTION: error: option '-interpret-sil-stop-json={{.*}}reused.json' is missing a required argument (-interpret-sil)
-// RUN: echo 'a record an earlier run wrote,' > %t/stale.json
-// RUN: echo 'and a line after it that is longer than the record this run writes, which a write that did not truncate the file would leave behind it' >> %t/stale.json
+// An earlier record is replaced whole, though it is longer than this run's.
+// RUN: echo '{"kind": "exit", "message": "an earlier record, longer than the record this run writes, which a write that did not truncate the file would leave behind it"}' > %t/stale.json
 // RUN: %{python} %S/Inputs/stop_record.py %t/stale.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT
 // The record is written, and the program's output once, when the compiler's
 // stdin is closed, so that the record's file takes descriptor 0.
@@ -134,6 +170,9 @@
 // WORD: error: invalid value 'ten' in '-interpret-sil-max-steps=ten'
 // TOO-LARGE: error: invalid value '9223372036854775808' in '-interpret-sil-max-steps=9223372036854775808'
 // NO-STEPS: error: invalid value '' in '-interpret-sil-max-steps='
+
+//--- overlay.template
+{"version": 0, "roots": [{"type": "file", "name": "VIRTUAL", "external-contents": "REAL"}]}
 
 //--- exit.swift
 @_silgen_name("putchar")

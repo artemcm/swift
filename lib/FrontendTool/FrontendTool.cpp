@@ -3168,12 +3168,12 @@ collectSupplementaryOutputPaths(ArrayRef<const char *> Args,
 /// Prepares the path of an -interpret-sil run's stop record
 /// (-interpret-sil-stop-json), reading the arguments themselves, so that it
 /// does even when parsing them stopped before the SIL options: refuses a path
-/// that names a file another argument names (an input, a file list, an
-/// output), or an input that a file list names, if parsing read it, which the
-/// record would replace; and removes an earlier run's record, so that a run
-/// that ends before the interpreter writes its own (at a refused argument, a
-/// missing input, or a compile error, say) leaves none. Returns true if it
-/// refuses the path.
+/// where anything but an earlier record is (an input, a file list, a header,
+/// or any other file, a directory, or a symbolic link), or that names a file
+/// the run writes, which the record would replace; and removes an earlier
+/// run's record, so that a run that ends before the interpreter writes its
+/// own (at a refused argument, a missing input, or a compile error, say)
+/// leaves none. Returns true if it refuses the path.
 static bool prepareStopRecord(ArrayRef<const char *> args,
                               const CompilerInvocation &invocation,
                               DiagnosticEngine &diags) {
@@ -3199,17 +3199,17 @@ static bool prepareStopRecord(ArrayRef<const char *> args,
   StringRef path = option->getValue();
   if (path.empty() || path == "-")
     return false;
-  // The options the table marks as taking a path, the inputs, and the
-  // outputs name files. The table does not mark every option that takes one
-  // (-filelist, for one), so the value of another option names one too if
-  // it names a file that is there.
-  SmallVector<StringRef, 32> files, otherValues;
+  // A file the run writes need not exist before it: the outputs, and the
+  // options the table marks as taking a path, name them. (A file that is
+  // there before the run, which any other option can name, is refused as
+  // such.)
+  SmallVector<StringRef, 32> files;
   for (const llvm::opt::Arg *arg : parsed) {
     const llvm::opt::Option &argOption = arg->getOption();
-    if (argOption.matches(OPT_interpret_sil_stop_json_EQ))
+    if (argOption.matches(OPT_interpret_sil_stop_json_EQ) ||
+        !argOption.hasFlag(ArgumentIsPath))
       continue;
-    auto &values = argOption.hasFlag(ArgumentIsPath) ? files : otherValues;
-    values.append(arg->getValues().begin(), arg->getValues().end());
+    files.append(arg->getValues().begin(), arg->getValues().end());
   }
   for (const InputFile &input :
        invocation.getFrontendOptions().InputsAndOutputs.getAllInputs()) {
@@ -3219,7 +3219,7 @@ static bool prepareStopRecord(ArrayRef<const char *> args,
     paths.SupplementaryOutputs.forEachSetOutput(
         [&](const std::string &output) { files.push_back(output); });
   }
-  if (prepareInterpreterStopRecord(path, files, otherValues))
+  if (prepareInterpreterStopRecord(path, files))
     return false;
   diags.diagnose(SourceLoc(), diag::error_invalid_arg_value,
                  option->getAsString(parsed), path);
