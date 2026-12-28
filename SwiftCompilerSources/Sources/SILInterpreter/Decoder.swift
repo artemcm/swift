@@ -424,6 +424,14 @@ struct Decoder {
     if !function.hasOwnership {
       throw DecodeError(message: "function @\(function.name) is not in OSSA; the interpreter runs SIL before ownership lowering")
     }
+    // The standard library's OS version entry points are answered by shims,
+    // as the library a native run uses answers them; this build's bodies can
+    // answer otherwise (its `_stdlib_isOSVersionAtLeast_AEIC` answers true
+    // for 9999 before it asks the OS, and the SDK's asks), so the body of one
+    // without a shim is not run.
+    if function.hasSemanticsAttribute("availability.osversion") {
+      throw DecodeError(message: "function @\(function.name) is an OS version query with no shim")
+    }
 
     // Slots are numbered as the SIL printer numbers values, so that slot N
     // is `%N` in printed SIL and in traces: block arguments, then each

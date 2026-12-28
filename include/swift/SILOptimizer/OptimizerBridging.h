@@ -335,8 +335,9 @@ struct BridgedPassContext {
   BridgedOwnedString writeToStdout(BridgedStringRef bytes) const;
   /// Writes \p bytes to a new file at \p path, made by exclusive create, so
   /// it fails if anything is there, a file or a symbolic link: a file that
-  /// came to the path while the program ran is not replaced. Returns why it
-  /// failed, or an empty string. It writes outside the virtual file system
+  /// came to the path while the program ran is not replaced. If the write
+  /// fails, the file it made goes. Returns why it failed, or an empty
+  /// string. It writes outside the virtual file system
   /// and the output backend, so only for an action that is neither sandboxed
   /// nor cached, as -interpret-sil is (it is how the interpreter writes its
   /// stop record, whose path the run checked before it began).

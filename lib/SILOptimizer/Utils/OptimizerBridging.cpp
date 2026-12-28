@@ -372,6 +372,8 @@ BridgedPassContext::writeNewFile(BridgedStringRef path,
       path.unbridged(), fd, llvm::sys::fs::CD_CreateNew);
   if (error)
     return BridgedOwnedString(error.message());
+  llvm::sys::fs::file_status made;
+  bool knowsMade = !llvm::sys::fs::status(fd, made);
   {
     // The stream leaves the descriptor open, as it leaves one of 0 to 2
     // even when asked to close it: the file gets one of those when the
@@ -388,6 +390,14 @@ BridgedPassContext::writeNewFile(BridgedStringRef path,
   std::error_code closed = llvm::sys::Process::SafelyCloseFileDescriptor(fd);
   if (!error)
     error = closed;
+  // A part of a record would stay, and a later run would refuse the path,
+  // where only an earlier record may be: the file made here goes, if it is
+  // still the one at the path.
+  llvm::sys::fs::file_status now;
+  if (error && knowsMade &&
+      !llvm::sys::fs::status(path.unbridged(), now, /*Follow=*/false) &&
+      llvm::sys::fs::equivalent(now, made))
+    llvm::sys::fs::remove(path.unbridged());
   return BridgedOwnedString(error ? error.message() : std::string());
 }
 

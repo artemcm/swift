@@ -99,6 +99,17 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
         return false;
     }
   }
+  // Takes away the file at the path if it is still the one `expected` is
+  // the status of; true if it is gone. Another process can put a file there
+  // since the question, which stays. (No call removes a file only if it is a
+  // given one, so a few calls' time remains.)
+  auto removeIfStill = [&](const llvm::sys::fs::file_status &expected) {
+    llvm::sys::fs::file_status now;
+    if (llvm::sys::fs::status(path, now, /*Follow=*/false))
+      return true;
+    return llvm::sys::fs::equivalent(now, expected) &&
+           !llvm::sys::fs::remove(path);
+  };
   bool named = false;
   for (StringRef file : files) {
     if (file.empty() || file == "-")
@@ -111,14 +122,14 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
       break;
     }
   }
-  if (made)
-    llvm::sys::fs::remove(path);
+  if (made && !(known ? removeIfStill(pathStatus)
+                      : !llvm::sys::fs::remove(path)))
+    return false;
   if (named)
     return false;
-  // What is there is an earlier record.
-  if (pathExists)
-    llvm::sys::fs::remove(path);
-  return true;
+  // What is there is an earlier record. If it cannot go, it would pass for
+  // this run's record, which the exclusive create could not write.
+  return !pathExists || removeIfStill(pathStatus);
 }
 
 void swift::runSILGenPasses(SILModule &Module, bool VerifySILGen) {

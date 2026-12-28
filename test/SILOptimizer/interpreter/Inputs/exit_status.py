@@ -10,12 +10,35 @@
 
 # Runs a command with stdout and stderr passed through, then prints its exit
 # status on stdout, so that a test can check the status with FileCheck.
+# --file-size-limit=N runs the command with files limited to N bytes and
+# SIGXFSZ ignored, so that a write past the limit fails with EFBIG (a
+# program that handles SIGXFSZ itself, as LLVM's tools do, sees it first),
+# and with LLVM_DISABLE_SYMBOLIZATION set, since LLVM's stack dump for the
+# signal symbolizes through a temporary file, whose write would end the run.
 #
-# Usage: exit_status.py COMMAND [ARGS...]
+# Usage: exit_status.py [--file-size-limit=N] COMMAND [ARGS...]
 
+import os
 import subprocess
 import sys
 
-result = subprocess.run(sys.argv[1:])
+command = sys.argv[1:]
+limit = None
+if command and command[0].startswith("--file-size-limit="):
+    limit = int(command.pop(0).split("=", 1)[1])
+
+
+def limit_file_size():
+    import resource
+    import signal
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+
+if limit is None:
+    result = subprocess.run(command)
+else:
+    result = subprocess.run(command, preexec_fn=limit_file_size,
+                            env={**os.environ, "LLVM_DISABLE_SYMBOLIZATION": "1"})
 sys.stdout.flush()
 print(f"exit status: {result.returncode}")

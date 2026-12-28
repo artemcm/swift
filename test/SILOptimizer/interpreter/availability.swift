@@ -7,6 +7,10 @@
 // RUN: not %target-swift-frontend -interpret-sil %t/unreleased.swift -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=UNRELEASED
 // RUN: %target-swift-frontend -interpret-sil %t/below.swift -module-name M -target %target-cpu-apple-macosx13.0 | %FileCheck %s --check-prefix=BELOW
 // RUN: %target-swift-frontend -interpret-sil %t/library.swift -module-name M -target %target-cpu-apple-macosx13.0 -interpret-sil-trace=calls 2>&1 | %FileCheck %s --check-prefix=LIBRARY
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/entry_point.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm > %t/entry_point.out 2>&1
+// RUN: %FileCheck %s --check-prefix=ENTRY-POINT < %t/entry_point.out
+// RUN: not %target-swift-frontend -interpret-sil %t/entry_unreleased.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ENTRY-UNRELEASED
+// RUN: not %target-swift-frontend -interpret-sil %t/no_shim.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=NO-SHIM
 // REQUIRES: OS=macosx
 
 // An `if #available` or `if #unavailable` check above the deployment target
@@ -19,7 +23,13 @@
 // deployment target's answer: before it reports a typed throw, the standard
 // library checks for SwiftStdlib 6.0 (macOS 15), which is false at macOS 13
 // and changes only what it reports to a debugger; and a back-deployment
-// thunk for a newer library function calls the library's copy of it.
+// thunk for a newer library function calls the library's copy of it. On
+// iOS, where `_stdlib_isOSVersionAtLeast` is transparent, each `#available`
+// calls `_stdlib_isOSVersionAtLeast_AEIC`, as the programs below do here,
+// and it is answered as `_stdlib_isOSVersionAtLeast` is: its body in the
+// SDK asks the OS (a native run prints NY for 9999 and 14 on macOS 27.4),
+// where this build's answers true for 9999 first. The body of another
+// function marked `availability.osversion` is not run.
 
 //--- available.swift
 @_silgen_name("putchar")
@@ -99,3 +109,46 @@ _ = putchar(10)
 // LIBRARY-NEXT: return @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF = 0
 // LIBRARY:      CL
 // LIBRARY-NOT:  error
+
+//--- entry_point.swift
+import Swift
+
+@_silgen_name("putchar")
+func putchar(_ c: Int32) -> Int32
+
+// ENTRY-POINT: {{^}}Y
+func atLeast(_ major: Int) -> Int32 {
+  let zero = 0._builtinWordValue
+  // ENTRY-POINT: entry_point.swift:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: OS version query of 14.0.0, above the deployment target, which the OS the program runs on answers
+  return Bool(_builtinBooleanLiteral: _stdlib_isOSVersionAtLeast_AEIC(major._builtinWordValue, zero, zero)) ? 89 : 78
+}
+
+_ = putchar(atLeast(12))
+_ = putchar(atLeast(14))
+// ENTRY-POINT: note: in 'atLeast'
+// ENTRY-POINT: {{^}}exit status: 1{{$}}
+
+//--- entry_unreleased.swift
+import Swift
+
+@_silgen_name("putchar")
+func putchar(_ c: Int32) -> Int32
+
+let zero = 0._builtinWordValue
+// ENTRY-UNRELEASED: entry_unreleased.swift:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: OS version query of 9999.0.0, above the deployment target, which the OS the program runs on answers
+let unreleased = Bool(_builtinBooleanLiteral: _stdlib_isOSVersionAtLeast_AEIC(9999._builtinWordValue, zero, zero))
+_ = putchar(unreleased ? 89 : 78)
+
+//--- no_shim.swift
+import Swift
+
+@_silgen_name("putchar")
+func putchar(_ c: Int32) -> Int32
+
+@_semantics("availability.osversion")
+func query() -> Int32 {
+  return 89
+}
+
+// NO-SHIM: no_shim.swift:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: function @$s1M5querys5Int32VyF is an OS version query with no shim
+_ = putchar(query())

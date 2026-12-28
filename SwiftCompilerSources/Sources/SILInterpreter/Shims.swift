@@ -26,10 +26,14 @@ enum Shim {
   /// hook. Neither exists in the interpreter, so it does nothing.
   case willThrowTyped
   /// The availability checks `if #available` calls (`@_semantics(
-  /// "availability.osversion")`), whose bodies are not serialized:
-  /// `_stdlib_isOSVersionAtLeast` (major, minor, patch),
-  /// `_stdlib_isVariantOSVersionAtLeast`, and
-  /// `_stdlib_isOSVersionAtLeastOrVariantVersionAtLeast` (both versions).
+  /// "availability.osversion")`): `_stdlib_isOSVersionAtLeast` (major,
+  /// minor, patch), `_stdlib_isVariantOSVersionAtLeast`, and
+  /// `_stdlib_isOSVersionAtLeastOrVariantVersionAtLeast` (both versions),
+  /// whose bodies are not serialized; and `_stdlib_isOSVersionAtLeast_AEIC`,
+  /// which code for iOS calls for each check (`_stdlib_isOSVersionAtLeast`
+  /// is transparent there), and whose body in the SDK's library asks the
+  /// OS, where this build's answers true for 9999 first. (The decoder runs
+  /// no body of such a function.)
   /// The interpreter answers for a process that runs as the `-target`
   /// platform at its deployment target, the oldest OS the program can run
   /// on, so the answer does not depend on the machine running the compiler
@@ -70,7 +74,7 @@ enum Shim {
       self = .putchar(PutcharResult(function))
     case "swift_willThrowTypedImpl":
       self = .willThrowTyped
-    case "$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF":
+    case "$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF", "$ss31_stdlib_isOSVersionAtLeast_AEICyBi1_Bw_BwBwtF":
       self = .isOSVersionAtLeast(.osVersion)
     case "$ss33_stdlib_isVariantOSVersionAtLeastyBi1_Bw_BwBwtF":
       self = .isOSVersionAtLeast(.variantVersion)

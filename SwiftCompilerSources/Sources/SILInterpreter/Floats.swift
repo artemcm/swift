@@ -83,8 +83,8 @@ enum FloatBuiltinOp {
 
 enum Floats {
   /// An operand the interpreter cannot use, such as a pointer word or an
-  /// opaque value: a limitation of the interpreter, not a trap of the
-  /// program. (A `BuiltinError` is a trap.)
+  /// opaque value: a limitation of the interpreter, not a result of the
+  /// program. (A `BuiltinError` is a result LLVM leaves undefined.)
   struct OperandError: StopReason {
     let message: String
     var kind: StopKind { .limitation }

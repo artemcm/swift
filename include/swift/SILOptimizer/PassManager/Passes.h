@@ -75,7 +75,8 @@ namespace swift {
   /// symbolic link), or if it names one of `files`, which the run writes
   /// (by name, made absolute, or as the same file) and which the record
   /// would replace; else removes the earlier record, so that a run that ends
-  /// before the interpreter writes its own leaves none, and returns true.
+  /// before the interpreter writes its own leaves none, and returns true, or
+  /// false if it cannot remove it or another file has come in its place.
   /// The record is written by exclusive create, so a file that comes to the
   /// path during the run stays too. It bypasses the virtual file system,
   /// which cannot remove a file, and the IO sandbox.

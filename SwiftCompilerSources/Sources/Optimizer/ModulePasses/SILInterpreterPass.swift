@@ -196,7 +196,9 @@ private func jsonString(_ text: String) -> String {
   text._withBridgedStringRef { String(taking: BridgedPassContext.jsonQuoted($0)) }
 }
 
-/// Writes `record` to the -interpret-sil-stop-json file, replacing it, or
+/// Writes `record` to the -interpret-sil-stop-json file, which it creates:
+/// the frontend and sil-opt took an earlier record away before the run, and
+/// anything at the path now stays (`prepareInterpreterStopRecord`). Or
 /// diagnoses why it cannot; does nothing without the option.
 private func write(_ record: StopRecord, _ context: ModulePassContext) {
   let path = context.options.interpreterStopJSONPath

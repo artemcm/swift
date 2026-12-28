@@ -1,0 +1,46 @@
+// RUN: chflags -R nouchg %t 2>/dev/null; %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/locked.json
+// RUN: %FileCheck %s --check-prefix=RECORD < %t/locked.json
+// RUN: chflags uchg %t/locked.json; %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/locked.json > %t/locked.out 2>&1; chflags nouchg %t/locked.json
+// RUN: %FileCheck %s --check-prefix=LOCKED < %t/locked.out
+// RUN: %{python} %S/Inputs/exit_status.py --file-size-limit=0 %sil-opt -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/full.json 2>&1 | %FileCheck %s --check-prefix=FULL
+// RUN: test ! -e %t/full.json
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/twice.json 2>&1 | %FileCheck %s --check-prefix=TWICE
+// RUN: test ! -e %t/twice.json
+// REQUIRES: OS=macosx
+
+// How the stop record's file is made and taken away, with sil-opt. Only an
+// earlier run's record may be at the path, and the record is written by
+// exclusive create (Implementation.md section 5), so:
+// - an earlier record that cannot be removed (here, flagged immutable, which
+//   holds for root too) refuses the path, since it would pass for this run's
+//   record and the run could not write its own;
+// - a record whose write fails (here, at a file size limit of 0: LLVM's
+//   handler reports the SIGXFSZ with a stack dump, and the write fails with
+//   EFBIG) leaves no file behind, which a later run would refuse; sil-opt
+//   runs without xcrun, which cannot write its cache at that limit;
+// - two runs of the pass in one invocation are refused, since the second
+//   would find the first's record.
+// The first chflags undoes the flag a stopped run of this test can leave.
+
+// RECORD: {"kind": "exit", "category": "returned"
+
+// LOCKED: error: invalid value '{{.*}}locked.json' for -interpret-sil-stop-json
+// LOCKED-NEXT: {{^}}exit status: 255{{$}}
+
+// FULL: error: error opening '{{.*}}full.json' for output: File too large
+// FULL: {{^}}exit status: 1{{$}}
+
+// TWICE: error: -interpret-sil-stop-json takes one -sil-interpreter
+// TWICE-NEXT: {{^}}exit status: 255{{$}}
+
+//--- main.sil
+sil_stage canonical
+import Builtin
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  return %0
+}

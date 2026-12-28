@@ -32,6 +32,7 @@
 #include "swift/Serialization/SerializedSILLoader.h"
 #include "swift/Subsystems.h"
 #include "swift/SymbolGraphGen/SymbolGraphOptions.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/FileSystem.h"
@@ -720,6 +721,13 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
       files.push_back(overlay);
     if (!prepareInterpreterStopRecord(path, files))
       refuseOptionValue(path, "-interpret-sil-stop-json");
+    // Each run of the pass writes a record, by exclusive create, so a second
+    // run's would find the first's there.
+    if (llvm::count(options.Passes, PassKind::SILInterpreter) > 1) {
+      llvm::errs() << "error: -interpret-sil-stop-json takes one "
+                      "-sil-interpreter\n";
+      exit(-1);
+    }
   }
   if (!optionsParsed)
     exit(1);
