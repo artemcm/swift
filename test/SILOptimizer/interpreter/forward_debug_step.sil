@@ -10,9 +10,10 @@
 // the sum comes out as it would without them, and the trace shows each
 // debug_step run as an instruction of its own.
 
-// CHECK: 15
-// CHECK-NEXT: 120
-// CHECK-NEXT: sil-interpreter: main returned 135
+// CHECK: {{^}}15{{$}}
+// CHECK-NEXT: {{^}}120{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 135{{$}}
+// CHECK-NOT: {{.}}
 
 // The trace has one line for each debug_step run: @sum runs 3 in its entry
 // block, 1 in each of the 6 runs of its header block, 2 in each of the 5 of

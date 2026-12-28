@@ -34,7 +34,7 @@ bb0(%0 : $Builtin.Int64):
 // The closure adds 10 to 62: 72 is 'H', which putchar writes before the
 // dead-end block's extend_lifetime. The trace shows the extend_lifetime run
 // and then the trap of the unreachable after it, not a stop of its own.
-// DEAD-END-OUT: H
+// DEAD-END-OUT: {{^}}H{{$}}
 // DEAD-END-ERR:      extend_lifetime %2 : $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64
 // DEAD-END-ERR-NEXT: unreachable
 // DEAD-END-ERR: error: interpreted program trapped: unreachable executed
@@ -77,7 +77,8 @@ bb0(%0 : $Builtin.Int64):
 
 // The closure, called after its extend_lifetime, gives 5 + 10; the integer,
 // read after its own, 30; with 100 they make 145.
-// LIVE: sil-interpreter: main returned 145
+// LIVE: {{^}}sil-interpreter: main returned 145{{$}}
+// LIVE-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Builtin.Int64 {
 bb0:
   %f = function_ref @add10 : $@convention(thin) (Builtin.Int64) -> Builtin.Int64

@@ -21,18 +21,19 @@
 //    memory referenced by an address operand": it changes neither.
 //  - debug_step: "code-generated to a NOP instruction".
 
-// CHECK:      15
-// CHECK-NEXT: 15
-// CHECK-NEXT: 10
-// CHECK-NEXT: 17
-// CHECK-NEXT: 16
-// CHECK-NEXT: 18
-// CHECK-NEXT: 15
-// CHECK-NEXT: 15
-// CHECK-NEXT: 15
-// CHECK-NEXT: 22
-// CHECK-NEXT: 13
-// CHECK-NEXT: sil-interpreter: main returned 100
+// CHECK:      {{^}}15{{$}}
+// CHECK-NEXT: {{^}}15{{$}}
+// CHECK-NEXT: {{^}}10{{$}}
+// CHECK-NEXT: {{^}}17{{$}}
+// CHECK-NEXT: {{^}}16{{$}}
+// CHECK-NEXT: {{^}}18{{$}}
+// CHECK-NEXT: {{^}}15{{$}}
+// CHECK-NEXT: {{^}}15{{$}}
+// CHECK-NEXT: {{^}}15{{$}}
+// CHECK-NEXT: {{^}}22{{$}}
+// CHECK-NEXT: {{^}}13{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 100{{$}}
+// CHECK-NOT: {{.}}
 
 sil_stage canonical
 import Builtin

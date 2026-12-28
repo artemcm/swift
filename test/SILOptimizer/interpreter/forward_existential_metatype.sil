@@ -10,18 +10,19 @@
 // same type) tells which type went in. The program picks one of two types
 // for the protocol P and one of three for Any, and compares the picks.
 
-// CHECK:      1
-// CHECK-NEXT: 0
-// CHECK-NEXT: 0
-// CHECK-NEXT: 1
-// CHECK-NEXT: 1
-// CHECK-NEXT: 0
-// CHECK-NEXT: 1
-// CHECK-NEXT: 0
-// CHECK-NEXT: 1
-// CHECK-NEXT: 0
-// CHECK-NEXT: 1
-// CHECK-NEXT: sil-interpreter: main returned 0
+// CHECK:      {{^}}1{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}1{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
 
 sil_stage canonical
 import Builtin
