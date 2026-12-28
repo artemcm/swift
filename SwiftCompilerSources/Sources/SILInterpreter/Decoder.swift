@@ -313,10 +313,13 @@ final class DecodedFunction {
   }
 }
 
-/// An instruction as SIL text: its first line, without the trailing
-/// `// user:` comment. A ` //` inside a string literal is not a comment.
+/// An instruction as SIL text: its first line that is not a comment (the
+/// printer puts `// function_ref <name>` above a `function_ref`), without
+/// the trailing `// user:` comment. A ` //` inside a string literal is not a
+/// comment.
 func instructionText(_ inst: Instruction) -> String {
-  let line = inst.description.split(separator: "\n").first.map(String.init) ?? ""
+  let line = inst.description.split(separator: "\n")
+    .first(where: { !$0.drop(while: { $0 == " " }).hasPrefix("//") }).map(String.init) ?? ""
   var end = line.endIndex
   var inString = false
   var escaped = false

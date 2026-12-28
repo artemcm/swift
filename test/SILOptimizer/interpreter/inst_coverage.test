@@ -1,0 +1,223 @@
+// The tools of a coverage run of the interpreter's tests, on a fixture:
+// Inputs/inst_trace.py, which lit.local.cfg puts in front of the
+// interpreter's tools in a coverage run (lit --param
+// interp_coverage=<directory>), and Inputs/inst_coverage.py, which lists the
+// tests that run each row the interpreter handles. tool.py stands in for
+// the interpreter: its own run prints a line on each stream and exits 7; a
+// run with -interpret-sil-trace=insts prints the trace file it is given on
+// stderr and exits 3.
+
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+
+// A run that is not the interpreter's passes through and keeps no summary.
+// RUN: %{python} %S/Inputs/exit_status.py %{python} %S/Inputs/inst_trace.py %t/plain-traces plain.sil -- %{python} %t/tool.py -emit-sil > %t/plain.out 2> %t/plain.err
+// RUN: %FileCheck %s --check-prefix=PLAIN < %t/plain.out
+// RUN: %FileCheck %s --check-prefix=PLAIN-ERR < %t/plain.err
+// RUN: test ! -e %t/plain-traces
+// PLAIN:      the test's run
+// PLAIN-NEXT: exit status: 7
+// PLAIN-ERR:  its stderr
+
+// So does an interpreter's run; then the trace run keeps a summary. It has
+// -interpret-sil-trace=insts for the test's trace options, -o's file is
+// /dev/null, and the options that write other files are gone.
+// RUN: %{python} %S/Inputs/exit_status.py %{python} %S/Inputs/inst_trace.py %t/traces %t/case.sil -- %{python} %t/tool.py -sil-interpreter -trace-file=case.txt -interpret-sil-trace=calls -interpret-sil-trace-function=f -o %t/out.sil -interpret-sil-stop-json=%t/record.json -sil-output-path %t/sil.sil -Xllvm -save-sil=%t/saved.sil > %t/case.out 2> %t/case.err
+// RUN: %FileCheck %s --check-prefix=PLAIN --implicit-check-not=dropped < %t/case.out
+// RUN: %FileCheck %s --check-prefix=PLAIN-ERR --implicit-check-not=# < %t/case.err
+// RUN: cat %t/traces/case.sil-*.json | %FileCheck %s --check-prefix=SUMMARY
+// RUN: %{python} %S/Inputs/inst_trace.py %t/traces %t/second.sil -- %{python} %t/tool.py -interpret-sil -trace-file=second.txt > /dev/null 2>&1 || true
+
+// Events are not instructions, though `return 'f' = 2` starts as a return
+// does; a line that ends `// stopped` ran; an empty function_ref line, as
+// older builds print, has no kind. A shim's SIL name is the value of the
+// apply's callee: a function_ref's, a closure's, a block argument's, or
+// the name a call line prints with an @; a callee whose value is unknown,
+// or known only in a shallower frame, gives `?` and the name printed.
+// SUMMARY:      "args": [
+// SUMMARY-NEXT:  "{{.*}}tool.py",
+// SUMMARY-NEXT:  "-sil-interpreter",
+// SUMMARY-NEXT:  "-trace-file=case.txt",
+// SUMMARY-NEXT:  "-o",
+// SUMMARY-NEXT:  "/dev/null",
+// SUMMARY-NEXT:  "-interpret-sil-trace=insts"
+// SUMMARY-NEXT: ],
+// SUMMARY-NEXT: "lines": {{[1-9][0-9]*}},
+// SUMMARY-NEXT: "ran": {
+// SUMMARY-NEXT:  "builtin:add_Int64": 1,
+// SUMMARY-NEXT:  "builtin:int_ctpop_Int64": 1,
+// SUMMARY-NEXT:  "builtin:sadd_with_overflow_Int32": 1,
+// SUMMARY-NEXT:  "inst:apply": 8,
+// SUMMARY-NEXT:  "inst:builtin": 3,
+// SUMMARY-NEXT:  "inst:destructure_tuple": 1,
+// SUMMARY-NEXT:  "inst:function_ref": 4,
+// SUMMARY-NEXT:  "inst:integer_literal": 3,
+// SUMMARY-NEXT:  "inst:partial_apply": 1,
+// SUMMARY-NEXT:  "inst:return": 1,
+// SUMMARY-NEXT:  "inst:throw": 1,
+// SUMMARY-NEXT:  "inst:unwind": 1,
+// SUMMARY-NEXT:  "inst:yield": 1,
+// SUMMARY-NEXT:  "shim:$sSo7putcharys5Int32VACFTo": 1,
+// SUMMARY-NEXT:  "shim:$ss17_errorInMainTyped5ErroryAA_pF": 1,
+// SUMMARY-NEXT:  "shim:$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF": 1,
+// SUMMARY-NEXT:  "shim:?'mystery'": 1,
+// SUMMARY-NEXT:  "shim:?'putchar'": 1,
+// SUMMARY-NEXT:  "shim:putchar": 1,
+// SUMMARY-NEXT:  "shim:swift_willThrowTypedImpl": 1
+// SUMMARY-NEXT: },
+// SUMMARY-NEXT: "status": 3,
+// SUMMARY-NEXT: "test": "{{.*}}case.sil",
+// SUMMARY-NEXT: "truncated": false
+
+// silint runs the interpreter too.
+// RUN: %{python} %S/Inputs/inst_trace.py %t/silint-traces silint.sil -- %{python} %t/tool.py --driver-mode=silint -trace-file=second.txt > /dev/null 2>&1 || true
+// RUN: cat %t/silint-traces/silint.sil-*.json | %FileCheck %s --check-prefix=SILINT
+// SILINT: "inst:br": 1,
+
+// A trace is read up to --max-lines lines, and the run is killed.
+// RUN: %{python} %S/Inputs/inst_trace.py --max-lines 3 %t/cut-traces cut.sil -- %{python} %t/tool.py -sil-interpreter -trace-file=case.txt > /dev/null 2>&1 || true
+// RUN: cat %t/cut-traces/cut.sil-*.json | %FileCheck %s --check-prefix=CUT
+// CUT: "lines": 3,
+// CUT: "truncated": true
+
+// A run that a signal ends ends the script with the signal.
+// RUN: %{python} %S/Inputs/exit_status.py %{python} %S/Inputs/inst_trace.py %t/die-traces die.sil -- %{python} %t/tool.py -die | %FileCheck %s --check-prefix=DIE
+// DIE: exit status: -15
+
+// The report: the rows with neither a test nor a note, and those with both;
+// what ran that no row names; then the counts. A builtin is its longest
+// row (sadd_with_overflow_Int32 is not sadd's), and a shim row ending in
+// `*` is a prefix.
+// RUN: not %{python} %S/Inputs/inst_coverage.py %t/rows.txt %t/traces | %FileCheck %s --check-prefix=REPORT --match-full-lines
+// REPORT:      inst switch_enum: neither a test nor a note
+// REPORT-NEXT: builtin sadd: neither a test nor a note
+// REPORT-NEXT: shim swift_willThrowTypedImpl: noted, but run by case.sil
+// REPORT-NEXT: ran, but no row names it: inst:destructure_tuple (case.sil)
+// REPORT-NEXT: ran, but no row names it: shim:?'mystery' (case.sil)
+// REPORT-NEXT: ran, but no row names it: shim:?'putchar' (case.sil)
+// REPORT-NEXT: inst_coverage: 21 rows: 17 with a test, 1 with a note, 2 with neither, 1 with both; 2 runs read, 0 cut short
+
+// --all lists each row's tests, or its note.
+// RUN: not %{python} %S/Inputs/inst_coverage.py --all --tests 1 %t/rows.txt %t/traces | %FileCheck %s --check-prefix=ALL --match-full-lines
+// ALL:      inst integer_literal: case.sil (and 1 more)
+// ALL:      inst br: second.sil
+// ALL:      inst cond_br -- no fixture trace has a cond_br
+// ALL:      shim $ss17_errorInMainTyped*: case.sil
+
+// Rows each with a test or a note pass.
+// RUN: %{python} %S/Inputs/inst_coverage.py %t/clean.txt %t/traces | %FileCheck %s --check-prefix=CLEAN
+// CLEAN: inst_coverage: 2 rows: 1 with a test, 1 with a note, 0 with neither, 0 with both; 2 runs read, 0 cut short
+
+// A row that is not one, and a directory with no summaries, are errors.
+// RUN: not %{python} %S/Inputs/inst_coverage.py %t/bad.txt %t/traces 2>&1 | %FileCheck %s --check-prefix=BAD
+// RUN: mkdir %t/empty
+// RUN: not %{python} %S/Inputs/inst_coverage.py %t/rows.txt %t/empty 2>&1 | %FileCheck %s --check-prefix=EMPTY
+// BAD: inst_coverage: {{.*}}bad.txt:3: expected `<family> <name>[ -- <note>]`, family one of inst, builtin, intrinsic, shim
+// EMPTY: inst_coverage: no summaries in {{.*}}empty
+
+//--- tool.py
+import os
+import signal
+import sys
+
+args = sys.argv[1:]
+if "-die" in args:
+    os.kill(os.getpid(), signal.SIGTERM)
+if "-interpret-sil-trace=insts" in args:
+    print("the trace run's stdout, which is dropped")
+    name = next(a.split("=", 1)[1] for a in args if a.startswith("-trace-file="))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
+        sys.stderr.write(f.read())
+    sys.exit(3)
+print("the test's run")
+sys.stderr.write("its stderr\n")
+sys.exit(7)
+
+//--- case.txt
+#0     bb0(%0 = <argument 0 of main>, %1 = @$ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF, %2 = (60, 3))
+#0       // @older
+#0     %3 = integer_literal $Builtin.Int32, 65  // 65
+#0     %4 = function_ref @putchar : $@convention(thin) (Int32) -> Int32  // @putchar
+#0     %5 = apply %4(%3) : $@convention(thin) (Int32) -> Int32
+#1     call 'putchar'((65)) [shim]
+#1     out "A"
+#1     return 'putchar' = (65)
+#1     %6 = function_ref @$sSo7putcharys5Int32VACFTo : $@convention(c) (Int32) -> Int32  // @$sSo7putcharys5Int32VACFTo
+#1     %7 = partial_apply [callee_guaranteed] %6() : $@convention(c) (Int32) -> Int32  // closure of @$sSo7putcharys5Int32VACFTo capturing 0
+#1     %8 = apply %7(%3) : $@callee_guaranteed (Int32) -> Int32
+#2     call 'putchar'((65)) [closure, shim]
+#2     out "A"
+#2     return 'putchar' = (65)
+#2     %9 = apply %1(%3, %3, %3) : $@convention(thin) (Builtin.Word, Builtin.Word, Builtin.Word) -> Builtin.Int1
+#3     call '_stdlib_isOSVersionAtLeast'(13, 0, 0) [shim]
+#3     return '_stdlib_isOSVersionAtLeast' = 1
+#3     %10 = apply %0(%3) : $@convention(thin) (Int32) -> ()
+#4     call 'mystery'((65)) [shim]
+#4     return 'mystery' = ()
+#4     %11 = function_ref @f : $@convention(thin) () -> Int32  // @f
+#4     %12 = apply %11() : $@convention(thin) () -> Int32
+#5     call 'f'() [body]
+#5       bb0()
+#5       %0 = function_ref @$ss17_errorInMainTyped5ErroryAA_pF : $@convention(thin) () -> ()  // @$ss17_errorInMainTyped5ErroryAA_pF
+#5       %1 = apply %4() : $@convention(thin) () -> ()
+#6       call 'putchar'() [shim]
+#6       %2 = apply %0() : $@convention(thin) () -> ()
+#7       call '_errorInMainTyped'() [shim]
+#7       %3 = apply %9() : $@convention(thin) () -> ()
+#7       call @swift_willThrowTypedImpl() [shim]
+#7       %4 = builtin "sadd_with_overflow_Int32"(%3 : $Builtin.Int32, %3 : $Builtin.Int32, %4 : $Builtin.Int1) : $(Builtin.Int32, Builtin.Int1)  // (130, 0)
+#7       (%5, %6) = destructure_tuple %4 : $(Builtin.Int32, Builtin.Int1)  // 130, 0
+#7       %7 = builtin "add_Int64"(%1 : $Builtin.Int64, %1 : $Builtin.Int64) : $Builtin.Int64  // 2
+#7       throw %7 : $any Error
+#8     throw 'f' = 2
+#8     yield 'c' ((1))
+#8     unwind 'c'
+#8     abort 'c'
+#8     resume @c
+#8     return %3 : $Int32
+#8     %13 = builtin "int_ctpop_Int64"(%3 : $Builtin.Int64) : $Builtin.Int64  // stopped
+#1234567 %14 = integer_literal $Builtin.Int1, 0  // 0
+#1234567   %15 = integer_literal $Builtin.Int1, 1  // 1
+#1234567   yield %2 : $*Int, resume bb1, unwind bb2
+#1234567   unwind
+sil-interpreter: main returned 0
+error: cannot interpret program: a line that is not the trace's
+
+//--- second.txt
+#0     bb0()
+#0     %0 = integer_literal $Builtin.Int64, 1  // 1
+#0     br bb1
+#0     return %0 : $Builtin.Int64
+
+//--- rows.txt
+# Rows that the fixture's traces run, and some that they do not.
+inst integer_literal
+inst function_ref
+inst apply
+inst partial_apply
+inst builtin
+inst return
+inst br
+inst throw
+inst yield
+inst unwind
+inst cond_br -- no fixture trace has a cond_br
+inst switch_enum
+builtin add
+builtin sadd
+builtin sadd_with_overflow
+intrinsic int_ctpop
+shim putchar
+shim $sSo7putcharys5Int32VACFTo
+shim $ss26_stdlib_isOSVersionAtLeastyBi1_Bw_BwBwtF
+shim $ss17_errorInMainTyped*
+shim swift_willThrowTypedImpl -- an out-of-date note on a row a test runs
+
+//--- clean.txt
+inst integer_literal
+inst cond_br -- no fixture trace has a cond_br
+
+//--- bad.txt
+# A family that is not one.
+inst integer_literal
+opcode alloc_stack

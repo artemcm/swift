@@ -1,5 +1,6 @@
 // RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=blocks %s -o /dev/null 2>&1 | %FileCheck %s --strict-whitespace
 // RUN: not %target-sil-opt -sil-interpreter -interpret-sil-trace=bogus %s -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BOGUS
+// RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=insts %s -o /dev/null 2>&1 | %FileCheck %s --check-prefix=INSTS --strict-whitespace
 
 // sil-opt takes the trace options too.
 
@@ -12,6 +13,10 @@
 
 // BOGUS: error: invalid value 'bogus' for -interpret-sil-trace
 
+// An instruction's line is its SIL text, not the comment the printer puts
+// above a function_ref.
+// INSTS:      {{^#0     %2 = function_ref @double : \$@convention\(thin\) \(Int32\) -> Int32  // @double$}}
+// INSTS-NEXT: {{^#0     %3 = apply %2\(%1\) : \$@convention\(thin\) \(Int32\) -> Int32$}}
 sil_stage canonical
 
 import Builtin
