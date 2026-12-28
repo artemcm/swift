@@ -1,0 +1,68 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t --leading-lines
+// RUN: %target-sil-opt -sil-interpreter %t/own.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=OWN
+// RUN: %target-sil-opt -sil-interpreter %t/bare.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=BARE
+// RUN: not %target-sil-opt -sil-interpreter %t/library.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=LIBRARY
+
+// Which bodies of OS version query functions run. The standard library's
+// are answered by shims, by name; this build's bodies can answer otherwise
+// than the library a native run uses, so a library's query function (one
+// deserialized from its module, here marked [canonical]) with no shim
+// stops. The compiler takes a function for a query only when its
+// attribute names the kind, as the type checker spells it on the standard
+// library's; the program's own query function runs, as it does natively,
+// and so does a function whose attribute names no kind.
+
+//--- own.sil
+sil_stage canonical
+import Builtin
+
+sil [_semantics "availability.osversion(isOSVersionAtLeast)"] [ossa] @query : $@convention(thin) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  return %0
+}
+
+// OWN: sil-interpreter: main returned 7
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @query : $@convention(thin) () -> Builtin.Int32
+  %1 = apply %0() : $@convention(thin) () -> Builtin.Int32
+  return %1
+}
+
+//--- bare.sil
+sil_stage canonical
+import Builtin
+
+sil shared [canonical] [_semantics "availability.osversion"] [ossa] @query : $@convention(thin) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  return %0
+}
+
+// BARE: sil-interpreter: main returned 7
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @query : $@convention(thin) () -> Builtin.Int32
+  %1 = apply %0() : $@convention(thin) () -> Builtin.Int32
+  return %1
+}
+
+//--- library.sil
+sil_stage canonical
+import Builtin
+
+sil shared [canonical] [_semantics "availability.osversion(isOSVersionAtLeast)"] [ossa] @query : $@convention(thin) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 7
+  return %0
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = function_ref @query : $@convention(thin) () -> Builtin.Int32
+  // LIBRARY: library.sil:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: function @query is an OS version query with no shim
+  %1 = apply %0() : $@convention(thin) () -> Builtin.Int32
+  return %1
+}

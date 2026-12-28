@@ -6,6 +6,9 @@
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/ends.sil > %t/ends.out 2> %t/ends.err
 // RUN: %FileCheck %s --check-prefix=ENDS < %t/ends.err
 // RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/ends.out
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/unexpected_error.sil > %t/unexpected_error.out 2> %t/unexpected_error.err
+// RUN: %FileCheck %s --check-prefix=UNEXPECTED-ERROR < %t/unexpected_error.err
+// RUN: %FileCheck %s --check-prefix=STATUS -DTRAP_STATUS=%trap-status < %t/unexpected_error.out
 
 // Traps of the program end it with the status of a native trap, whatever
 // their message: a cond_fail without a message, and a call to a function
@@ -40,5 +43,20 @@ sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
 bb0:
   %0 = function_ref @stop : $@convention(thin) () -> Never
   %1 = apply %0() : $@convention(thin) () -> Never
+  unreachable
+}
+
+//--- unexpected_error.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// `builtin "unexpectedError"`, which a failed `try!` reaches, traps with the
+// runtime's message whatever the error is (the native one also describes
+// it, which needs `String`).
+// UNEXPECTED-ERROR: unexpected_error.sil:[[@LINE+3]]:8: error: interpreted program trapped: Fatal error: 'try!' expression unexpectedly raised an error
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = builtin "unexpectedError"(undef : $any Error) : $Never
   unreachable
 }

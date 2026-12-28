@@ -87,13 +87,25 @@ class Trace:
         self.ran = {}
         self.values = {}   # depth -> {SSA name: callee's SIL name}
         self.callee = {}   # depth -> the SIL name the last apply calls
+        self.last = ("", [])  # the last instruction's text, and its keys
 
     def count(self, key):
         self.ran[key] = self.ran.get(key, 0) + 1
+        self.last[1].append(key)
 
     def read(self, line):
         parsed = depth_and_event(line.rstrip("\n"))
         if not parsed:
+            # An instruction the interpreter does not handle, or does not
+            # handle in the form it has, is traced before it runs, and its
+            # stop quotes it (`...: `<instruction>``): it did not run.
+            text, keys = self.last
+            if text and "cannot interpret program: " in line and line.rstrip().endswith("`" + text + "`"):
+                for key in keys:
+                    self.ran[key] -= 1
+                    if not self.ran[key]:
+                        del self.ran[key]
+                self.last = ("", [])
             return
         depth, event = parsed
         if event.startswith("bb"):
@@ -126,6 +138,7 @@ class Trace:
         kind = KIND.match(body)
         if not kind:
             return
+        self.last = (text, [])
         self.count("inst:" + kind.group(0))
         if kind.group(0) == "builtin":
             b = BUILTIN.match(body)

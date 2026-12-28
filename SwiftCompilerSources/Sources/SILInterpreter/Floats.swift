@@ -157,8 +157,10 @@ enum Floats {
       }
       return .float(FloatValue(signed ? Double(n.signed) : Double(n.unsigned), width: 64))
     case .toInteger(let signed, let width):
-      // The message shows the operand as given; the range check is of its
-      // value rounded toward zero, which is what the conversion keeps.
+      // The message shows the operand's value as a Double prints it (a
+      // Float's is widened first, so a Float 200.7 shows as
+      // 200.6999969482422); the range check is of its value rounded toward
+      // zero, which is what the conversion keeps.
       let operand = try float(0).double
       let d = operand.rounded(.towardZero)
       if signed {

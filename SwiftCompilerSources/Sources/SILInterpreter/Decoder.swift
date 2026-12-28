@@ -414,6 +414,17 @@ struct Decoder {
     return DecodedInitializer(slotCount: decoder.nextSlot, ops: ops, result: result)
   }
 
+  /// Whether the compiler takes `function` for an OS version query
+  /// (`parseOSVersionQuerySemanticsAttr`): its attribute names the kind, as
+  /// the type checker spells it on the standard library's query functions,
+  /// and their clones keep it. `@_semantics("availability.osversion")` alone
+  /// is not one.
+  private static func isOSVersionQuery(_ function: Function) -> Bool {
+    function.hasSemanticsAttribute("availability.osversion(isOSVersionAtLeast)") ||
+      function.hasSemanticsAttribute("availability.osversion(isVariantOSVersionAtLeast)") ||
+      function.hasSemanticsAttribute("availability.osversion(isOSVersionAtLeastOrVariantVersionAtLeast)")
+  }
+
   private mutating func run(_ function: Function,
                             checksAtRunTime: (BeginAccessInst) -> Bool) throws -> DecodedFunction {
     // The interpreter runs canonical OSSA (the plan's stage choice). Anything
@@ -424,12 +435,13 @@ struct Decoder {
     if !function.hasOwnership {
       throw DecodeError(message: "function @\(function.name) is not in OSSA; the interpreter runs SIL before ownership lowering")
     }
-    // The standard library's OS version entry points are answered by shims,
-    // as the library a native run uses answers them; this build's bodies can
-    // answer otherwise (its `_stdlib_isOSVersionAtLeast_AEIC` answers true
-    // for 9999 before it asks the OS, and the SDK's asks), so the body of one
-    // without a shim is not run.
-    if function.hasSemanticsAttribute("availability.osversion") {
+    // A library's OS version query function is answered by a shim, as the
+    // library a native run uses answers it; this build's body can answer
+    // otherwise (its `_stdlib_isOSVersionAtLeast_AEIC` answers true for 9999
+    // before it asks the OS, where the SDK's asks), so the body of one with
+    // no shim is not run. The program's own such function runs, as it does
+    // natively.
+    if function.wasDeserializedCanonical && Decoder.isOSVersionQuery(function) {
       throw DecodeError(message: "function @\(function.name) is an OS version query with no shim")
     }
 

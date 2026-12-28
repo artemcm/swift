@@ -10,7 +10,7 @@
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/entry_point.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm > %t/entry_point.out 2>&1
 // RUN: %FileCheck %s --check-prefix=ENTRY-POINT < %t/entry_point.out
 // RUN: not %target-swift-frontend -interpret-sil %t/entry_unreleased.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=ENTRY-UNRELEASED
-// RUN: not %target-swift-frontend -interpret-sil %t/no_shim.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=NO-SHIM
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %t/own_query.swift -parse-stdlib -module-name M -target %target-cpu-apple-macosx13.0 -diagnostic-style llvm 2>&1 | %FileCheck %s --check-prefix=OWN-QUERY
 // REQUIRES: OS=macosx
 
 // An `if #available` or `if #unavailable` check above the deployment target
@@ -28,8 +28,10 @@
 // calls `_stdlib_isOSVersionAtLeast_AEIC`, as the programs below do here,
 // and it is answered as `_stdlib_isOSVersionAtLeast` is: its body in the
 // SDK asks the OS (a native run prints NY for 9999 and 14 on macOS 27.4),
-// where this build's answers true for 9999 first. The body of another
-// function marked `availability.osversion` is not run.
+// where this build's answers true for 9999 first. A function of the
+// program's own marked `availability.osversion` is no query to the compiler
+// and runs; a library's query function with no shim does not
+// (os_version_bodies.sil).
 
 //--- available.swift
 @_silgen_name("putchar")
@@ -139,7 +141,7 @@ let zero = 0._builtinWordValue
 let unreleased = Bool(_builtinBooleanLiteral: _stdlib_isOSVersionAtLeast_AEIC(9999._builtinWordValue, zero, zero))
 _ = putchar(unreleased ? 89 : 78)
 
-//--- no_shim.swift
+//--- own_query.swift
 import Swift
 
 @_silgen_name("putchar")
@@ -150,5 +152,5 @@ func query() -> Int32 {
   return 89
 }
 
-// NO-SHIM: no_shim.swift:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: function @$s1M5querys5Int32VyF is an OS version query with no shim
+// OWN-QUERY: {{^}}Yexit status: 0{{$}}
 _ = putchar(query())
