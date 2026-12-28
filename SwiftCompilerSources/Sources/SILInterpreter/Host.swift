@@ -51,8 +51,12 @@ public protocol InterpreterHost {
   func checksAtRunTime(_ access: BeginAccessInst) -> Bool
 
   /// Whether `builtin "once"` of a token whose initializer is running traps
-  /// natively: `swift_once` is `dispatch_once` on Darwin, which traps;
-  /// elsewhere it aborts (Linux) or waits forever (Windows).
+  /// natively: `swift_once` is `dispatch_once` on Darwin, which traps.
+  /// Elsewhere it does not: it aborts on 64-bit Linux (`ulock_lock` finds
+  /// the lock is the thread's own), deadlocks on 32-bit Linux (one global
+  /// mutex), waits forever on Windows and with the C11 and pthreads
+  /// fallbacks, and skips the initializer and runs on in WASI and
+  /// Emscripten, which have no threads (`lib/Threading`).
   var onceTrapsOnReentry: Bool { get }
 
   /// The runtime tag of case `caseIndex` (in declaration order) of the

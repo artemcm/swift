@@ -552,7 +552,9 @@ public struct Engine<Host: InterpreterHost> {
             try setOnceToken(address, to: OnceToken.done, width: state.width, in: frame)
           case OnceToken.running:
             // Natively `swift_once`, which is `dispatch_once` on Darwin,
-            // traps on a token used again while its initializer runs.
+            // traps on a token used again while its initializer runs;
+            // elsewhere it aborts, deadlocks, waits forever, or skips the
+            // initializer (`Host.onceTrapsOnReentry`), so the run stops.
             guard host.onceTrapsOnReentry else {
               throw limitation(
                 "builtin \"once\" of a token whose initializer is running, on a target whose swift_once does not trap")

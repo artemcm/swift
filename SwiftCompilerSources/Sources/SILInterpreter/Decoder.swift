@@ -683,7 +683,9 @@ struct Decoder {
       return .builtin(dst: try slot(i), op: op, arguments: try slots(i.arguments))
     case let i as BeginAccessInst:
       if checkedAccesses.contains(ObjectIdentifier(i)) {
-        // IRGen asks the runtime for a modify access for every kind but read.
+        // IRGen asks the runtime for a modify access for every kind but
+        // read. [init] and [deinit] must be static (IRGen rejects them
+        // dynamic), so only unverified SIL checks them, and they modify.
         return .beginAccess(dst: try slot(i), source: try slot(i.operand.value), modify: i.accessKind != .read,
                             tracked: !i.hasNoNestedConflict)
       }
@@ -968,7 +970,8 @@ struct Decoder {
   /// The type a destroy of a `type` value checks for deinits, or nil if it
   /// has none to check: a noncopyable type, since only a noncopyable struct
   /// or enum can have a deinit or hold one that has, and the interpreter has
-  /// no classes yet. That includes a noncopyable closure (`@callable(once)`),
+  /// no classes yet. That includes a noncopyable closure (`@callable(once)`
+  /// or `@once`),
   /// whose destroy reports an on-stack context's pending release
   /// (`PendingRelease`); what an escaping closure's context owns is checked
   /// where the closure is made (`ownedCaptures(of:)`). The type is the

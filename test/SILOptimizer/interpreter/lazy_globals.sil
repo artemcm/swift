@@ -18,8 +18,10 @@
 // memory does; it holds 1 while the initializer runs, and all ones after,
 // as dispatch_once marks a predicate it has run. A token used again while
 // its initializer runs traps, as swift_once does natively on Darwin.
-// Elsewhere swift_once aborts (Linux) or waits forever (Windows), which
-// the interpreter does not model: it stops instead.
+// Elsewhere swift_once aborts (64-bit Linux), deadlocks (32-bit Linux),
+// waits forever (Windows, and the C11 and pthreads fallbacks), or skips
+// the initializer and runs on (WASI and Emscripten), none of which the
+// interpreter models: it stops instead.
 
 // STATUS: {{^}}exit status: [[TRAP_STATUS]]{{$}}
 

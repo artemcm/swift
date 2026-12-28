@@ -1380,7 +1380,8 @@ final public class FloatLiteralInst : SingleValueInstruction {
   }
 
   /// The bit pattern of a literal of at most 64 bits, zero-extended. Unlike
-  /// `bits`, it covers every Double, including those with bit 62 set.
+  /// `bits`, which is nil where bit 62 differs from bit 63 (2.0 and -1.0,
+  /// say), it covers every Double.
   public var bitPattern: UInt64 { bridged.FloatLiteralInst_getBitPattern() }
 }
 
