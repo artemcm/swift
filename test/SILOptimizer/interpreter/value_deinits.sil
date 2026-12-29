@@ -34,15 +34,16 @@
 // the module has no SIL for, and a value the check cannot take apart, stop
 // the run; a dead-end destroy destroys nothing. A destroy of memory passes
 // a deinit that takes `self` indirectly the memory itself, as IRGen does,
-// and copy_addr runs the old value's deinits before the copy (in_place.sil,
-// whose deinit reads the global it destroys; expected output from this
-// tree's compiler, as main.sil's). It destroys each part of the memory as
+// and copy_addr runs the old value's deinits before the copy, while
+// store [assign] runs them after its write, on the old value apart
+// (in_place.sil, whose deinit reads the global it destroys; expected
+// output from this tree's compiler, as main.sil's). It destroys each part of the memory as
 // the memory holds it when the destroy reaches it, as IRGen's destroy does,
 // so what a deinit writes in a later part is destroyed as written
 // (later_parts.sil; expected output from native `swiftc -Onone`, Xcode 27's
 // and this tree's alike). The trace shows such a destroy once,
 // before the deinits it calls, and a deinit's stack allocation for `self`
-// before the call (trace.sil).
+// before the call and its deallocation after the return (trace.sil).
 
 // MAIN:      {{^}}A{{$}}
 // MAIN-NEXT: {{^}}1{{$}}
@@ -461,8 +462,11 @@ sil_moveonlydeinit Box {
 // IN-PLACE-NEXT: {{^}}a{{$}}
 // IN-PLACE-NEXT: {{^}}1{{$}}
 // IN-PLACE-NEXT: {{^}}B{{$}}
-// IN-PLACE-NEXT: {{^}}b{{$}}
+// IN-PLACE-NEXT: {{^}}c{{$}}
 // IN-PLACE-NEXT: {{^}}2{{$}}
+// IN-PLACE-NEXT: {{^}}C{{$}}
+// IN-PLACE-NEXT: {{^}}c{{$}}
+// IN-PLACE-NEXT: {{^}}3{{$}}
 // IN-PLACE-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
 // IN-PLACE-NOT: {{.}}
 sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
@@ -487,10 +491,18 @@ bb0:
   %m1 = integer_literal $Builtin.Int32, 49
   %3 = apply %mark(%m1) : $@convention(thin) (Builtin.Int32) -> ()
 
-  // In place too, with the value still in the global: B, and b.
-  destroy_addr %g
+  // A store assigns as IRGen does: it writes the new value and then
+  // destroys the old one, on its own: B, and the global's new c.
+  %c = integer_literal $Builtin.Int32, 67
+  %5 = struct $Box<Int32> (%zi : $Int32, %c : $Builtin.Int32)
+  store %5 to [assign] %g
   %m2 = integer_literal $Builtin.Int32, 50
-  %4 = apply %mark(%m2) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = apply %mark(%m2) : $@convention(thin) (Builtin.Int32) -> ()
+
+  // In place, with the value still in the global: C, and c.
+  destroy_addr %g
+  %m3 = integer_literal $Builtin.Int32, 51
+  %4 = apply %mark(%m3) : $@convention(thin) (Builtin.Int32) -> ()
   return %z
 }
 
@@ -640,6 +652,9 @@ sil_moveonlydeinit Box {
 // TRACE:      {{^}}#1     destroy_value %3 : $Box<Int32>{{$}}
 // TRACE-NEXT: {{^}}#2     alloc #1 stack for the deinit's self{{$}}
 // TRACE-NEXT: {{^}}#2     call @Box_deinit(#1) [body]{{$}}
+// TRACE:      {{^}}#3     return @Box_deinit = (){{$}}
+// TRACE-NEXT: {{^}}#3     dealloc #1{{$}}
+// TRACE-NEXT: {{^}}#3     return %1 : $Builtin.Int32{{$}}
 
 // STEPS:      {{^}}#1     destroy_value %3 : $Box<Int32>{{$}}
 // STEPS-NOT:  destroy_value
