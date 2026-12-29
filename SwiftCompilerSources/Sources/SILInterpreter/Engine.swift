@@ -382,7 +382,7 @@ public struct Engine<Host: InterpreterHost> {
         switch op {
         case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract, .destructure,
              .enumValue, .uncheckedEnumData, .selectEnum, .builtin, .floatBuiltin, .pointerToWord,
-             .wordToPointer, .sameMetatype, .bitCast, .forward:
+             .wordToPointer, .sameMetatype, .bitCast, .constant, .forward:
           preconditionFailure("evaluateValue handles it")
 
         // Values in the frame's generic context
@@ -505,6 +505,9 @@ public struct Engine<Host: InterpreterHost> {
           let a = try toAddress(frame.slots[address])
           try writeMemory(frame.slots[source], to: a, in: frame)
           frame.slots[dst] = frame.slots[address]
+        case .zeroMemory(let dst, let address, let value):
+          try writeMemory(value, to: try toAddress(frame.slots[address]), in: frame)
+          frame.slots[dst] = .aggregate([])
         case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
@@ -857,6 +860,8 @@ public struct Engine<Host: InterpreterHost> {
       slots[dst] = .int(IntValue(a == b))
     case .bitCast(let dst, let source, let result):
       slots[dst] = try bitCast(slots[source], to: result)
+    case .constant(let dst, let value):
+      slots[dst] = value
     case .forward(let dst, let source):
       slots[dst] = slots[source]
     default:

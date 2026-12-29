@@ -1,0 +1,154 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null | %FileCheck %s
+// RUN: not %target-sil-opt -sil-interpreter %t/enum.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=ENUM %s
+// RUN: not %target-sil-opt -sil-interpreter %t/enum_memory.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=ENUM-MEMORY %s
+
+// builtin "zeroInitializer" gives all zero bits: without an operand as its
+// value, as IRGen gives each scalar of the result a null value, and with an
+// address operand in the memory there, which IRGen memsets: an integer, a
+// float (+0.0, whose bits are zero), and a struct holding those and a
+// tuple, whose old contents in memory are gone. Expected output for main.sil
+// from the same file compiled by native `swiftc -Onone`, which exits 0.
+//
+// An enum's zero bits are one of its cases as IRGen encodes the tag, which
+// the interpreter does not model, so zeroInitializer of one stops, as a
+// value and in memory; native code runs it, so these have no native output.
+
+// CHECK:      {{^}}0{{$}}
+// CHECK-NEXT: {{^}}0{{$}}
+// CHECK-NEXT: {{^}}0 0 0 0{{$}}
+// CHECK-NEXT: {{^}}7 8 9 1{{$}}
+// CHECK-NEXT: {{^}}0 0 0 0{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
+
+// ENUM:        enum.sil:139:{{[0-9]+}}: error: cannot interpret program: zeroInitializer of $Optional<Int>, whose zero bits the interpreter does not know as a value: `{{%[0-9]+}} = builtin "zeroInitializer"() : $Optional<Int>`
+// ENUM-MEMORY: enum_memory.sil:151:{{[0-9]+}}: error: cannot interpret program: zeroInitializer of $Optional<Int>, whose zero bits the interpreter does not know as a value: `{{%[0-9]+}} = builtin "zeroInitializer"({{%[0-9]+}} : $*Optional<Int>) : $()`
+
+//--- main.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S {
+  var a: Int64
+  var b: Double
+  var c: (Int32, Int8)
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+// Prints an unsigned number below 10 and the byte after it.
+sil [ossa] @digit : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64, %1 : $Builtin.Int64):
+  %zero = integer_literal $Builtin.Int64, 48
+  %2 = builtin "add_Int64"(%0, %zero) : $Builtin.Int64
+  %put = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = apply %put(%2) : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %put(%1) : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+// Prints S's fields as digits: a, b's value, c.0, and c.1.
+sil [ossa] @printS : $@convention(thin) (S) -> () {
+bb0(%0 : $S):
+  %digit = function_ref @digit : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %space = integer_literal $Builtin.Int64, 32
+  %nl = integer_literal $Builtin.Int64, 10
+  %a = struct_extract %0 : $S, #S.a
+  %av = struct_extract %a : $Int64, #Int64._value
+  %1 = apply %digit(%av, %space) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %b = struct_extract %0 : $S, #S.b
+  %bv = struct_extract %b : $Double, #Double._value
+  %bi = builtin "fptosi_FPIEEE64_Int64"(%bv) : $Builtin.Int64
+  %2 = apply %digit(%bi, %space) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %c = struct_extract %0 : $S, #S.c
+  %c0 = tuple_extract %c : $(Int32, Int8), 0
+  %c1 = tuple_extract %c : $(Int32, Int8), 1
+  %c0v = struct_extract %c0 : $Int32, #Int32._value
+  %c1v = struct_extract %c1 : $Int8, #Int8._value
+  %c0w = builtin "zextOrBitCast_Int32_Int64"(%c0v) : $Builtin.Int64
+  %c1w = builtin "zextOrBitCast_Int8_Int64"(%c1v) : $Builtin.Int64
+  %3 = apply %digit(%c0w, %space) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %4 = apply %digit(%c1w, %nl) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %digit = function_ref @digit : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %printS = function_ref @printS : $@convention(thin) (S) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+
+  // An integer, and a float's bits.
+  %i = builtin "zeroInitializer"() : $Builtin.Int64
+  %p1 = apply %digit(%i, %nl) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+  %f = builtin "zeroInitializer"() : $Builtin.FPIEEE64
+  %fbits = unchecked_trivial_bit_cast %f : $Builtin.FPIEEE64 to $Builtin.Int64
+  %p2 = apply %digit(%fbits, %nl) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> ()
+
+  // A struct, as a value.
+  %s = builtin "zeroInitializer"() : $S
+  %p3 = apply %printS(%s) : $@convention(thin) (S) -> ()
+
+  // A struct in memory, which held 7 8 9 1 first.
+  %seven = integer_literal $Builtin.Int64, 7
+  %eight = float_literal $Builtin.FPIEEE64, 0x4020000000000000
+  %nine = integer_literal $Builtin.Int32, 9
+  %one = integer_literal $Builtin.Int8, 1
+  %a = struct $Int64 (%seven)
+  %b = struct $Double (%eight)
+  %c0 = struct $Int32 (%nine)
+  %c1 = struct $Int8 (%one)
+  %c = tuple (%c0, %c1)
+  %old = struct $S (%a, %b, %c)
+  %m = alloc_stack $S
+  store %old to [trivial] %m
+  %before = load [trivial] %m
+  %p4 = apply %printS(%before) : $@convention(thin) (S) -> ()
+  %z = builtin "zeroInitializer"(%m : $*S) : $()
+  %after = load [trivial] %m
+  %p5 = apply %printS(%after) : $@convention(thin) (S) -> ()
+  dealloc_stack %m
+
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
+
+//--- enum.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = builtin "zeroInitializer"() : $Optional<Int>
+  return %argc
+}
+
+//--- enum_memory.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = alloc_stack $Optional<Int>
+  %1 = builtin "zeroInitializer"(%0 : $*Optional<Int>) : $()
+  dealloc_stack %0
+  return %argc
+}

@@ -1,0 +1,33 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// builtin "willThrow" calls swift_willThrow, the runtime's hook for a thrown
+// error, which does nothing unless a debugger has set the hook, so nothing
+// reads the error; the program runs on. From Swift it follows an
+// alloc_existential_box, which the interpreter does not have yet, so the
+// error here is undef. Expected output from the same file compiled by
+// native `swiftc -Onone`, which prints the same and exits 3.
+
+// CHECK:      {{^}}W{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 3{{$}}
+// CHECK-NOT: {{.}}
+
+sil_stage canonical
+import Builtin
+import Swift
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = builtin "willThrow"(undef : $any Error) : $()
+  %put = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %w = integer_literal $Builtin.Int32, 87
+  %1 = struct $Int32 (%w)
+  %2 = apply %put(%1) : $@convention(c) (Int32) -> Int32
+  %nl = integer_literal $Builtin.Int32, 10
+  %3 = struct $Int32 (%nl)
+  %4 = apply %put(%3) : $@convention(c) (Int32) -> Int32
+  %three = integer_literal $Builtin.Int32, 3
+  %status = struct $Int32 (%three)
+  return %status
+}

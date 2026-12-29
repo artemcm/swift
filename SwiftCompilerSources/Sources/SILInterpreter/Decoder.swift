@@ -86,6 +86,13 @@ enum Op {
   /// which the interpreter does not model), and ownership-only conversions
   /// (`unchecked_ownership`, `unchecked_ownership_conversion`).
   case forward(dst: Slot, source: Slot)
+  /// A value the decoder knows: `willThrow`'s `()`, and the value of
+  /// `zeroInitializer` without an operand.
+  case constant(dst: Slot, value: InterpValue)
+  /// `zeroInitializer` of the memory at `address`: writes `value`, all zero
+  /// bits, there, as IRGen's memset does, without destroying what the memory
+  /// held; the result is `()`.
+  case zeroMemory(dst: Slot, address: Slot, value: InterpValue)
   /// `unchecked_trivial_bit_cast`, `unchecked_bitwise_cast`, and
   /// `unchecked_value_cast`: the result built from the operand's leaves, as
   /// `BitCast.result(_:from:in:)` matched the two layouts.
@@ -707,6 +714,26 @@ struct Decoder {
       case .UnexpectedError:
         try Decoder.checkOperandCount(of: i, 1)
         return .trap(Shim.unexpectedErrorMessage)
+      case .WillThrow:
+        // swift_willThrow, the runtime's hook for a thrown error, which does
+        // nothing unless a debugger has set it, so nothing reads the error.
+        try Decoder.checkOperandCount(of: i, 1)
+        return .constant(dst: try slot(i), value: .aggregate([]))
+      case .ZeroInitializer:
+        // All zero bits: of the result, as IRGen gives each of its scalars a
+        // null value, or of the memory at the operand, which IRGen memsets.
+        guard let function else { return nil }
+        if i.arguments.count > 1 {
+          try Decoder.checkOperandCount(of: i, 1)
+        }
+        let type = i.arguments.first?.type.objectType ?? i.type
+        guard let zero = Decoder.zeroValue(of: type, in: function) else {
+          return .unsupported("zeroInitializer of \(type), whose zero bits the interpreter does not know as a value")
+        }
+        guard let address = i.arguments.first else {
+          return .constant(dst: try slot(i), value: zero)
+        }
+        return .zeroMemory(dst: try slot(i), address: try slot(address), value: zero)
       default:
         break
       }
@@ -1087,6 +1114,34 @@ struct Decoder {
       return operand.endsLifetime
     }
     return i.captureConvention(of: operand).isConsumed
+  }
+
+  /// The value whose bits are all zero, as zeroInitializer makes it: an
+  /// integer or float of zero, or a struct or tuple of those. nil for a type
+  /// whose zero bits the interpreter has no value for: an enum, whose case
+  /// the bits give by IRGen's encoding of its tag; a null pointer, reference,
+  /// function, or metatype; a builtin it does not model, such as a vector;
+  /// a resilient struct; or a generic type.
+  static func zeroValue(of type: SIL.`Type`, in function: Function) -> InterpValue? {
+    if let parts = type.partTypes(in: function) {
+      var fields: [InterpValue] = []
+      for part in parts {
+        guard let zero = zeroValue(of: part, in: function) else {
+          return nil
+        }
+        fields.append(zero)
+      }
+      return .aggregate(fields)
+    }
+    let leaf = type.canonicalType
+    let (intWidth, floatWidth) = (leaf.builtinIntegerWidth, leaf.builtinFloatWidth)
+    if intWidth > 0 && intWidth <= 64 {
+      return .int(IntValue(bits: 0, width: intWidth))
+    }
+    if floatWidth == 32 || floatWidth == 64 {
+      return .float(FloatValue(bits: 0, width: floatWidth))
+    }
+    return nil
   }
 
   /// Whether a value of `type`, a formal type, has `type` as its dynamic
