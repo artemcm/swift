@@ -11,6 +11,7 @@
 // RUN: not %target-sil-opt -sil-interpreter %t/recursion.sil -o /dev/null > %t/recursion.out 2> %t/recursion.err
 // RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/recursion.out
 // RUN: %FileCheck %s --check-prefix=RECURSION < %t/recursion.err
+// RUN: %{python} -c "import os, sys; sys.exit(os.path.getsize(sys.argv[1]) > 65536)" %t/recursion.err
 // RUN: %{python} %S/Inputs/stop_record.py %t/recursion.json %target-sil-opt -sil-interpreter -interpret-sil-recent=0 %t/recursion.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=RECURSION-RECORD
 // RUN: not %target-sil-opt -sil-interpreter %t/unsupported.sil -o /dev/null > %t/unsupported.out 2> %t/unsupported.err
 // RUN: %FileCheck %s --check-prefix=NO-OUTPUT --allow-empty < %t/unsupported.out
@@ -119,7 +120,9 @@ import Builtin
 import Swift
 
 // Unbounded recursion stops at the frame limit, on the interpreter's own
-// stack, without exhausting the host stack.
+// stack, without exhausting the host stack. Its recent events, half a million
+// calls deep, show their depth rather than indent by it, so the report stays
+// small.
 // RECURSION:     error: cannot interpret program: frame limit of 500000 reached
 // RECURSION-RECORD:      kind: "limitation"
 // RECURSION-RECORD-NEXT: category: "limit"
@@ -128,6 +131,8 @@ import Swift
 // RECURSION:     note: in @forever
 // RECURSION:     note: in @main
 // RECURSION-NOT: note:
+// RECURSION:     recent interpreter events, oldest first:
+// RECURSION:     {{^}}#{{[0-9]+}}{{ +}}(depth {{[0-9]+}}) {{call|bb0}}
 sil [ossa] @forever : $@convention(thin) () -> () {
 bb0:
   %0 = function_ref @forever : $@convention(thin) () -> ()

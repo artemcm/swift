@@ -126,11 +126,17 @@ struct Tracer {
     debugLog(prefix: false, Tracer.line(step: step, depth: depth, text))
   }
 
+  /// Calls deeper than this are indented as this many, after which the line
+  /// shows its depth: a runaway recursion stops at the frame limit, half a
+  /// million calls deep, and its recent events would take a megabyte each.
+  static let maxIndentedDepth = 64
+
   static func line(step: Int, depth: Int, _ text: String) -> String {
     // The step in seven columns, and always one space before the event.
     var stepText = "#\(step) "
     while stepText.count < 7 { stepText += " " }
-    return stepText + String(repeating: "  ", count: max(0, depth)) + text
+    let indent = String(repeating: "  ", count: min(max(0, depth), maxIndentedDepth))
+    return stepText + indent + (depth > maxIndentedDepth ? "(depth \(depth)) " : "") + text
   }
 
   mutating func record(_ event: RecentEvent) {
