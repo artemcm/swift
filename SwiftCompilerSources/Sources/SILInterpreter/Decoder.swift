@@ -503,6 +503,13 @@ struct Decoder {
     try values.map { try slot($0) }
   }
 
+  /// `copy_addr`, and `explicit_copy_addr`, which copies the same way.
+  private func copyAddr(_ i: some SourceDestAddrInstruction) throws -> Op {
+    .copyAddr(source: try slot(i.sourceOperand.value), destination: try slot(i.destinationOperand.value),
+              take: i.isTakeOfSource,
+              destroyed: i.isInitializationOfDestination ? nil : Decoder.deinitCheck(i.destinationOperand.value.type))
+  }
+
   /// The block's index in the function, from a map built once (the
   /// `BasicBlock.index` property scans the function's blocks).
   private func index(of block: BasicBlock) -> Int {
@@ -726,7 +733,7 @@ struct Decoder {
       return .addressToPointer(dst: try slot(i), address: try slot(i.address), type: i.address.type.canonicalType)
     case let i as PointerToAddressInst:
       return .pointerToAddress(dst: try slot(i), pointer: try slot(i.pointer), type: i.type.canonicalType)
-    case is CopyValueInst, is BeginBorrowInst, is MoveValueInst,
+    case is CopyValueInst, is ExplicitCopyValueInst, is BeginBorrowInst, is BorrowedFromInst, is MoveValueInst,
          is InitExistentialMetatypeInst,
          is ThinToThickFunctionInst, is ConvertFunctionInst, is ConvertEscapeToNoEscapeInst,
          is MarkDependenceInst,
@@ -776,9 +783,10 @@ struct Decoder {
       return .storeBorrow(dst: try slot(i), source: try slot(i.sourceOperand.value),
                           address: try slot(i.destinationOperand.value))
     case let i as CopyAddrInst:
-      return .copyAddr(source: try slot(i.sourceOperand.value), destination: try slot(i.destinationOperand.value),
-                       take: i.isTakeOfSource,
-                       destroyed: i.isInitializationOfDestination ? nil : Decoder.deinitCheck(i.destination.type))
+      return try copyAddr(i)
+    case let i as ExplicitCopyAddrInst:
+      // Swift's `copy x` of an address-only value, which copies as copy_addr does.
+      return try copyAddr(i)
     case let i as DestroyAddrInst:
       return .destroyAddr(address: try slot(i.operand.value), destroyed: Decoder.deinitCheck(i.operand.value.type))
     case let i as DestroyValueInst:

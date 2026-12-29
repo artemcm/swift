@@ -1,0 +1,163 @@
+// RUN: %target-sil-opt -sil-interpreter %s -o /dev/null | %FileCheck %s
+
+// borrowed ... from "declares the set of enclosing values for a reborrow or
+// forwarded guaranteed phi argument" (docs/SIL/Instructions.md); its result
+// is the phi's value. Two phis, each reached from both sides: a reborrow of
+// one of two closures, and a forwarded guaranteed field of a borrowed
+// struct. Expected output from the same file compiled by native
+// `swiftc -Onone`, which exits 0.
+
+// CHECK:      {{^}}11{{$}}
+// CHECK-NEXT: {{^}}21{{$}}
+// CHECK-NEXT: {{^}}12{{$}}
+// CHECK-NEXT: {{^}}22{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
+
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Pair {
+  var first: (Builtin.Int64) -> Builtin.Int64
+  var second: (Builtin.Int64) -> Builtin.Int64
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @printDecimal : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %ten = integer_literal $Builtin.Int64, 10
+  %1 = builtin "cmp_sge_Int64"(%0, %ten) : $Builtin.Int1
+  cond_br %1, bb1, bb3
+
+bb1:
+  %2 = builtin "sdiv_Int64"(%0, %ten) : $Builtin.Int64
+  %3 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%2) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb2
+
+bb3:
+  br bb2
+
+bb2:
+  %5 = builtin "srem_Int64"(%0, %ten) : $Builtin.Int64
+  %zero = integer_literal $Builtin.Int64, 48
+  %6 = builtin "add_Int64"(%5, %zero) : $Builtin.Int64
+  %7 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %8 = apply %7(%6) : $@convention(thin) (Builtin.Int64) -> ()
+  %9 = tuple ()
+  return %9
+}
+
+sil [ossa] @printLine : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+  %3 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+sil [ossa] @addK : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64, %1 : $Builtin.Int64):
+  %2 = builtin "add_Int64"(%0, %1) : $Builtin.Int64
+  return %2
+}
+
+// A closure that adds k, which it owns as its capture.
+sil [ossa] @makeAdder : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  %f = function_ref @addK : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %c = partial_apply [callee_guaranteed] %f(%0) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  return %c
+}
+
+// A reborrow: the phi borrows the adder of 10 or of 20.
+sil [ossa] @pick : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64 {
+bb0(%cond : $Builtin.Int1, %x : $Builtin.Int64):
+  %mk = function_ref @makeAdder : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %ten = integer_literal $Builtin.Int64, 10
+  %twenty = integer_literal $Builtin.Int64, 20
+  %a = apply %mk(%ten) : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %b = apply %mk(%twenty) : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  cond_br %cond, bb1, bb2
+
+bb1:
+  %ba = begin_borrow %a
+  br bb3(%ba)
+
+bb2:
+  %bb = begin_borrow %b
+  br bb3(%bb)
+
+bb3(%p : @reborrow $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64):
+  %r = borrowed %p from (%a, %b)
+  %v = apply %r(%x) : $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  end_borrow %r
+  destroy_value %a
+  destroy_value %b
+  return %v
+}
+
+// A forwarded guaranteed phi: a field of one borrowed struct.
+sil [ossa] @pickField : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64 {
+bb0(%cond : $Builtin.Int1, %x : $Builtin.Int64):
+  %mk = function_ref @makeAdder : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %ten = integer_literal $Builtin.Int64, 10
+  %twenty = integer_literal $Builtin.Int64, 20
+  %a = apply %mk(%ten) : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %b = apply %mk(%twenty) : $@convention(thin) (Builtin.Int64) -> @owned @callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %h = struct $Pair (%a, %b)
+  %bh = begin_borrow %h
+  cond_br %cond, bb1, bb2
+
+bb1:
+  %fa = struct_extract %bh, #Pair.first
+  br bb3(%fa)
+
+bb2:
+  %fb = struct_extract %bh, #Pair.second
+  br bb3(%fb)
+
+bb3(%p : @guaranteed $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64):
+  %r = borrowed %p from (%bh)
+  %v = apply %r(%x) : $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  end_borrow %bh
+  destroy_value %h
+  return %v
+}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %print = function_ref @printLine : $@convention(thin) (Builtin.Int64) -> ()
+  %pick = function_ref @pick : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64
+  %pickField = function_ref @pickField : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64
+  %yes = integer_literal $Builtin.Int1, -1
+  %no = integer_literal $Builtin.Int1, 0
+  %one = integer_literal $Builtin.Int64, 1
+  %two = integer_literal $Builtin.Int64, 2
+  %v1 = apply %pick(%yes, %one) : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64
+  %p1 = apply %print(%v1) : $@convention(thin) (Builtin.Int64) -> ()
+  %v2 = apply %pick(%no, %one) : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64
+  %p2 = apply %print(%v2) : $@convention(thin) (Builtin.Int64) -> ()
+  %v3 = apply %pickField(%yes, %two) : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64
+  %p3 = apply %print(%v3) : $@convention(thin) (Builtin.Int64) -> ()
+  %v4 = apply %pickField(%no, %two) : $@convention(thin) (Builtin.Int1, Builtin.Int64) -> Builtin.Int64
+  %p4 = apply %print(%v4) : $@convention(thin) (Builtin.Int64) -> ()
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
