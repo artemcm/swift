@@ -1,4 +1,7 @@
-// RUN: %target-swift-frontend -interpret-sil %s -module-name M 2>&1 | %FileCheck %s
+// RUN: %empty-directory(%t)
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil %s -module-name M > %t/run.out 2> %t/run.err
+// RUN: %FileCheck %s < %t/run.out
+// RUN: %FileCheck %s --check-prefix=QUIET --allow-empty < %t/run.err
 
 // Compiled code runs the deinit of a noncopyable struct or enum when it
 // destroys the value, and so does the interpreter: a deinit runs where the
@@ -118,6 +121,7 @@ boxed()
 consumeIt(Box(t: Wrapper(t: NC(c: 77)), tag: 76))
 line(90)
 
+// CHECK-NOT:  {{.}}
 // CHECK:      {{^}}1{{$}}
 // CHECK-NEXT: {{^}}O{{$}}
 // CHECK-NEXT: {{^}}a{{$}}
@@ -138,4 +142,6 @@ line(90)
 // CHECK-NEXT: {{^}}L{{$}}
 // CHECK-NEXT: {{^}}M{{$}}
 // CHECK-NEXT: {{^}}Z{{$}}
+// CHECK-NEXT: {{^}}exit status: 0{{$}}
 // CHECK-NOT: {{.}}
+// QUIET-NOT: {{.}}

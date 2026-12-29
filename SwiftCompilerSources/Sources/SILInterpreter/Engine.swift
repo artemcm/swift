@@ -52,10 +52,11 @@ final class Frame {
     /// the builtin's result in `resultSlot`.
     case once(resultSlot: Slot, token: Address)
     /// A deinit that a destroy in the caller runs (`DeinitCall`): its return
-    /// deallocates `argument`, the memory it took an indirect `self` in, and
-    /// calls the next of the destroy's deinits, `remaining`; after the last,
-    /// the caller resumes after the destroy.
-    case deinitCall(remaining: [DeinitCall], argument: MemoryBlock?)
+    /// deallocates `argument`, the memory it took an indirect `self` in if
+    /// the destroy made that, and calls the next of the destroy's deinits,
+    /// `remaining`; after the last, the caller finishes the destroy as
+    /// `after` says and resumes after it.
+    case deinitCall(remaining: [DeinitCall], argument: MemoryBlock?, after: AfterDeinits)
   }
 
   let code: DecodedFunction
@@ -507,8 +508,7 @@ public struct Engine<Host: InterpreterHost> {
           let deinits = try deinitCalls(destroyed, destroying: try Memory.read(a), in: frame)
           try writeMemory(frame.slots[source], to: a, in: frame)
           // The old value goes after the new one is stored, as IRGen assigns.
-          if !deinits.isEmpty {
-            try startDeinits(deinits, after: frame, tracing: tracingInsts)
+          if try runDeinits(deinits, after: .nothing, in: frame) {
             continue
           }
         case .storeBorrow(let dst, let source, let address):
@@ -521,30 +521,24 @@ public struct Engine<Host: InterpreterHost> {
         case .copyAddr(let source, let destination, let take, let destroyed):
           let from = try toAddress(frame.slots[source])
           let to = try toAddress(frame.slots[destination])
-          let deinits = try deinitCalls(destroyed, destroying: try Memory.read(to), in: frame)
-          let value = try readMemory(from, in: frame)
-          try writeMemory(value, to: to, in: frame)
-          if take {
-            try takeMemory(from, in: frame)
-          }
-          if !deinits.isEmpty {
-            try startDeinits(deinits, after: frame, tracing: tracingInsts)
+          let deinits = try deinitCalls(destroyed, destroying: try Memory.read(to), at: to, in: frame)
+          // The old value's deinits run in place before the copy, as IRGen
+          // assigns a type with a deinit (`assignWithTake`). (A struct without
+          // one it assigns field by field, each field's deinits before its
+          // copy; a deinit that reads the memory being assigned could tell.)
+          if try runDeinits(deinits, after: .copy(from: from, to: to, take: take), in: frame) {
             continue
           }
         case .destroyAddr(let address, let destroyed):
           let a = try toAddress(frame.slots[address])
-          let deinits = try deinitCalls(destroyed, destroying: try Memory.read(a), in: frame)
-          try Memory.write(a, .uninitialized)
-          traceMemory("destroy \(Tracer.format(a))", in: frame)
-          if !deinits.isEmpty {
-            try startDeinits(deinits, after: frame, tracing: tracingInsts)
+          let deinits = try deinitCalls(destroyed, destroying: try Memory.read(a), at: a, in: frame)
+          if try runDeinits(deinits, after: .uninitialize(a), in: frame) {
             continue
           }
         case .destroyValue(let source, let type, let ownDeinitDropped):
           let deinits = try deinitCalls(type, destroying: frame.slots[source], in: frame,
                                         ownDeinitDropped: ownDeinitDropped)
-          if !deinits.isEmpty {
-            try startDeinits(deinits, after: frame, tracing: tracingInsts)
+          if try runDeinits(deinits, after: .nothing, in: frame) {
             continue
           }
         case .injectEnum(let address, let caseIndex):
@@ -767,15 +761,16 @@ public struct Engine<Host: InterpreterHost> {
             try setOnceToken(token, to: OnceToken.done, width: state.width, in: caller)
             caller.slots[resultSlot] = .aggregate([])
             caller.index += 1
-          case .deinitCall(let remaining, let argument):
+          case .deinitCall(let remaining, let argument, let after):
             let caller = try callerFrame()
             if let argument {
               argument.deallocate()
               traceMemory("dealloc #\(argument.id)", in: caller)
             }
             if let next = remaining.first {
-              try callDeinit(next, then: remaining.dropFirst(), from: caller)
+              try callDeinit(next, then: remaining.dropFirst(), after: after, from: caller)
             } else {
+              try finish(after, in: caller)
               caller.index += 1
             }
           case .coroutineStart, .coroutineAborted:
@@ -981,11 +976,14 @@ public struct Engine<Host: InterpreterHost> {
   /// The deinits that destroying the value that `value` reads, of the type
   /// `check` gives, runs, in the order compiled code runs them
   /// (`deinitStop(of:...)`); stops the run if the interpreter cannot run
-  /// them. With `ownDeinitDropped`, a `drop_deinit` result's: its fields'.
+  /// them. `location` is where the value is, for a destroy of memory, whose
+  /// deinits get their parts of it in place. With `ownDeinitDropped`, a
+  /// `drop_deinit` result's: its fields'.
   private mutating func deinitCalls(_ check: DeinitCheck?, destroying value: @autoclosure () throws -> InterpValue,
-                                    in frame: Frame, ownDeinitDropped: Bool = false) throws -> [DeinitCall] {
+                                    at location: Address? = nil, in frame: Frame,
+                                    ownDeinitDropped: Bool = false) throws -> [DeinitCall] {
     var calls: [DeinitCall] = []
-    if let stop = try deinitStop(of: check, destroying: value, in: frame, releasingClosure: false,
+    if let stop = try deinitStop(of: check, destroying: value, at: location, in: frame, releasingClosure: false,
                                  ownDeinitDropped: ownDeinitDropped, calls: &calls) {
       throw stop
     }
@@ -999,8 +997,8 @@ public struct Engine<Host: InterpreterHost> {
   /// runs added to `calls`. Nothing is read for a type that is copyable
   /// there, which runs none.
   private mutating func deinitStop(of check: DeinitCheck?, destroying value: () throws -> InterpValue,
-                                   in frame: Frame, releasingClosure: Bool, ownDeinitDropped: Bool = false,
-                                   calls: inout [DeinitCall]) throws -> Trap? {
+                                   at location: Address? = nil, in frame: Frame, releasingClosure: Bool,
+                                   ownDeinitDropped: Bool = false, calls: inout [DeinitCall]) throws -> Trap? {
     guard let check else {
       return nil
     }
@@ -1015,7 +1013,7 @@ public struct Engine<Host: InterpreterHost> {
       whole = lowered
     }
     let subject = DeinitSubject(whole: whole, releasingClosure: releasingClosure)
-    return deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject,
+    return deinitStop(destroying: try value(), of: whole, at: location, in: frame.code.function, subject,
                       ownDeinitDropped: ownDeinitDropped, calls: &calls)
   }
 
@@ -1035,9 +1033,11 @@ public struct Engine<Host: InterpreterHost> {
   /// owns (`PendingRelease`). So destroying an `Optional` that holds `nil`
   /// runs none. A value the walk cannot take apart stops. With
   /// `ownDeinitDropped`, for a `drop_deinit` result, the walk starts at the
-  /// fields, or the payload, of a type with a deinit.
-  private func deinitStop(destroying value: InterpValue, of type: SIL.`Type`, in function: Function,
-                          _ subject: DeinitSubject, ownDeinitDropped: Bool = false,
+  /// fields, or the payload, of a type with a deinit. `location`, for a
+  /// destroy of memory, is where `value` is, and the walk follows it into
+  /// the parts, so each deinit gets its part in place (`DeinitTarget`).
+  private func deinitStop(destroying value: InterpValue, of type: SIL.`Type`, at location: Address?,
+                          in function: Function, _ subject: DeinitSubject, ownDeinitDropped: Bool = false,
                           calls: inout [DeinitCall]) -> Trap? {
     guard type.isMoveOnly else {
       return nil
@@ -1069,7 +1069,7 @@ public struct Engine<Host: InterpreterHost> {
       guard !subject.releasingClosure else {
         return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
       }
-      guard let call = deinitCall(destroying: value, of: type) else {
+      guard let call = deinitCall(destroying: value, of: type, at: location) else {
         return limitation("\(subject.text) runs \(runs), whose SIL the module does not have")
       }
       calls.append(call)
@@ -1079,7 +1079,7 @@ public struct Engine<Host: InterpreterHost> {
     case .aggregate(let parts):
       // No fields for a resilient struct, whose fields are not all known.
       if let types = type.partTypes(in: function), types.count == parts.count {
-        return deinitStop(destroying: parts, of: types, in: function, subject, calls: &calls)
+        return deinitStop(destroying: parts, of: types, at: location, in: function, subject, calls: &calls)
       }
     case .enumCase(let caseIndex, let payload):
       // No cases for a type that is no enum, or a resilient enum; no case
@@ -1090,7 +1090,8 @@ public struct Engine<Host: InterpreterHost> {
           return nil
         }
         if let payload {
-          return deinitStop(destroying: payload, of: payloadType, in: function, subject, calls: &calls)
+          return deinitStop(destroying: payload, of: payloadType, at: location?.appending(.payload(case: caseIndex)),
+                            in: function, subject, calls: &calls)
         }
       }
     default:
@@ -1104,9 +1105,10 @@ public struct Engine<Host: InterpreterHost> {
   /// The call of the deinit of `type`, a struct or enum that has one, that
   /// destroying `value` makes, as the deinit devirtualizer makes it: with the
   /// type's substitutions if the deinit is generic, and `self` in memory if
-  /// the deinit takes it indirectly. nil if the module has no body for it,
-  /// such as a deinit of another module.
-  private func deinitCall(destroying value: InterpValue, of type: SIL.`Type`) -> DeinitCall? {
+  /// the deinit takes it indirectly; in place, at `location`, for a destroy
+  /// of memory. nil if the module has no body for it, such as a deinit of
+  /// another module.
+  private func deinitCall(destroying value: InterpValue, of type: SIL.`Type`, at location: Address?) -> DeinitCall? {
     guard let nominal = type.nominal, let function = host.deinitFunction(of: nominal),
           let selfIndex = function.selfArgumentIndex else {
       return nil
@@ -1115,7 +1117,7 @@ public struct Engine<Host: InterpreterHost> {
     if loaded && !host.loadBody(of: function) {
       return nil
     }
-    return DeinitCall(function: function, value: value,
+    return DeinitCall(function: function, target: location.map(DeinitTarget.memory) ?? .value(value),
                       substitutions: function.isGeneric ? type.canonicalType.contextSubstitutionMap : SubstitutionMap(),
                       takesSelfIndirectly: function.argumentConventions[selfIndex].isIndirect, loaded: loaded)
   }
@@ -1126,49 +1128,80 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   /// The first stop for destroying `parts`, of `types`, in order
-  /// (`deinitStop(destroying:...)`); nil if none, with the deinits they run
+  /// (`deinitStop(destroying:...)`), the fields or elements of the value at
+  /// `location` if it is in memory; nil if none, with the deinits they run
   /// added to `calls`.
   private func deinitStop(destroying parts: [InterpValue], of types: some Collection<SIL.`Type`>,
-                          in function: Function, _ subject: DeinitSubject, calls: inout [DeinitCall]) -> Trap? {
-    for (part, type) in zip(parts, types) {
-      if let stop = deinitStop(destroying: part, of: type, in: function, subject, calls: &calls) {
+                          at location: Address?, in function: Function, _ subject: DeinitSubject,
+                          calls: inout [DeinitCall]) -> Trap? {
+    for (index, (part, type)) in zip(parts, types).enumerated() {
+      if let stop = deinitStop(destroying: part, of: type, at: location?.appending(.field(index, count: parts.count)),
+                               in: function, subject, calls: &calls) {
         return stop
       }
     }
     return nil
   }
 
-  /// Calls the deinits that a destroy in `frame` runs, `calls`, after the
-  /// destroy, which the trace shows first: the first one's frame runs, and
-  /// its return calls the next (`Frame.Continuation.deinitCall`); `frame`
-  /// resumes after the destroy when the last returns.
-  private mutating func startDeinits(_ calls: [DeinitCall], after frame: Frame, tracing: Bool) throws {
-    if tracing {
-      traceInstruction(in: frame)
+  /// Calls the deinits that a destroy in `frame` runs, `calls`, and then
+  /// finishes the destroy as `after` says: at once if there are none;
+  /// otherwise the first deinit's frame runs, its return calls the next
+  /// (`Frame.Continuation.deinitCall`), and the last's finishes the destroy
+  /// and resumes `frame` after it. Returns whether a deinit's frame runs.
+  /// (The trace shows the destroy before the calls: `Op.leavesInstruction`.)
+  private mutating func runDeinits(_ calls: [DeinitCall], after: AfterDeinits, in frame: Frame) throws -> Bool {
+    guard let first = calls.first else {
+      try finish(after, in: frame)
+      return false
     }
-    if let first = calls.first {
-      try callDeinit(first, then: calls.dropFirst(), from: frame)
-    }
+    try callDeinit(first, then: calls.dropFirst(), after: after, from: frame)
+    return true
   }
 
-  /// Counts a step and pushes the frame of `call`, which `remaining` follow,
-  /// for a destroy in `frame`. An indirect `self` is passed in a new stack
-  /// allocation, as the deinit devirtualizer's `alloc_stack`, which the
-  /// return deallocates.
+  /// Counts a step and pushes the frame of `call`, which `remaining` and
+  /// then `after` follow, for a destroy in `frame`. `self` is passed as IRGen
+  /// passes it (`DeinitTarget`); a stack allocation made for it, as the deinit
+  /// devirtualizer's `alloc_stack`, is deallocated by the return.
   private mutating func callDeinit(_ call: DeinitCall, then remaining: ArraySlice<DeinitCall>,
-                                   from frame: Frame) throws {
+                                   after: AfterDeinits, from frame: Frame) throws {
     try countStep()
     var argument: MemoryBlock?
-    var selfValue = call.value
-    if call.takesSelfIndirectly {
-      let block = newBlock(call.value, kind: "stack allocation")
+    let selfValue: InterpValue
+    switch call.target {
+    case .value(let value) where call.takesSelfIndirectly:
+      let block = newBlock(value, kind: "stack allocation")
       traceMemory("alloc #\(block.id) stack for the deinit's self", in: frame)
       argument = block
       selfValue = .address(Address(block))
+    case .value(let value):
+      selfValue = value
+    case .memory(let address) where call.takesSelfIndirectly:
+      selfValue = .address(address)
+    case .memory(let address):
+      selfValue = try readMemory(address, in: frame)
+      try takeMemory(address, in: frame)
     }
+    flushMemoryEvents()  // The memory events come before the call.
     traceCall(call.function, [selfValue], CallResolution(body: call.loaded ? .loaded : .defined))
     try push(call.function, arguments: [selfValue], substitutions: call.substitutions,
-             continuation: .deinitCall(remaining: Array(remaining), argument: argument))
+             continuation: .deinitCall(remaining: Array(remaining), argument: argument, after: after))
+  }
+
+  /// Finishes a destroy in `frame` once its deinits have run.
+  private mutating func finish(_ after: AfterDeinits, in frame: Frame) throws {
+    switch after {
+    case .nothing:
+      break
+    case .uninitialize(let address):
+      try Memory.write(address, .uninitialized)
+      traceMemory("destroy \(Tracer.format(address))", in: frame)
+    case .copy(let from, let to, let take):
+      let value = try readMemory(from, in: frame)
+      try writeMemory(value, to: to, in: frame)
+      if take {
+        try takeMemory(from, in: frame)
+      }
+    }
   }
 
   /// The runtime tag of an enum value, which compiled code's `getEnumTag`
@@ -1809,13 +1842,37 @@ private struct CxxValue {
 /// `self` and the type's substitutions.
 struct DeinitCall {
   let function: Function
-  let value: InterpValue
+  let target: DeinitTarget
   let substitutions: SubstitutionMap
   /// Whether the deinit takes `self` in memory (`@in`), as a deinit of an
   /// address-only type does.
   let takesSelfIndirectly: Bool
   /// Whether its body was loaded from its module, for the trace.
   let loaded: Bool
+}
+
+/// What a deinit destroys, which it gets as `self` as IRGen passes it
+/// (`Engine.callDeinit`).
+enum DeinitTarget {
+  /// A value that a destroy of a value destroys (`destroy_value`, the old
+  /// value of `store [assign]`): passed itself, or in a new stack allocation
+  /// if the deinit takes `self` indirectly (`tryEmitConsumeUsingDeinit`).
+  case value(InterpValue)
+  /// The memory a destroy of memory (`destroy_addr`, an assigning
+  /// `copy_addr`) destroys a value in: passed in place if the deinit takes
+  /// `self` indirectly, or its value taken from there when the deinit is
+  /// called (`tryEmitDestroyUsingDeinit`).
+  case memory(Address)
+}
+
+/// What a destroy does once its deinits have run (`Engine.runDeinits`).
+enum AfterDeinits {
+  case nothing
+  /// `destroy_addr`'s: the memory is uninitialized.
+  case uninitialize(Address)
+  /// An assigning `copy_addr`'s: the copy, into the memory whose old value
+  /// the deinits destroyed in place.
+  case copy(from: Address, to: Address, take: Bool)
 }
 
 /// What the deinit walk's messages say runs the deinits: destroying the

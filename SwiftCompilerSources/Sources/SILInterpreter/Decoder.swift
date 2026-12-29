@@ -52,9 +52,8 @@ enum Op {
   case selectEnum(dst: Slot, source: Slot, cases: [Int: Slot], defaultResult: Slot?)
   /// A metatype in the frame's generic context; substituted when executed.
   case metatype(dst: Slot, type: CanonicalType)
-  /// `value_metatype` in generic code, or of a type whose dynamic type can
-  /// differ from its static one: `metatype`'s, once the engine has checked
-  /// that the substituted type's dynamic type is its static one.
+  /// `value_metatype`: `metatype`'s, once the engine has checked that the
+  /// substituted type's dynamic type is its static one.
   case valueMetatype(dst: Slot, type: CanonicalType)
   case witnessMethod(dst: Slot, conformance: Conformance, member: DeclRef)
   case builtin(dst: Slot, op: BuiltinOp, arguments: [Slot])
@@ -143,11 +142,13 @@ enum Op {
   /// gives the address. The copy in memory stays its source's, so nothing
   /// destroys it: `end_borrow` does nothing, and `dealloc_stack` follows.
   case storeBorrow(dst: Slot, source: Slot, address: Slot)
-  /// `destroyed`: as for `store`, for a `copy_addr` that assigns rather than
-  /// initializes its destination.
+  /// `destroyed`: for a `copy_addr` that assigns rather than initializes its
+  /// destination, as for `store`, but the engine runs the deinits in place,
+  /// before the copy.
   case copyAddr(source: Slot, destination: Slot, take: Bool, destroyed: DeinitCheck?)
   /// `destroyed`: the type of a noncopyable value, whose deinits the engine
-  /// finds first and runs after the destroy; nil for a copyable one.
+  /// finds first and runs in place, before the memory is uninitialized; nil
+  /// for a copyable one.
   case destroyAddr(address: Slot, destroyed: DeinitCheck?)
   /// A `destroy_value` of a noncopyable type, whose deinits the engine
   /// runs; of a `drop_deinit` result, its fields' alone. (Other destroys of
@@ -282,12 +283,14 @@ enum BuiltinOp {
 extension Op {
   /// Whether executing the op can leave the instruction without reaching the
   /// end of the loop body: a transfer of control, a call that pushes a frame,
-  /// or a stop. The trace prints these instructions before they run.
+  /// including a destroy's calls of deinits, or a stop. The trace prints
+  /// these instructions before they run.
   var leavesInstruction: Bool {
     switch self {
     case .apply, .tryApply, .beginApply, .endApply, .abortApply, .yield, .unwind, .once,
          .branch, .condBranch, .switchEnum, .switchEnumAddr, .return, .throw,
-         .unreachable, .trap, .condFail, .unsupported, .beginAccess:
+         .unreachable, .trap, .condFail, .unsupported, .beginAccess,
+         .store(_, _, _?), .copyAddr(_, _, _, _?), .destroyAddr(_, _?), .destroyValue:
       return true
     default:
       return false
@@ -656,11 +659,7 @@ struct Decoder {
       // type(of:): the metatype of the operand's dynamic type. A value type's
       // is its static type, so the operand is not read, as natively
       // (swift_getDynamicType reads only a class instance or a metatype).
-      let type = i.type.canonicalType
-      if !type.hasArchetype && Decoder.isDynamicTypeStatic(type.instanceTypeOfMetatype) {
-        return .metatype(dst: try slot(i), type: type)
-      }
-      return .valueMetatype(dst: try slot(i), type: type)
+      return .valueMetatype(dst: try slot(i), type: i.type.canonicalType)
     case let i as WitnessMethodInst:
       return .witnessMethod(dst: try slot(i), conformance: i.conformance, member: i.member)
     case let i as BuiltinInst:

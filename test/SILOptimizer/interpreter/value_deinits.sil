@@ -1,6 +1,9 @@
 // RUN: %empty-directory(%t)
 // RUN: split-file %s %t
 // RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MAIN
+// RUN: %target-sil-opt -sil-interpreter %t/in_place.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=IN-PLACE
+// RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=memory %t/trace.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TRACE
+// RUN: not %target-sil-opt -sil-interpreter -interpret-sil-trace=insts -interpret-sil-max-steps=1 %t/trace.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STEPS
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -enable-experimental-feature MoveOnlyEnumDeinits %t/enum.sil > %t/enum.out 2> %t/enum.err
 // RUN: cat %t/enum.out %t/enum.err | %FileCheck %s --check-prefix=ENUM
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/no_table.sil > %t/no_table.out 2> %t/no_table.err
@@ -28,7 +31,13 @@
 // fields without the deinit of the value they overwrite, which commit
 // 22145628fbd fixed. Swift source does not reach that copy_addr.) A deinit
 // the module has no SIL for, and a value the check cannot take apart, stop
-// the run; a dead-end destroy destroys nothing.
+// the run; a dead-end destroy destroys nothing. A destroy of memory passes
+// a deinit that takes `self` indirectly the memory itself, as IRGen does,
+// and copy_addr runs the old value's deinits before the copy (in_place.sil,
+// whose deinit reads the global it destroys; expected output from this
+// tree's compiler, as main.sil's). The trace shows such a destroy once,
+// before the deinits it calls, and a deinit's stack allocation for `self`
+// before the call (trace.sil).
 
 // MAIN:      {{^}}A{{$}}
 // MAIN-NEXT: {{^}}1{{$}}
@@ -377,4 +386,151 @@ bb0:
   %1 = struct $S (%0 : $Builtin.Int32)
   destroy_value [dead_end] %1
   unreachable
+}
+
+//--- in_place.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+// Generic, so its deinit takes `self` in memory.
+struct Box<T>: ~Copyable {
+  var t: T
+  var i: Builtin.Int32
+  deinit
+}
+
+sil_global @g : $Box<Int32>
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c` and a newline.
+sil [ossa] @mark : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = integer_literal $Builtin.Int32, 10
+  %5 = struct $Int32 (%4)
+  %6 = apply %2(%5) : $@convention(c) (Int32) -> Int32
+  %7 = tuple ()
+  return %7
+}
+
+// Marks the byte of the global's value, in lowercase.
+sil [ossa] @markGlobal : $@convention(thin) () -> () {
+bb0:
+  %0 = global_addr @g : $*Box<Int32>
+  %1 = struct_element_addr %0, #Box.i
+  %2 = load [trivial] %1
+  %3 = integer_literal $Builtin.Int32, 32
+  %4 = builtin "add_Int32"(%2 : $Builtin.Int32, %3 : $Builtin.Int32) : $Builtin.Int32
+  %5 = function_ref @mark : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = apply %5(%4) : $@convention(thin) (Builtin.Int32) -> ()
+  %7 = tuple ()
+  return %7
+}
+
+// Box's deinit marks its own byte, then the global's: the same value when
+// the destroy passes the global's memory in place.
+sil [ossa] @Box_deinit : $@convention(method) <T> (@in Box<T>) -> () {
+bb0(%0 : $*Box<T>):
+  %1 = drop_deinit %0
+  %2 = struct_element_addr %1, #Box.i
+  %3 = load [trivial] %2
+  %4 = function_ref @mark : $@convention(thin) (Builtin.Int32) -> ()
+  %5 = apply %4(%3) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = function_ref @markGlobal : $@convention(thin) () -> ()
+  %7 = apply %6() : $@convention(thin) () -> ()
+  %8 = struct_element_addr %1, #Box.t
+  destroy_addr %8
+  %9 = tuple ()
+  return %9
+}
+
+sil_moveonlydeinit Box {
+  @Box_deinit
+}
+
+// IN-PLACE:      {{^}}A{{$}}
+// IN-PLACE-NEXT: {{^}}a{{$}}
+// IN-PLACE-NEXT: {{^}}1{{$}}
+// IN-PLACE-NEXT: {{^}}B{{$}}
+// IN-PLACE-NEXT: {{^}}b{{$}}
+// IN-PLACE-NEXT: {{^}}2{{$}}
+// IN-PLACE-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// IN-PLACE-NOT: {{.}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %mark = function_ref @mark : $@convention(thin) (Builtin.Int32) -> ()
+  alloc_global @g
+  %g = global_addr @g : $*Box<Int32>
+  %z = integer_literal $Builtin.Int32, 0
+  %zi = struct $Int32 (%z : $Builtin.Int32)
+  %a = integer_literal $Builtin.Int32, 65
+  %0 = struct $Box<Int32> (%zi : $Int32, %a : $Builtin.Int32)
+  store %0 to [init] %g
+  %b = integer_literal $Builtin.Int32, 66
+  %1 = struct $Box<Int32> (%zi : $Int32, %b : $Builtin.Int32)
+  %2 = alloc_stack $Box<Int32>
+  store %1 to [init] %2
+
+  // The deinit runs on the global's old value in place, before the copy:
+  // A, and the global's a.
+  copy_addr [take] %2 to %g
+  dealloc_stack %2
+  %m1 = integer_literal $Builtin.Int32, 49
+  %3 = apply %mark(%m1) : $@convention(thin) (Builtin.Int32) -> ()
+
+  // In place too, with the value still in the global: B, and b.
+  destroy_addr %g
+  %m2 = integer_literal $Builtin.Int32, 50
+  %4 = apply %mark(%m2) : $@convention(thin) (Builtin.Int32) -> ()
+  return %z
+}
+
+//--- trace.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Box<T>: ~Copyable {
+  var t: T
+  var i: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @Box_deinit : $@convention(method) <T> (@in Box<T>) -> () {
+bb0(%0 : $*Box<T>):
+  %1 = drop_deinit %0
+  %2 = struct_element_addr %1, #Box.t
+  destroy_addr %2
+  %3 = tuple ()
+  return %3
+}
+
+sil_moveonlydeinit Box {
+  @Box_deinit
+}
+
+// The branch takes the one step that -interpret-sil-max-steps=1 allows, so
+// the deinit's call is the step past the limit.
+
+// TRACE:      {{^}}#1     destroy_value %3 : $Box<Int32>{{$}}
+// TRACE-NEXT: {{^}}#2     alloc #1 stack for the deinit's self{{$}}
+// TRACE-NEXT: {{^}}#2     call @Box_deinit(#1) [body]{{$}}
+
+// STEPS:      {{^}}#1     destroy_value %3 : $Box<Int32>{{$}}
+// STEPS-NOT:  destroy_value
+// STEPS:      error: cannot interpret program: step limit of 1 reached
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  br bb1
+
+bb1:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Int32 (%0 : $Builtin.Int32)
+  %2 = struct $Box<Int32> (%1 : $Int32, %0 : $Builtin.Int32)
+  destroy_value %2
+  return %0
 }
