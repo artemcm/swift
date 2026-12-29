@@ -1,0 +1,312 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null | %FileCheck %s
+// RUN: not %target-sil-opt -sil-interpreter %t/shapes.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=SHAPES %s
+// RUN: not %target-sil-opt -sil-interpreter %t/nested.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=NESTED %s
+// RUN: not %target-sil-opt -sil-interpreter %t/argument.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=ARGUMENT %s
+// RUN: not %target-sil-opt -sil-interpreter %t/word.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=WORD %s
+
+// unchecked_trivial_bit_cast, unchecked_bitwise_cast, and
+// unchecked_value_cast copy the operand's bits into a result "of same sized
+// or smaller type" (docs/SIL/Instructions.md). The interpreter has values,
+// not bytes, so it reads the operand's leaves, integers and floats and
+// values of other types, as the result's, where the two layouts put the
+// same leaves at the same offsets: between integers, between an integer and
+// a float of its width (at the root and inside structs), out of a struct of
+// one field and past an empty one, between a struct and a tuple, and into a
+// smaller result, the operand's first parts or a part of its first part.
+// Expected output for main.sil from the same file compiled by native
+// `swiftc -Onone`, which exits 0.
+//
+// The stops: layouts that differ (two Int32 read as one Int64), layouts
+// whose leaves agree in order and width but not in offset, where native
+// code reads padding, a value the interpreter cannot look into, and a
+// pointer word read as a float. Native code runs these, so they have no
+// native output.
+
+// CHECK:      {{^}}18446744073709551614{{$}}
+// CHECK-NEXT: {{^}}4609434218613702656{{$}}
+// CHECK-NEXT: {{^}}4609434218613702656{{$}}
+// CHECK-NEXT: {{^}}Y{{$}}
+// CHECK-NEXT: {{^}}3204448256{{$}}
+// CHECK-NEXT: {{^}}77{{$}}
+// CHECK-NEXT: {{^}}12{{$}}
+// CHECK-NEXT: {{^}}5{{$}}
+// CHECK-NEXT: {{^}}34{{$}}
+// CHECK-NEXT: {{^}}9{{$}}
+// CHECK-NEXT: {{^}}42{{$}}
+// CHECK-NEXT: {{^}}Y{{$}}
+// CHECK-NEXT: {{^}}17{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
+
+// SHAPES:   shapes.sil:269:{{[0-9]+}}: error: cannot interpret program: a bit cast from $Pair to $UInt64 that the interpreter cannot do field by field: `{{%[0-9]+}} = unchecked_trivial_bit_cast {{%[0-9]+}} : $Pair to $UInt64`
+// NESTED:   nested.sil:284:{{[0-9]+}}: error: cannot interpret program: a bit cast from $(Builtin.Int8, (Builtin.Int8, Builtin.Int64)) to $(Builtin.Int8, Builtin.Int8, Builtin.Int64) that the interpreter cannot do field by field
+// ARGUMENT: argument.sil:295:{{[0-9]+}}: error: cannot interpret program: bit cast of <argument 0 of main>, whose fields are not known{{$}}
+// WORD:     word.sil:309:{{[0-9]+}}: error: cannot interpret program: bit cast of word from pointer {{.+}} to Builtin.FPIEEE64{{$}}
+
+//--- main.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct W { var x: Int }
+struct Pair { var a: Int32; var b: Int32 }
+struct Triple { var a: Int64; var b: Int32; var c: Int64 }
+struct Empty {}
+struct WithEmpty { var e: Empty; var x: Int64 }
+struct Holder {
+  var f: (Builtin.Int64) -> Builtin.Int64
+  var n: Builtin.Int64
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+sil [ossa] @putByte : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = builtin "trunc_Int64_Int32"(%0) : $Builtin.Int32
+  %2 = struct $Int32 (%1)
+  %3 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %4 = apply %3(%2) : $@convention(c) (Int32) -> Int32
+  %5 = tuple ()
+  return %5
+}
+
+// Prints an unsigned 64-bit number and a newline.
+sil [ossa] @printDecimal : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %ten = integer_literal $Builtin.Int64, 10
+  %1 = builtin "cmp_uge_Int64"(%0, %ten) : $Builtin.Int1
+  cond_br %1, bb1, bb3
+
+bb1:
+  %2 = builtin "udiv_Int64"(%0, %ten) : $Builtin.Int64
+  %3 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%2) : $@convention(thin) (Builtin.Int64) -> ()
+  br bb2
+
+bb3:
+  br bb2
+
+bb2:
+  %5 = builtin "urem_Int64"(%0, %ten) : $Builtin.Int64
+  %zero = integer_literal $Builtin.Int64, 48
+  %6 = builtin "add_Int64"(%5, %zero) : $Builtin.Int64
+  %7 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %8 = apply %7(%6) : $@convention(thin) (Builtin.Int64) -> ()
+  %9 = tuple ()
+  return %9
+}
+
+sil [ossa] @printLine : $@convention(thin) (Builtin.Int64) -> () {
+bb0(%0 : $Builtin.Int64):
+  %1 = function_ref @printDecimal : $@convention(thin) (Builtin.Int64) -> ()
+  %2 = apply %1(%0) : $@convention(thin) (Builtin.Int64) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+  %3 = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %4 = apply %3(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %5 = tuple ()
+  return %5
+}
+
+// Prints Y for true and N for false, and a newline.
+sil [ossa] @sayLine : $@convention(thin) (Builtin.Int1) -> () {
+bb0(%0 : $Builtin.Int1):
+  %y = integer_literal $Builtin.Int64, 89
+  %n = integer_literal $Builtin.Int64, 78
+  cond_br %0, bb1, bb2
+bb1:
+  br bb3(%y)
+bb2:
+  br bb3(%n)
+bb3(%c : $Builtin.Int64):
+  %put = function_ref @putByte : $@convention(thin) (Builtin.Int64) -> ()
+  %1 = apply %put(%c) : $@convention(thin) (Builtin.Int64) -> ()
+  %nl = integer_literal $Builtin.Int64, 10
+  %2 = apply %put(%nl) : $@convention(thin) (Builtin.Int64) -> ()
+  %3 = tuple ()
+  return %3
+}
+
+sil [ossa] @addK : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64, %1 : $Builtin.Int64):
+  %2 = builtin "add_Int64"(%0, %1) : $Builtin.Int64
+  return %2
+}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %print = function_ref @printLine : $@convention(thin) (Builtin.Int64) -> ()
+  %say = function_ref @sayLine : $@convention(thin) (Builtin.Int1) -> ()
+
+  // Integers: Int64(-2) as a UInt64.
+  %m2 = integer_literal $Builtin.Int64, -2
+  %i = struct $Int64 (%m2)
+  %u = unchecked_trivial_bit_cast %i : $Int64 to $UInt64
+  %uv = struct_extract %u : $UInt64, #UInt64._value
+  %p1 = apply %print(%uv) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // A float and an integer: 1.5's bits, as leaves and as structs, and back.
+  %f = float_literal $Builtin.FPIEEE64, 0x3FF8000000000000
+  %fbits = unchecked_trivial_bit_cast %f : $Builtin.FPIEEE64 to $Builtin.Int64
+  %p2 = apply %print(%fbits) : $@convention(thin) (Builtin.Int64) -> ()
+  %d = struct $Double (%f)
+  %du = unchecked_trivial_bit_cast %d : $Double to $UInt64
+  %duv = struct_extract %du : $UInt64, #UInt64._value
+  %p3 = apply %print(%duv) : $@convention(thin) (Builtin.Int64) -> ()
+  %back = unchecked_trivial_bit_cast %du : $UInt64 to $Double
+  %backv = struct_extract %back : $Double, #Double._value
+  %same = builtin "fcmp_oeq_FPIEEE64"(%backv, %f) : $Builtin.Int1
+  %p4 = apply %say(%same) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // Float(-0.5) as a UInt32.
+  %g = float_literal $Builtin.FPIEEE32, 0xBF000000
+  %gf = struct $Float (%g)
+  %gu = unchecked_trivial_bit_cast %gf : $Float to $UInt32
+  %guv = struct_extract %gu : $UInt32, #UInt32._value
+  %gu64 = builtin "zextOrBitCast_Int32_Int64"(%guv) : $Builtin.Int64
+  %p5 = apply %print(%gu64) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // Out of a struct of one field.
+  %n77 = integer_literal $Builtin.Int64, 77
+  %int77 = struct $Int (%n77)
+  %w = struct $W (%int77)
+  %wi = unchecked_trivial_bit_cast %w : $W to $Int
+  %wiv = struct_extract %wi : $Int, #Int._value
+  %p6 = apply %print(%wiv) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // A struct as a tuple: Pair(1, 2) gives 1 * 10 + 2.
+  %one32 = integer_literal $Builtin.Int32, 1
+  %two32 = integer_literal $Builtin.Int32, 2
+  %a = struct $Int32 (%one32)
+  %b = struct $Int32 (%two32)
+  %pair = struct $Pair (%a, %b)
+  %t = unchecked_trivial_bit_cast %pair : $Pair to $(Int32, Int32)
+  %t0 = tuple_extract %t : $(Int32, Int32), 0
+  %t1 = tuple_extract %t : $(Int32, Int32), 1
+  %t0v = struct_extract %t0 : $Int32, #Int32._value
+  %t1v = struct_extract %t1 : $Int32, #Int32._value
+  %t0w = builtin "zextOrBitCast_Int32_Int64"(%t0v) : $Builtin.Int64
+  %t1w = builtin "zextOrBitCast_Int32_Int64"(%t1v) : $Builtin.Int64
+  %ten = integer_literal $Builtin.Int64, 10
+  %t0x = builtin "mul_Int64"(%t0w, %ten) : $Builtin.Int64
+  %tsum = builtin "add_Int64"(%t0x, %t1w) : $Builtin.Int64
+  %p7 = apply %print(%tsum) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // A smaller result: the first of two, the first two parts of three, and
+  // a part of the first part.
+  %five = integer_literal $Builtin.Int64, 5
+  %six = integer_literal $Builtin.Int64, 6
+  %two = tuple (%five, %six)
+  %first = unchecked_trivial_bit_cast %two : $(Builtin.Int64, Builtin.Int64) to $Builtin.Int64
+  %p8 = apply %print(%first) : $@convention(thin) (Builtin.Int64) -> ()
+  %three = integer_literal $Builtin.Int64, 3
+  %four32 = integer_literal $Builtin.Int32, 4
+  %ta = struct $Int64 (%three)
+  %tb = struct $Int32 (%four32)
+  %tc = struct $Int64 (%six)
+  %triple = struct $Triple (%ta, %tb, %tc)
+  %ab = unchecked_trivial_bit_cast %triple : $Triple to $(Int64, Int32)
+  %ab0 = tuple_extract %ab : $(Int64, Int32), 0
+  %ab1 = tuple_extract %ab : $(Int64, Int32), 1
+  %ab0v = struct_extract %ab0 : $Int64, #Int64._value
+  %ab1v = struct_extract %ab1 : $Int32, #Int32._value
+  %ab1w = builtin "zextOrBitCast_Int32_Int64"(%ab1v) : $Builtin.Int64
+  %ab0x = builtin "mul_Int64"(%ab0v, %ten) : $Builtin.Int64
+  %absum = builtin "add_Int64"(%ab0x, %ab1w) : $Builtin.Int64
+  %p9 = apply %print(%absum) : $@convention(thin) (Builtin.Int64) -> ()
+  %nine = integer_literal $Builtin.Int64, 9
+  %eight32 = integer_literal $Builtin.Int32, 8
+  %seven8 = integer_literal $Builtin.Int8, 7
+  %inner = tuple (%nine, %eight32)
+  %nested = tuple (%inner, %seven8)
+  %deep = unchecked_trivial_bit_cast %nested : $((Builtin.Int64, Builtin.Int32), Builtin.Int8) to $Builtin.Int64
+  %p10 = apply %print(%deep) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // Past an empty struct, which takes no bytes.
+  %n42 = integer_literal $Builtin.Int64, 42
+  %x42 = struct $Int64 (%n42)
+  %e = struct $Empty ()
+  %we = struct $WithEmpty (%e, %x42)
+  %wex = unchecked_trivial_bit_cast %we : $WithEmpty to $Builtin.Int64
+  %p11 = apply %print(%wex) : $@convention(thin) (Builtin.Int64) -> ()
+
+  // unchecked_bitwise_cast: the UInt64 back as an Int64, which is -2.
+  %bi = unchecked_bitwise_cast %u : $UInt64 to $Int64
+  %biv = struct_extract %bi : $Int64, #Int64._value
+  %isM2 = builtin "cmp_eq_Int64"(%biv, %m2) : $Builtin.Int1
+  %p12 = apply %say(%isM2) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // unchecked_value_cast of an owned struct that holds a closure, as a
+  // tuple, whose closure is called: 7 + 10.
+  %addK = function_ref @addK : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %c = partial_apply [callee_guaranteed] %addK(%ten) : $@convention(thin) (Builtin.Int64, Builtin.Int64) -> Builtin.Int64
+  %sevenI = integer_literal $Builtin.Int64, 7
+  %h = struct $Holder (%c, %sevenI)
+  %ht = unchecked_value_cast %h : $Holder to $(@callee_guaranteed (Builtin.Int64) -> Builtin.Int64, Builtin.Int64)
+  (%hf, %hn) = destructure_tuple %ht
+  %r = apply %hf(%hn) : $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %p13 = apply %print(%r) : $@convention(thin) (Builtin.Int64) -> ()
+  destroy_value %hf
+
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
+
+//--- shapes.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Pair { var a: Int32; var b: Int32 }
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = integer_literal $Builtin.Int32, 1
+  %1 = struct $Int32 (%0)
+  %2 = struct $Pair (%1, %1)
+  %3 = unchecked_trivial_bit_cast %2 : $Pair to $UInt64
+  return %argc
+}
+
+//--- nested.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = integer_literal $Builtin.Int8, 1
+  %1 = integer_literal $Builtin.Int64, 2
+  %2 = tuple (%0, %1)
+  %3 = tuple (%0, %2)
+  %4 = unchecked_trivial_bit_cast %3 : $(Builtin.Int8, (Builtin.Int8, Builtin.Int64)) to $(Builtin.Int8, Builtin.Int8, Builtin.Int64)
+  return %argc
+}
+
+//--- argument.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = unchecked_trivial_bit_cast %argc : $Int32 to $UInt32
+  return %argc
+}
+
+//--- word.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = alloc_stack $Int64
+  %1 = address_to_pointer %0 : $*Int64 to $Builtin.RawPointer
+  %2 = builtin "ptrtoint_Word"(%1) : $Builtin.Word
+  %3 = unchecked_trivial_bit_cast %2 : $Builtin.Word to $Builtin.FPIEEE64
+  dealloc_stack %0
+  return %argc
+}

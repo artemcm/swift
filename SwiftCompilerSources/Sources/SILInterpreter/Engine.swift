@@ -382,7 +382,7 @@ public struct Engine<Host: InterpreterHost> {
         switch op {
         case .integerLiteral, .floatLiteral, .stringLiteral, .functionRef, .aggregate, .extract, .destructure,
              .enumValue, .uncheckedEnumData, .selectEnum, .builtin, .floatBuiltin, .pointerToWord,
-             .wordToPointer, .sameMetatype, .forward:
+             .wordToPointer, .sameMetatype, .bitCast, .forward:
           preconditionFailure("evaluateValue handles it")
 
         // Values in the frame's generic context
@@ -855,12 +855,43 @@ public struct Engine<Host: InterpreterHost> {
         throw limitation("is_same_metatype of \(slots[lhs]) and \(slots[rhs])")
       }
       slots[dst] = .int(IntValue(a == b))
+    case .bitCast(let dst, let source, let result):
+      slots[dst] = try bitCast(slots[source], to: result)
     case .forward(let dst, let source):
       slots[dst] = slots[source]
     default:
       return false
     }
     return true
+  }
+
+  /// A bit cast of `value`: the result's tree, each leaf read from the
+  /// operand's leaf that `BitCast` matched it with.
+  private func bitCast(_ value: InterpValue, to result: BitCast) throws -> InterpValue {
+    switch result {
+    case .aggregate(let parts):
+      return .aggregate(try parts.map { try bitCast(value, to: $0) })
+    case .leaf(let path, let read, let type):
+      var leaf = value
+      for index in path {
+        guard case .aggregate(let fields) = leaf, fields.indices.contains(index) else {
+          throw limitation("bit cast of \(value), whose fields are not known")
+        }
+        leaf = fields[index]
+      }
+      switch (read, leaf) {
+      case (.same, _):
+        return leaf
+      case (.asFloat(let width), .int(let integer)):
+        return .float(FloatValue(bits: integer.bits, width: width))
+      case (.asInteger(let width), .float(let float)):
+        return .int(IntValue(bits: float.bits, width: width))
+      default:
+        // A pointer word read as a float, or a value the interpreter cannot
+        // look into.
+        throw limitation("bit cast of \(leaf) to \(type.printedName)")
+      }
+    }
   }
 
   /// Stops the run if memory for `type`, in the frame's generic context,

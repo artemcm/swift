@@ -86,6 +86,10 @@ enum Op {
   /// which the interpreter does not model), and ownership-only conversions
   /// (`unchecked_ownership`, `unchecked_ownership_conversion`).
   case forward(dst: Slot, source: Slot)
+  /// `unchecked_trivial_bit_cast`, `unchecked_bitwise_cast`, and
+  /// `unchecked_value_cast`: the result built from the operand's leaves, as
+  /// `BitCast.result(_:from:in:)` matched the two layouts.
+  case bitCast(dst: Slot, source: Slot, result: BitCast)
   /// `unchecked_addr_cast`: forwards the address if the two types are the
   /// same in the frame's generic context. Reinterpreting memory as another
   /// type needs byte views, which the interpreter does not have yet.
@@ -514,6 +518,18 @@ struct Decoder {
               destroyed: i.isInitializationOfDestination ? nil : Decoder.deinitCheck(i.destinationOperand.value.type))
   }
 
+  /// A bit cast, if the result's layout is the operand's, or the part of it
+  /// at offset 0, leaf for leaf (`BitCast`).
+  private func bitCast(_ i: some UnaryInstruction & SingleValueInstruction) throws -> Op? {
+    guard let function else { return nil }
+    let (from, to) = (i.operand.value.type, i.type)
+    guard let result = BitCast.result(to, from: from, in: function) else {
+      return .unsupported("a bit cast from \(from) to \(to) that the interpreter cannot do field by field",
+                          category: .memory)
+    }
+    return .bitCast(dst: try slot(i), source: try slot(i.operand.value), result: result)
+  }
+
   /// The block's index in the function, from a map built once (the
   /// `BasicBlock.index` property scans the function's blocks).
   private func index(of block: BasicBlock) -> Int {
@@ -746,6 +762,12 @@ struct Decoder {
       return .addressToPointer(dst: try slot(i), address: try slot(i.address), type: i.address.type.canonicalType)
     case let i as PointerToAddressInst:
       return .pointerToAddress(dst: try slot(i), pointer: try slot(i.pointer), type: i.type.canonicalType)
+    case let i as UncheckedTrivialBitCastInst:
+      return try bitCast(i)
+    case let i as UncheckedBitwiseCastInst:
+      return try bitCast(i)
+    case let i as UncheckedValueCastInst:
+      return try bitCast(i)
     case is CopyValueInst, is ExplicitCopyValueInst, is BeginBorrowInst, is BorrowedFromInst, is MoveValueInst,
          is InitExistentialMetatypeInst,
          is ThinToThickFunctionInst, is ConvertFunctionInst, is ConvertEscapeToNoEscapeInst,
@@ -1184,5 +1206,164 @@ extension SIL.`Type` {
       return Array(tupleElements)
     }
     return isStruct ? getNominalFields(in: function).map(Array.init) : nil
+  }
+}
+
+/// How a bit cast builds its result from its operand's leaves: integers,
+/// floats, and values of any other type that is not a struct or tuple.
+///
+/// The interpreter has values, not bytes, so a bit cast is done leaf for
+/// leaf, and only where the two layouts put the same leaves at the same
+/// offsets. Swift lays out a struct and a tuple alike, each field at the
+/// next offset its alignment allows, so two layouts agree when their trees
+/// do, compared without the structs and tuples of one part (a part's
+/// layout is its own) and of none (they move nothing). The leaves must have
+/// the same width, read as each other's kind (an integer and a float of a
+/// width are the same bits), or be of the same type. A result smaller than
+/// its operand, which the cast allows, matches the operand's first parts
+/// whole, or a part of its first part, at offset 0: a match inside a later
+/// part could move it.
+indirect enum BitCast {
+  /// A struct or tuple of the parts, in order.
+  case aggregate([BitCast])
+  /// The operand's leaf at `path` (the field indices from the operand
+  /// down), read as a leaf of `type`.
+  case leaf(path: [Int], read: Read, type: CanonicalType)
+
+  enum Read {
+    /// The value itself: the same type, or integers of the same width.
+    case same
+    /// An integer's bits as a float of their width.
+    case asFloat(width: Int)
+    /// A float's bits as an integer of their width.
+    case asInteger(width: Int)
+  }
+
+  /// A layout's tree: a leaf, with its type and path, or a struct or tuple
+  /// of other than one part.
+  private indirect enum Shape {
+    case leaf(CanonicalType, path: [Int])
+    case parts([Shape])
+  }
+
+  /// How to build a `type` from a `from`, or nil if the layouts do not
+  /// match leaf for leaf, either holds a resilient struct, or either is
+  /// generic.
+  static func result(_ type: SIL.`Type`, from: SIL.`Type`, in function: Function) -> BitCast? {
+    if type.hasArchetype || from.hasArchetype {
+      return nil
+    }
+    guard let resultShape = shape(of: type, path: [], in: function),
+          let operandShape = shape(of: from, path: [], in: function),
+          let reads = match(resultShape, operandShape) else {
+      return nil
+    }
+    let byPath = Dictionary(uniqueKeysWithValues: reads.map { ($0.result, ($0.operand, $0.read)) })
+    return build(type, path: [], from: byPath, in: function)
+  }
+
+  private static func shape(of type: SIL.`Type`, path: [Int], in function: Function) -> Shape? {
+    guard type.isStruct || type.isTuple else {
+      let leaf = type.canonicalType
+      let (intWidth, floatWidth) = (leaf.builtinIntegerWidth, leaf.builtinFloatWidth)
+      if intWidth > 64 || (floatWidth != 0 && floatWidth != 32 && floatWidth != 64) {
+        return nil
+      }
+      return .leaf(leaf, path: path)
+    }
+    guard let partTypes = type.partTypes(in: function) else {
+      return nil
+    }
+    var parts: [Shape] = []
+    for (index, part) in partTypes.enumerated() {
+      guard let partShape = shape(of: part, path: path + [index], in: function) else {
+        return nil
+      }
+      if case .parts(let inner) = partShape, inner.isEmpty {
+        continue
+      }
+      parts.append(partShape)
+    }
+    return parts.count == 1 ? parts[0] : .parts(parts)
+  }
+
+  private typealias LeafRead = (result: [Int], operand: [Int], read: Read)
+
+  /// The reads that give `result` from `operand`, which may be larger.
+  private static func match(_ result: Shape, _ operand: Shape) -> [LeafRead]? {
+    if case .parts(let resultParts) = result, resultParts.isEmpty {
+      return []
+    }
+    if let reads = matchWhole(result, operand) {
+      return reads
+    }
+    guard case .parts(let operandParts) = operand, let first = operandParts.first else {
+      return nil
+    }
+    if case .parts(let resultParts) = result, resultParts.count < operandParts.count,
+       let reads = matchEach(resultParts, operandParts.prefix(resultParts.count)) {
+      return reads
+    }
+    return match(result, first)
+  }
+
+  /// The reads when the two layouts are the same.
+  private static func matchWhole(_ result: Shape, _ operand: Shape) -> [LeafRead]? {
+    switch (result, operand) {
+    case (.leaf(let resultType, let resultPath), .leaf(let operandType, let operandPath)):
+      return read(resultType, from: operandType).map { [(resultPath, operandPath, $0)] }
+    case (.parts(let resultParts), .parts(let operandParts)) where resultParts.count == operandParts.count:
+      return matchEach(resultParts, operandParts[...])
+    default:
+      return nil
+    }
+  }
+
+  private static func matchEach(_ results: [Shape], _ operands: ArraySlice<Shape>) -> [LeafRead]? {
+    var reads: [LeafRead] = []
+    for (result, operand) in zip(results, operands) {
+      guard let partReads = matchWhole(result, operand) else {
+        return nil
+      }
+      reads += partReads
+    }
+    return reads
+  }
+
+  private static func read(_ type: CanonicalType, from operand: CanonicalType) -> Read? {
+    if type == operand {
+      return .same
+    }
+    let (intWidth, floatWidth) = (type.builtinIntegerWidth, type.builtinFloatWidth)
+    let (operandIntWidth, operandFloatWidth) = (operand.builtinIntegerWidth, operand.builtinFloatWidth)
+    if operandIntWidth > 0 && operandIntWidth == intWidth {
+      return .same
+    }
+    if operandIntWidth > 0 && operandIntWidth == floatWidth {
+      return .asFloat(width: floatWidth)
+    }
+    if operandFloatWidth > 0 && operandFloatWidth == intWidth {
+      return .asInteger(width: intWidth)
+    }
+    return nil
+  }
+
+  /// The result's tree, as its type has it, its leaves read from `reads`.
+  private static func build(_ type: SIL.`Type`, path: [Int], from reads: [[Int]: ([Int], Read)],
+                            in function: Function) -> BitCast? {
+    guard type.isStruct || type.isTuple else {
+      return reads[path].map { .leaf(path: $0.0, read: $0.1, type: type.canonicalType) }
+    }
+    guard let partTypes = type.partTypes(in: function) else {
+      return nil
+    }
+    var parts: [BitCast] = []
+    for (index, part) in partTypes.enumerated() {
+      guard let built = build(part, path: path + [index], from: reads, in: function) else {
+        return nil
+      }
+      parts.append(built)
+    }
+    return .aggregate(parts)
   }
 }
