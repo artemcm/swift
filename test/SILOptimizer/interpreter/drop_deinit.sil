@@ -1,0 +1,175 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null | %FileCheck %s
+// RUN: not %target-sil-opt -sil-interpreter %t/field.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=FIELD %s
+// RUN: not %target-sil-opt -sil-interpreter %t/field_addr.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=FIELD-ADDR %s
+
+// drop_deinit gives the value whose own deinit no destroy runs (Swift's
+// `discard self` lowers to it): a destructure_struct of the result gives
+// its fields, a destroy_value of it destroys the fields alone, each through
+// a move_value too, and of an address it is the same address, whose fields
+// the program uses or destroys. Expected output for main.sil from the same
+// file compiled by native `swiftc -Onone`, which exits 0 and runs no
+// deinit: a deinit would print D.
+//
+// A field that has a deinit runs it, which the interpreter does not run
+// yet, so destroying the result, or the field at the address, stops there;
+// native code runs the field's deinit, so these have no native output.
+
+// CHECK:      {{^}}AB{{$}}
+// CHECK-NEXT: {{^}}C{{$}}
+// CHECK-NEXT: {{^}}G{{$}}
+// CHECK-NEXT: {{^}}E{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
+
+// FIELD:      field.sil:143:{{[0-9]+}}: error: cannot interpret program: destroying Outer runs the deinit of Inner, which the interpreter does not run yet{{$}}
+// FIELD-ADDR: field_addr.sil:172:{{[0-9]+}}: error: cannot interpret program: destroying Inner runs its deinit, which the interpreter does not run yet{{$}}
+
+//--- main.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct NC: ~Copyable {
+  var a: Int32
+  var b: Int32
+  deinit
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// NC's deinit prints D.
+sil [ossa] @NC_deinit : $@convention(method) (@owned NC) -> () {
+bb0(%0 : @owned $NC):
+  %1 = drop_deinit %0
+  destroy_value %1
+  %d = integer_literal $Builtin.Int32, 68
+  %2 = struct $Int32 (%d)
+  %put = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %put(%2) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+sil_moveonlydeinit NC {
+  @NC_deinit
+}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %put = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %nlv = integer_literal $Builtin.Int32, 10
+  %nl = struct $Int32 (%nlv)
+
+  // A destructure of the result: its fields, A and B.
+  %av = integer_literal $Builtin.Int32, 65
+  %bv = integer_literal $Builtin.Int32, 66
+  %a = struct $Int32 (%av)
+  %b = struct $Int32 (%bv)
+  %nc1 = struct $NC (%a, %b)
+  %d1 = drop_deinit %nc1
+  (%f1, %f2) = destructure_struct %d1
+  %p1 = apply %put(%f1) : $@convention(c) (Int32) -> Int32
+  %p2 = apply %put(%f2) : $@convention(c) (Int32) -> Int32
+  %p3 = apply %put(%nl) : $@convention(c) (Int32) -> Int32
+
+  // A destroy of the result, which prints nothing before C. (The
+  // verifier lets a value drop_deinit have no other use, borrows included.)
+  %cv = integer_literal $Builtin.Int32, 67
+  %c = struct $Int32 (%cv)
+  %nc2 = struct $NC (%c, %c)
+  %d2 = drop_deinit %nc2
+  destroy_value %d2
+  %p4 = apply %put(%c) : $@convention(c) (Int32) -> Int32
+  %p5 = apply %put(%nl) : $@convention(c) (Int32) -> Int32
+
+  // Through a move_value, as the verifier and the compiler find the
+  // drop_deinit: a destructure gives G, and a destroy prints nothing.
+  %gv = integer_literal $Builtin.Int32, 71
+  %g = struct $Int32 (%gv)
+  %nc4 = struct $NC (%g, %g)
+  %d4 = drop_deinit %nc4
+  %mv4 = move_value %d4
+  (%g1, %g2) = destructure_struct %mv4
+  %p8 = apply %put(%g1) : $@convention(c) (Int32) -> Int32
+  %nc5 = struct $NC (%g, %g)
+  %d5 = drop_deinit %nc5
+  %mv5 = move_value %d5
+  destroy_value %mv5
+  %p9 = apply %put(%nl) : $@convention(c) (Int32) -> Int32
+
+  // Of an address: the same address, whose field reads E; the fields are
+  // trivial, so nothing is left to destroy.
+  %ev = integer_literal $Builtin.Int32, 69
+  %e = struct $Int32 (%ev)
+  %nc3 = struct $NC (%e, %e)
+  %m = alloc_stack $NC
+  store %nc3 to [init] %m
+  %d3 = drop_deinit %m
+  %fa = struct_element_addr %d3, #NC.a
+  %ef = load [trivial] %fa
+  %p6 = apply %put(%ef) : $@convention(c) (Int32) -> Int32
+  %p7 = apply %put(%nl) : $@convention(c) (Int32) -> Int32
+  dealloc_stack %m
+
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
+
+//--- field.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Inner: ~Copyable {
+  var x: Builtin.Int32
+  deinit
+}
+
+struct Outer: ~Copyable {
+  var inner: Inner
+  var y: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Inner (%0 : $Builtin.Int32)
+  %2 = struct $Outer (%1 : $Inner, %0 : $Builtin.Int32)
+  %3 = drop_deinit %2
+  destroy_value %3
+  return %0
+}
+
+//--- field_addr.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct Inner: ~Copyable {
+  var x: Builtin.Int32
+  deinit
+}
+
+struct Outer: ~Copyable {
+  var inner: Inner
+  var y: Builtin.Int32
+  deinit
+}
+
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %0 = integer_literal $Builtin.Int32, 0
+  %1 = struct $Inner (%0 : $Builtin.Int32)
+  %2 = struct $Outer (%1 : $Inner, %0 : $Builtin.Int32)
+  %3 = alloc_stack $Outer
+  store %2 to [init] %3
+  %4 = drop_deinit %3
+  %5 = struct_element_addr %4, #Outer.inner
+  destroy_addr %5
+  dealloc_stack %3
+  return %0
+}

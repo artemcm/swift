@@ -5,15 +5,16 @@
 // RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=blocks %t/empty.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=EMPTY
 // RUN: %target-sil-opt -sil-interpreter %t/nested.sil -o /dev/null | %FileCheck %s --check-prefix=NESTED
 // RUN: not %target-sil-opt -sil-interpreter -sil-verify-none %t/deinit.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DEINIT
-// RUN: not %target-sil-opt -sil-interpreter %t/dropped.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DROPPED
+// RUN: %target-sil-opt -sil-interpreter %t/dropped.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=DROPPED
 
 // destructure_struct and destructure_tuple give one result per field, for an
 // owned operand (whose fields the results take) and a guaranteed one (whose
 // fields they borrow) alike: the interpreter does not model ownership. A
 // struct without fields and the empty tuple give no results. Destructuring a
 // struct that has a deinit would skip the deinit: the verifier requires a
-// drop_deinit first, which the interpreter does not handle yet, so valid SIL
-// stops there, and unverified SIL stops at the destructure.
+// drop_deinit first, whose result destructures into its fields without the
+// deinit (drop_deinit.sil has more), and unverified SIL that destructures
+// one without it stops at the destructure.
 
 //--- owned.sil
 sil_stage canonical
@@ -250,10 +251,10 @@ struct NC: ~Copyable {
   deinit
 }
 
-// DROPPED: dropped.sil:[[@LINE+5]]:8: error: cannot interpret program: instruction not implemented: `%2 = drop_deinit %1 : $NC`
+// DROPPED: {{^}}sil-interpreter: main returned 7{{$}}
 sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
 bb0:
-  %0 = integer_literal $Builtin.Int32, 0
+  %0 = integer_literal $Builtin.Int32, 7
   %1 = struct $NC (%0 : $Builtin.Int32)
   %2 = drop_deinit %1
   %3 = destructure_struct %2

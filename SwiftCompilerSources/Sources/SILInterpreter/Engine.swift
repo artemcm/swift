@@ -522,8 +522,8 @@ public struct Engine<Host: InterpreterHost> {
           try checkDeinits(destroyed, destroying: try Memory.read(a), in: frame)
           try Memory.write(a, .uninitialized)
           traceMemory("destroy \(Tracer.format(a))", in: frame)
-        case .destroyValue(let source, let type):
-          try checkDeinits(type, destroying: frame.slots[source], in: frame)
+        case .destroyValue(let source, let type, let ownDeinitDropped):
+          try checkDeinits(type, destroying: frame.slots[source], in: frame, ownDeinitDropped: ownDeinitDropped)
         case .injectEnum(let address, let caseIndex):
           // init_enum_data_addr may already have selected the case and written
           // its payload; otherwise this is a case without a payload.
@@ -943,10 +943,12 @@ public struct Engine<Host: InterpreterHost> {
   }
 
   /// Stops the run if destroying the value that `value` reads, of the type
-  /// `check` gives, runs a deinit (`deinitStop(of:...)`).
+  /// `check` gives, runs a deinit (`deinitStop(of:...)`); with
+  /// `ownDeinitDropped`, a `drop_deinit` result's, if its fields run one.
   private mutating func checkDeinits(_ check: DeinitCheck?, destroying value: @autoclosure () throws -> InterpValue,
-                                     in frame: Frame) throws {
-    if let stop = try deinitStop(of: check, destroying: value, in: frame, releasingClosure: false) {
+                                     in frame: Frame, ownDeinitDropped: Bool = false) throws {
+    if let stop = try deinitStop(of: check, destroying: value, in: frame, releasingClosure: false,
+                                 ownDeinitDropped: ownDeinitDropped) {
       throw stop
     }
   }
@@ -957,7 +959,8 @@ public struct Engine<Host: InterpreterHost> {
   /// (`deinitStop(destroying:...)`); nil if it runs none. Nothing is read
   /// for a type that is copyable there, which runs none.
   private mutating func deinitStop(of check: DeinitCheck?, destroying value: () throws -> InterpValue,
-                                   in frame: Frame, releasingClosure: Bool) throws -> Trap? {
+                                   in frame: Frame, releasingClosure: Bool,
+                                   ownDeinitDropped: Bool = false) throws -> Trap? {
     guard let check else {
       return nil
     }
@@ -972,7 +975,8 @@ public struct Engine<Host: InterpreterHost> {
       whole = lowered
     }
     let subject = DeinitSubject(whole: whole, releasingClosure: releasingClosure)
-    return deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject)
+    return deinitStop(destroying: try value(), of: whole, in: frame.code.function, subject,
+                      ownDeinitDropped: ownDeinitDropped)
   }
 
   /// The stop for destroying `value`, of the noncopyable `type`, if that
@@ -988,9 +992,10 @@ public struct Engine<Host: InterpreterHost> {
   /// a copyable type has no deinit to run, and neither has a closure, except
   /// what an on-stack one owns (`PendingRelease`). So destroying an
   /// `Optional` that holds `nil` runs none. A value the walk cannot take
-  /// apart stops too.
+  /// apart stops too. With `ownDeinitDropped`, for a `drop_deinit` result,
+  /// the walk starts at the fields, or the payload, of a type with a deinit.
   private func deinitStop(destroying value: InterpValue, of type: SIL.`Type`, in function: Function,
-                          _ subject: DeinitSubject) -> Trap? {
+                          _ subject: DeinitSubject, ownDeinitDropped: Bool = false) -> Trap? {
     guard type.isMoveOnly else {
       return nil
     }
@@ -1007,7 +1012,7 @@ public struct Engine<Host: InterpreterHost> {
       // checks; this stays for the allocations T5 adds, such as boxes.)
       return Decoder.cxxValue(in: type, function) == nil ? nil : unknownDeinits(subject)
     }
-    if type.isValueTypeWithDeinit {
+    if type.isValueTypeWithDeinit && !ownDeinitDropped {
       let runs = type == subject.whole ? "its deinit" : "the deinit of \(type.canonicalType.printedName)"
       return limitation("\(subject.text) runs \(runs), which the interpreter does not run yet")
     }

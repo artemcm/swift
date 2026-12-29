@@ -78,7 +78,10 @@ enum Op {
   /// `width`: the bits of the result, `Builtin.Word`.
   case layout(dst: Slot, query: LayoutQuery, type: CanonicalType, width: Int)
   /// Instructions that pass their operand on unchanged here: ownership
-  /// (`copy_value`, `begin_borrow`, `move_value`), statically enforced
+  /// (`copy_value`, `explicit_copy_value`, `begin_borrow`, `borrowed`,
+  /// `move_value`), `drop_deinit` (the destroy or destructure of its result,
+  /// which the decoder knows by its operand, runs no deinit of the type
+  /// itself), statically enforced
   /// `begin_access`, `init_existential_metatype`, function conversions
   /// (`thin_to_thick_function`, `convert_function`,
   /// `convert_escape_to_noescape`: a closure that may not escape is the same
@@ -146,8 +149,9 @@ enum Op {
   /// for deinits first; nil for a copyable one.
   case destroyAddr(address: Slot, destroyed: DeinitCheck?)
   /// A `destroy_value` of a noncopyable type, which the engine checks for
-  /// deinits. (Other destroys of values are `nop`s.)
-  case destroyValue(source: Slot, type: DeinitCheck)
+  /// deinits; of a `drop_deinit` result, for its fields' alone. (Other
+  /// destroys of values are `nop`s.)
+  case destroyValue(source: Slot, type: DeinitCheck, ownDeinitDropped: Bool)
   case injectEnum(address: Slot, caseIndex: Int)
 
   // Calls and control flow
@@ -623,9 +627,9 @@ struct Decoder {
       return .extract(dst: try slot(i), source: try slot(i.operand.value), field: i.fieldIndex)
     case let i as DestructureStructInst:
       // Destructuring a struct that has a deinit would skip the deinit; the
-      // verifier requires a drop_deinit first, which the interpreter does
-      // not handle yet, so only unverified SIL gets here.
-      if i.struct.type.isValueTypeWithDeinit {
+      // verifier requires a drop_deinit first, whose result is a value whose
+      // own deinit no destroy runs, so only unverified SIL stops here.
+      if i.struct.type.isValueTypeWithDeinit && !Decoder.isDropDeinitResult(i.struct) {
         return .unsupported("destructuring \(i.struct.type.canonicalType.printedName), which has a deinit, without drop_deinit")
       }
       return .destructure(results: try slots(i.results), source: try slot(i.struct))
@@ -796,6 +800,7 @@ struct Decoder {
     case let i as UncheckedValueCastInst:
       return try bitCast(i)
     case is CopyValueInst, is ExplicitCopyValueInst, is BeginBorrowInst, is BorrowedFromInst, is MoveValueInst,
+         is DropDeinitInst,
          is InitExistentialMetatypeInst,
          is ThinToThickFunctionInst, is ConvertFunctionInst, is ConvertEscapeToNoEscapeInst,
          is MarkDependenceInst,
@@ -854,7 +859,10 @@ struct Decoder {
     case let i as DestroyValueInst:
       // A dead-end destroy, on a path to `unreachable`, destroys nothing.
       guard !i.isDeadEnd, let type = Decoder.deinitCheck(i.operand.value.type) else { return .nop }
-      return .destroyValue(source: try slot(i.operand.value), type: type)
+      // Of a drop_deinit result, the type's own deinit does not run, and
+      // its fields' do.
+      return .destroyValue(source: try slot(i.operand.value), type: type,
+                           ownDeinitDropped: Decoder.isDropDeinitResult(i.operand.value))
 
     // Calls and control flow
     case let i as CondFailInst:
@@ -1114,6 +1122,19 @@ struct Decoder {
       return operand.endsLifetime
     }
     return i.captureConvention(of: operand).isConsumed
+  }
+
+  /// Whether `value` is a `drop_deinit` result, through the ownership
+  /// instructions that pass one on (`begin_borrow`, `copy_value`,
+  /// `move_value`), as the verifier and the deinit devirtualizer find it
+  /// (`lookThroughOwnershipInsts`, `lookThoughOwnershipInstructions`).
+  private static func isDropDeinitResult(_ value: any Value) -> Bool {
+    switch value {
+    case let i as BeginBorrowInst: isDropDeinitResult(i.borrowedValue)
+    case let i as CopyValueInst: isDropDeinitResult(i.fromValue)
+    case let i as MoveValueInst: isDropDeinitResult(i.fromValue)
+    default: value is DropDeinitInst
+    }
   }
 
   /// The value whose bits are all zero, as zeroInitializer makes it: an
