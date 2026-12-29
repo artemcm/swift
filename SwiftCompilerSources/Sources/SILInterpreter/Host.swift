@@ -64,6 +64,12 @@ public protocol InterpreterHost {
   /// nil if not known.
   func enumTag(ofCase caseIndex: Int, in type: SIL.`Type`) -> Int?
 
+  /// The deinit of the struct or enum `nominal`, from the module's
+  /// `sil_moveonlydeinit` tables (deserialized if needed), which compiled
+  /// code calls where it destroys a value of the type; nil if the module has
+  /// none. Its body may still need loading (`loadBody`).
+  func deinitFunction(of nominal: NominalTypeDecl) -> Function?
+
   /// Writes `bytes` of the program's output, unchanged, where its output
   /// goes. The engine passes them on as the program writes them. Returns why
   /// they could not be written, or nil.

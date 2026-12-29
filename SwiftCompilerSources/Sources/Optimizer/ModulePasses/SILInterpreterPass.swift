@@ -282,6 +282,10 @@ private struct PassHost: InterpreterHost {
     return tag < 0 ? nil : tag
   }
 
+  func deinitFunction(of nominal: NominalTypeDecl) -> Function? {
+    context.lookupDeinit(ofNominal: nominal)
+  }
+
   func isAvailable(_ query: OSVersionQuery, versions: [Int]) -> OSVersionAnswer {
     let answer = versions.withBridgedArrayRef {
       context.bridgedPassContext.isOSVersionQueryTrue(query.rawValue, $0)

@@ -238,8 +238,9 @@ struct InterpClosure {
 
 /// The stop for releasing an on-stack closure's context, which destroys a
 /// capture that runs a deinit, until a call of the closure takes the
-/// consumed captures. Shared by the closure's copies, so that a call through
-/// any of them counts.
+/// consumed captures; a release after that stops too, since compiled code
+/// destroys the taken captures again. Shared by the closure's copies, so
+/// that a call through any of them counts.
 final class PendingRelease {
   let stop: Trap
   var isTaken = false

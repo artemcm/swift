@@ -39,18 +39,22 @@
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -sil-verify-none %t/no_payload.sil > %t/no_payload.out 2> %t/no_payload.err
 // RUN: cat %t/no_payload.out %t/no_payload.err | %FileCheck %s --check-prefix=NO-PAYLOAD
 
-// Destroys whose deinits the interpreter cannot see from the value's own
-// type (value_deinits.sil has those it can). A closure's context owns what
-// it captures and destroys it when the context is released, which the
-// interpreter does not track for an escaping closure, so a capture whose
-// destroy runs a deinit stops the run where such a closure is made. An
-// on-stack closure called at most once owns its consumed captures until a
-// call takes them, so it stops where it is destroyed uncalled. A capture
-// the closure only borrows does not stop, and a closure is no deinit
-// itself. A resilient type has fields the interpreter cannot know, and a
-// value that does not fit its type cannot be taken apart, so destroying one
-// stops the run too; a case with a copyable payload runs no deinit.
-// (cxx_values.test has the C++ types.)
+// Destroys whose deinits the interpreter does not run, or runs only where
+// the value itself is destroyed (value_deinits.sil has those of the value's
+// own type). A closure's context owns what it captures and destroys it when
+// the context is released, which the interpreter does not track for an
+// escaping closure, so a capture whose destroy runs a deinit stops the run
+// where such a closure is made. An on-stack closure called at most once
+// owns its consumed captures until a call takes them, so it stops where it
+// is destroyed uncalled; and where it is destroyed after a call, since
+// compiled code then destroys the taken capture again (native code built
+// from once_called.sil runs S's deinit twice). A capture the closure only
+// borrows does not stop: the value's own destroy runs its deinit, which
+// prints D after the C that follows the closure's destroy, as native code
+// does. A closure is no deinit itself. A resilient type has fields the
+// interpreter cannot know, and a value that does not fit its type cannot be
+// taken apart, so destroying one stops the run too; a case with a copyable
+// payload runs no deinit. (cxx_values.test has the C++ types.)
 
 // ESCAPING:      {{^}}exit status: 1{{$}}
 // ESCAPING-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
@@ -61,8 +65,8 @@
 // ONCE-NEXT: {{^}}  destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> (){{$}}
 
 // ONCE-CALLED:      {{^}}exit status: 1{{$}}
-// ONCE-CALLED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
-// ONCE-CALLED-NEXT: {{^}}  destroy_addr %6{{$}}
+// ONCE-CALLED-NEXT: error: cannot interpret program: releasing a closure called at most once after a call took what it owns, which compiled code destroys again
+// ONCE-CALLED-NEXT: {{^}}  destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> @out S{{$}}
 
 // The context takes the `@in` capture's value, so the caller may store a
 // new value where it was: the call gives the captured 1, and the memory
@@ -70,10 +74,10 @@
 // REINIT: {{^}}exit status: 12{{$}}
 
 // A call through a borrowed copy of the closure takes the capture for every
-// copy, so destroying the closure itself runs on.
+// copy, so destroying the closure itself stops too.
 // BORROW-CALL:      {{^}}exit status: 1{{$}}
-// BORROW-CALL-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
-// BORROW-CALL-NEXT: {{^}}  destroy_addr %4{{$}}
+// BORROW-CALL-NEXT: error: cannot interpret program: releasing a closure called at most once after a call took what it owns, which compiled code destroys again
+// BORROW-CALL-NEXT: {{^}}  destroy_value %6 : $@noescape @callable(once) @callee_guaranteed () -> @out S{{$}}
 
 // An uncalled closure inside another value stops where that is destroyed.
 // IN-TUPLE:      {{^}}exit status: 1{{$}}
@@ -81,27 +85,27 @@
 // IN-TUPLE-NEXT: {{^}}  destroy_value %6 : $(@noescape @callable(once) @callee_guaranteed () -> @out S, Builtin.Int32){{$}}
 
 // A closure that owns an uncalled closure stops where it is destroyed
-// uncalled, and runs on where its call passes the inner closure's capture
-// on, so the run stops where that is destroyed.
+// uncalled; where its call calls the inner closure, the run stops where
+// the call then destroys the inner closure.
 // NESTED-UNCALLED:      {{^}}exit status: 1{{$}}
 // NESTED-UNCALLED-NEXT: error: cannot interpret program: releasing a closure that owns S runs its deinit, which the interpreter does not run yet
 // NESTED-UNCALLED-NEXT: {{^}}  destroy_value %7 : $@noescape @callable(once) @callee_guaranteed () -> @out S{{$}}
 // NESTED-CALLED:      {{^}}exit status: 1{{$}}
-// NESTED-CALLED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
-// NESTED-CALLED-NEXT: {{^}}  destroy_addr %8{{$}}
+// NESTED-CALLED-NEXT: error: cannot interpret program: releasing a closure called at most once after a call took what it owns, which compiled code destroys again
+// NESTED-CALLED-NEXT: {{^}}  destroy_value %1 : $@noescape @callable(once) @callee_guaranteed () -> @out S{{$}}
 
 // HOLDER:      {{^}}exit status: 1{{$}}
 // HOLDER-NEXT: error: cannot interpret program: releasing a closure that owns Holder runs the deinit of S, which the interpreter does not run yet
 
 // PLAIN: {{^}}exit status: 7{{$}}
 
-// BORROWED:      {{^}}exit status: 1{{$}}
-// BORROWED-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
-// BORROWED-NEXT: {{^}}  destroy_value %1{{$}}
+// BORROWED:      {{^}}CD{{$}}
+// BORROWED-NEXT: {{^}}exit status: 7{{$}}
+// BORROWED-NOT: {{.}}
 
-// ALIASABLE:      {{^}}exit status: 1{{$}}
-// ALIASABLE-NEXT: error: cannot interpret program: destroying S runs its deinit, which the interpreter does not run yet
-// ALIASABLE-NEXT: {{^}}  destroy_addr %2{{$}}
+// ALIASABLE:      {{^}}CD{{$}}
+// ALIASABLE-NEXT: {{^}}exit status: 0{{$}}
+// ALIASABLE-NOT: {{.}}
 
 // ONCE-CLOSURE: {{^}}exit status: 7{{$}}
 // QUIET-NOT: {{.}}
@@ -175,9 +179,8 @@ bb0:
 }
 
 //--- once_called.sil
-// The call takes the capture and passes it on, so destroying the closure
-// destroys nothing, and the run stops where the value it passed on is
-// destroyed.
+// The call takes the capture and passes it on; destroying the closure
+// after that stops, since compiled code destroys the capture again.
 sil_stage canonical
 import Builtin
 import Swift
@@ -185,6 +188,36 @@ import Swift
 struct S: ~Copyable {
   var i: Builtin.Int32
   deinit
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c`.
+sil [ossa] @put : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+// S's deinit prints D and a newline.
+sil [ossa] @S_deinit : $@convention(method) (@owned S) -> () {
+bb0(%0 : @owned $S):
+  %1 = drop_deinit %0
+  %2 = destructure_struct %1
+  %3 = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %4 = integer_literal $Builtin.Int32, 68
+  %5 = apply %3(%4) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = integer_literal $Builtin.Int32, 10
+  %7 = apply %3(%6) : $@convention(thin) (Builtin.Int32) -> ()
+  %8 = tuple ()
+  return %8
+}
+
+sil_moveonlydeinit S {
+  @S_deinit
 }
 
 sil [ossa] @pass : $@convention(thin) (@in S) -> @out S {
@@ -205,6 +238,9 @@ bb0:
   %6 = alloc_stack $S
   %7 = apply %5(%6) : $@noescape @callable(once) @callee_guaranteed () -> @out S
   destroy_value %5 : $@noescape @callable(once) @callee_guaranteed () -> @out S
+  %putC = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 67
+  %markC = apply %putC(%c) : $@convention(thin) (Builtin.Int32) -> ()
   destroy_addr %6
   dealloc_stack %6
   dealloc_stack %2
@@ -277,8 +313,8 @@ bb0:
 }
 
 //--- borrowed.sil
-// The run goes on past the closure and its call, and stops where the value
-// itself is destroyed.
+// The run goes on past the closure and its call, and the value's own
+// destroy runs its deinit.
 sil_stage canonical
 import Builtin
 import Swift
@@ -286,6 +322,36 @@ import Swift
 struct S: ~Copyable {
   var i: Builtin.Int32
   deinit
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c`.
+sil [ossa] @put : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+// S's deinit prints D and a newline.
+sil [ossa] @S_deinit : $@convention(method) (@owned S) -> () {
+bb0(%0 : @owned $S):
+  %1 = drop_deinit %0
+  %2 = destructure_struct %1
+  %3 = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %4 = integer_literal $Builtin.Int32, 68
+  %5 = apply %3(%4) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = integer_literal $Builtin.Int32, 10
+  %7 = apply %3(%6) : $@convention(thin) (Builtin.Int32) -> ()
+  %8 = tuple ()
+  return %8
+}
+
+sil_moveonlydeinit S {
+  @S_deinit
 }
 
 sil [ossa] @use : $@convention(thin) (@guaranteed S) -> () {
@@ -303,6 +369,9 @@ bb0:
   %4 = partial_apply [callee_guaranteed] [on_stack] %2(%3) : $@convention(thin) (@guaranteed S) -> ()
   %5 = apply %4() : $@noescape @callee_guaranteed () -> ()
   destroy_value %4
+  %putC = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 67
+  %markC = apply %putC(%c) : $@convention(thin) (Builtin.Int32) -> ()
   end_borrow %3
   destroy_value %1
   return %0
@@ -310,7 +379,7 @@ bb0:
 
 //--- aliasable.sil
 // An escaping closure borrows the address it captures `@inout_aliasable`,
-// so the run stops only where the value itself is destroyed.
+// so only the value's own destroy runs its deinit.
 sil_stage canonical
 import Builtin
 import Swift
@@ -318,6 +387,36 @@ import Swift
 struct S: ~Copyable {
   var i: Builtin.Int32
   deinit
+}
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c`.
+sil [ossa] @put : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+// S's deinit prints D and a newline.
+sil [ossa] @S_deinit : $@convention(method) (@owned S) -> () {
+bb0(%0 : @owned $S):
+  %1 = drop_deinit %0
+  %2 = destructure_struct %1
+  %3 = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %4 = integer_literal $Builtin.Int32, 68
+  %5 = apply %3(%4) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = integer_literal $Builtin.Int32, 10
+  %7 = apply %3(%6) : $@convention(thin) (Builtin.Int32) -> ()
+  %8 = tuple ()
+  return %8
+}
+
+sil_moveonlydeinit S {
+  @S_deinit
 }
 
 sil [ossa] @peek : $@convention(thin) (@inout_aliasable S) -> () {
@@ -336,6 +435,9 @@ bb0:
   %5 = partial_apply [callee_guaranteed] %4(%2) : $@convention(thin) (@inout_aliasable S) -> ()
   %6 = apply %5() : $@callee_guaranteed () -> ()
   destroy_value %5
+  %putC = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 67
+  %markC = apply %putC(%c) : $@convention(thin) (Builtin.Int32) -> ()
   destroy_addr %2
   dealloc_stack %2
   return %0
@@ -532,6 +634,36 @@ struct S: ~Copyable {
   deinit
 }
 
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c`.
+sil [ossa] @put : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+// S's deinit prints D and a newline.
+sil [ossa] @S_deinit : $@convention(method) (@owned S) -> () {
+bb0(%0 : @owned $S):
+  %1 = drop_deinit %0
+  %2 = destructure_struct %1
+  %3 = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %4 = integer_literal $Builtin.Int32, 68
+  %5 = apply %3(%4) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = integer_literal $Builtin.Int32, 10
+  %7 = apply %3(%6) : $@convention(thin) (Builtin.Int32) -> ()
+  %8 = tuple ()
+  return %8
+}
+
+sil_moveonlydeinit S {
+  @S_deinit
+}
+
 sil [ossa] @pass : $@convention(thin) (@in S) -> @out S {
 bb0(%0 : $*S, %1 : $*S):
   copy_addr [take] %1 to [init] %0
@@ -552,6 +684,9 @@ bb0:
   %8 = apply %7(%4) : $@noescape @callable(once) @callee_guaranteed () -> @out S
   end_borrow %7 : $@noescape @callable(once) @callee_guaranteed () -> @out S
   destroy_value %6 : $@noescape @callable(once) @callee_guaranteed () -> @out S
+  %putC = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 67
+  %markC = apply %putC(%c) : $@convention(thin) (Builtin.Int32) -> ()
   destroy_addr %4
   dealloc_stack %4
   dealloc_stack %2
@@ -639,6 +774,36 @@ struct S: ~Copyable {
   deinit
 }
 
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c`.
+sil [ossa] @put : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+// S's deinit prints D and a newline.
+sil [ossa] @S_deinit : $@convention(method) (@owned S) -> () {
+bb0(%0 : @owned $S):
+  %1 = drop_deinit %0
+  %2 = destructure_struct %1
+  %3 = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %4 = integer_literal $Builtin.Int32, 68
+  %5 = apply %3(%4) : $@convention(thin) (Builtin.Int32) -> ()
+  %6 = integer_literal $Builtin.Int32, 10
+  %7 = apply %3(%6) : $@convention(thin) (Builtin.Int32) -> ()
+  %8 = tuple ()
+  return %8
+}
+
+sil_moveonlydeinit S {
+  @S_deinit
+}
+
 sil [ossa] @pass : $@convention(thin) (@in S) -> @out S {
 bb0(%0 : $*S, %1 : $*S):
   copy_addr [take] %1 to [init] %0
@@ -667,6 +832,9 @@ bb0:
   %8 = alloc_stack $S
   %9 = apply %7(%8) : $@noescape @callable(once) @callee_guaranteed () -> @out S
   destroy_value %7 : $@noescape @callable(once) @callee_guaranteed () -> @out S
+  %putC = function_ref @put : $@convention(thin) (Builtin.Int32) -> ()
+  %c = integer_literal $Builtin.Int32, 67
+  %markC = apply %putC(%c) : $@convention(thin) (Builtin.Int32) -> ()
   destroy_addr %8
   dealloc_stack %8
   dealloc_stack %2

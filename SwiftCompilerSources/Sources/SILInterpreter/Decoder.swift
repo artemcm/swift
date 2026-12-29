@@ -136,7 +136,8 @@ enum Op {
   /// `select_enum_addr`: `select_enum` on the enum at the address.
   case selectEnumAddr(dst: Slot, address: Slot, cases: [Int: Slot], defaultResult: Slot?)
   /// `destroyed`: for a `store [assign]` of a noncopyable type, the type of
-  /// the value it destroys, which the engine checks for deinits first.
+  /// the value it destroys, whose deinits the engine finds first and runs
+  /// after the store.
   case store(source: Slot, address: Slot, destroyed: DeinitCheck?)
   /// `store_borrow`: writes the value at the address, an `alloc_stack`, and
   /// gives the address. The copy in memory stays its source's, so nothing
@@ -145,12 +146,12 @@ enum Op {
   /// `destroyed`: as for `store`, for a `copy_addr` that assigns rather than
   /// initializes its destination.
   case copyAddr(source: Slot, destination: Slot, take: Bool, destroyed: DeinitCheck?)
-  /// `destroyed`: the type of a noncopyable value, which the engine checks
-  /// for deinits first; nil for a copyable one.
+  /// `destroyed`: the type of a noncopyable value, whose deinits the engine
+  /// finds first and runs after the destroy; nil for a copyable one.
   case destroyAddr(address: Slot, destroyed: DeinitCheck?)
-  /// A `destroy_value` of a noncopyable type, which the engine checks for
-  /// deinits; of a `drop_deinit` result, for its fields' alone. (Other
-  /// destroys of values are `nop`s.)
+  /// A `destroy_value` of a noncopyable type, whose deinits the engine
+  /// runs; of a `drop_deinit` result, its fields' alone. (Other destroys of
+  /// values are `nop`s.)
   case destroyValue(source: Slot, type: DeinitCheck, ownDeinitDropped: Bool)
   case injectEnum(address: Slot, caseIndex: Int)
 
@@ -368,7 +369,7 @@ struct OwnedCapture {
   let isAddress: Bool
 }
 
-/// The type of a value that a destroy checks for deinits: a noncopyable
+/// The type of a value whose deinits a destroy runs: a noncopyable
 /// type, lowered; or a generic type, which the engine lowers in each
 /// activation, since it may stand for a copyable type there.
 enum DeinitCheck {
