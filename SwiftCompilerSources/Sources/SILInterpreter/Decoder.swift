@@ -711,8 +711,12 @@ struct Decoder {
       }
       return .forward(dst: try slot(i), source: try slot(i.operand.value))
     case let i as EndAccessInst:
-      if checkedAccesses.contains(ObjectIdentifier(i.beginAccess)) {
-        return .endAccess(access: try slot(i.beginAccess))
+      // Unverified SIL can end an access no begin_access began.
+      guard let access = i.operand.value as? BeginAccessInst else {
+        throw DecodeError(message: "end_access of a value no begin_access made")
+      }
+      if checkedAccesses.contains(ObjectIdentifier(access)) {
+        return .endAccess(access: try slot(access))
       }
       return .nop
     case let i as UncheckedAddrCastInst:
