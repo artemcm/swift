@@ -44,19 +44,6 @@ extension Value {
     return self
   }
 
-  var lookThoughOwnershipInstructions: Value {
-    switch self {
-    case let beginBorrow as BeginBorrowInst:
-      return beginBorrow.borrowedValue.lookThoughOwnershipInstructions
-    case let copy as CopyValueInst:
-      return copy.fromValue.lookThoughOwnershipInstructions
-    case let move as MoveValueInst:
-      return move.fromValue.lookThoughOwnershipInstructions
-    default:
-      return self
-    }
-  }
-
   var lookThroughIndexScalarCast: Value {
     if let castBuiltin = self as? BuiltinInst {
       switch castBuiltin.id {

@@ -2,6 +2,7 @@
 // RUN: split-file %s %t
 // RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=MAIN
 // RUN: %target-sil-opt -sil-interpreter %t/in_place.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=IN-PLACE
+// RUN: %target-sil-opt -sil-interpreter %t/later_parts.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=LATER-PARTS
 // RUN: %target-sil-opt -sil-interpreter -interpret-sil-trace=memory %t/trace.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=TRACE
 // RUN: not %target-sil-opt -sil-interpreter -interpret-sil-trace=insts -interpret-sil-max-steps=1 %t/trace.sil -o /dev/null 2>&1 | %FileCheck %s --check-prefix=STEPS
 // RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -enable-experimental-feature MoveOnlyEnumDeinits %t/enum.sil > %t/enum.out 2> %t/enum.err
@@ -35,7 +36,11 @@
 // a deinit that takes `self` indirectly the memory itself, as IRGen does,
 // and copy_addr runs the old value's deinits before the copy (in_place.sil,
 // whose deinit reads the global it destroys; expected output from this
-// tree's compiler, as main.sil's). The trace shows such a destroy once,
+// tree's compiler, as main.sil's). It destroys each part of the memory as
+// the memory holds it when the destroy reaches it, as IRGen's destroy does,
+// so what a deinit writes in a later part is destroyed as written
+// (later_parts.sil; expected output from native `swiftc -Onone`, Xcode 27's
+// and this tree's alike). The trace shows such a destroy once,
 // before the deinits it calls, and a deinit's stack allocation for `self`
 // before the call (trace.sil).
 
@@ -486,6 +491,122 @@ bb0:
   destroy_addr %g
   %m2 = integer_literal $Builtin.Int32, 50
   %4 = apply %mark(%m2) : $@convention(thin) (Builtin.Int32) -> ()
+  return %z
+}
+
+//--- later_parts.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S: ~Copyable {
+  var i: Builtin.Int32
+  deinit
+}
+
+struct Two: ~Copyable {
+  var x: S
+  var y: Optional<S>
+}
+
+sil_global @a : $Two
+sil_global @b : $Two
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints the byte `c` and a newline.
+sil [ossa] @mark : $@convention(thin) (Builtin.Int32) -> () {
+bb0(%0 : $Builtin.Int32):
+  %1 = struct $Int32 (%0)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = integer_literal $Builtin.Int32, 10
+  %5 = struct $Int32 (%4)
+  %6 = apply %2(%5) : $@convention(c) (Int32) -> Int32
+  %7 = tuple ()
+  return %7
+}
+
+// S's deinit marks its byte. The deinit of @a's x, 1, writes a value into
+// @a's y, which held nil; the deinit of @b's x, 4, writes nil over @b's y,
+// whose value the write destroys.
+sil [ossa] @S_deinit : $@convention(method) (@owned S) -> () {
+bb0(%0 : @owned $S):
+  %1 = drop_deinit %0
+  %2 = destructure_struct %1
+  %3 = function_ref @mark : $@convention(thin) (Builtin.Int32) -> ()
+  %4 = apply %3(%2) : $@convention(thin) (Builtin.Int32) -> ()
+  %5 = integer_literal $Builtin.Int32, 49
+  %6 = builtin "cmp_eq_Int32"(%2 : $Builtin.Int32, %5 : $Builtin.Int32) : $Builtin.Int1
+  cond_br %6, bb1, bb2
+
+bb1:
+  %8 = integer_literal $Builtin.Int32, 50
+  %9 = struct $S (%8)
+  %10 = enum $Optional<S>, #Optional.some!enumelt, %9
+  %11 = global_addr @a : $*Two
+  %12 = struct_element_addr %11, #Two.y
+  store %10 to [assign] %12
+  br bb5
+
+bb2:
+  %15 = integer_literal $Builtin.Int32, 52
+  %16 = builtin "cmp_eq_Int32"(%2 : $Builtin.Int32, %15 : $Builtin.Int32) : $Builtin.Int1
+  cond_br %16, bb3, bb4
+
+bb3:
+  %18 = enum $Optional<S>, #Optional.none!enumelt
+  %19 = global_addr @b : $*Two
+  %20 = struct_element_addr %19, #Two.y
+  store %18 to [assign] %20
+  br bb5
+
+bb4:
+  br bb5
+
+bb5:
+  %24 = tuple ()
+  return %24
+}
+
+sil_moveonlydeinit S {
+  @S_deinit
+}
+
+// LATER-PARTS:      {{^}}A{{$}}
+// LATER-PARTS-NEXT: {{^}}1{{$}}
+// LATER-PARTS-NEXT: {{^}}2{{$}}
+// LATER-PARTS-NEXT: {{^}}B{{$}}
+// LATER-PARTS-NEXT: {{^}}4{{$}}
+// LATER-PARTS-NEXT: {{^}}3{{$}}
+// LATER-PARTS-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// LATER-PARTS-NOT: {{.}}
+sil [ossa] @main : $@convention(c) () -> Builtin.Int32 {
+bb0:
+  %mark = function_ref @mark : $@convention(thin) (Builtin.Int32) -> ()
+  alloc_global @a
+  %a = global_addr @a : $*Two
+  %c1 = integer_literal $Builtin.Int32, 49
+  %s1 = struct $S (%c1)
+  %none = enum $Optional<S>, #Optional.none!enumelt
+  %t1 = struct $Two (%s1, %none)
+  store %t1 to [init] %a
+  %cA = integer_literal $Builtin.Int32, 65
+  %m1 = apply %mark(%cA) : $@convention(thin) (Builtin.Int32) -> ()
+  destroy_addr %a
+  alloc_global @b
+  %b = global_addr @b : $*Two
+  %c4 = integer_literal $Builtin.Int32, 52
+  %s4 = struct $S (%c4)
+  %c3 = integer_literal $Builtin.Int32, 51
+  %s3 = struct $S (%c3)
+  %o3 = enum $Optional<S>, #Optional.some!enumelt, %s3
+  %t2 = struct $Two (%s4, %o3)
+  store %t2 to [init] %b
+  %cB = integer_literal $Builtin.Int32, 66
+  %m2 = apply %mark(%cB) : $@convention(thin) (Builtin.Int32) -> ()
+  destroy_addr %b
+  %z = integer_literal $Builtin.Int32, 0
   return %z
 }
 

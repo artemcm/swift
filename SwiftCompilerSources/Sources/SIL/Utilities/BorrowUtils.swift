@@ -503,6 +503,22 @@ extension Value {
     }
     return self
   }
+
+  /// The value, through the ownership instructions that pass it on
+  /// (`begin_borrow`, `copy_value`, `move_value`), as the verifier's
+  /// `lookThroughOwnershipInsts` finds a `drop_deinit` result.
+  public var lookThoughOwnershipInstructions: Value {
+    switch self {
+    case let beginBorrow as BeginBorrowInst:
+      return beginBorrow.borrowedValue.lookThoughOwnershipInstructions
+    case let copy as CopyValueInst:
+      return copy.fromValue.lookThoughOwnershipInstructions
+    case let move as MoveValueInst:
+      return move.fromValue.lookThoughOwnershipInstructions
+    default:
+      return self
+    }
+  }
 }
 
 public struct BorrowIntroducers<Ctxt: Context> : CollectionLikeSequence {

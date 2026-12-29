@@ -1,0 +1,53 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file %s %t
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -I %t %t/packed.swift -module-name main > %t/packed.out 2> %t/packed.err
+// RUN: cat %t/packed.out %t/packed.err | %FileCheck %s --check-prefix=PACKED
+// RUN: %{python} %S/Inputs/exit_status.py %target-swift-frontend -interpret-sil -diagnostic-style llvm -I %t %t/plain.swift -module-name main > %t/plain.out 2> %t/plain.err
+// RUN: cat %t/plain.out %t/plain.err | %FileCheck %s --check-prefix=PLAIN
+
+// A bit cast out of an imported C struct stops: the struct keeps Clang's
+// layout, which for a packed or over-aligned one is not the layout Swift
+// gives a tuple of its fields, and the interpreter does not lay out C
+// structs itself. Native `swiftc -Onone` prints 1 and N for packed.swift,
+// whose Int32 it reads from Packed's bytes 4 to 7, not from b at offset 1,
+// and 12 for plain.swift, whose layouts match; both exit 0.
+
+// The program prints nothing before the stop.
+// PACKED-NOT:  {{.}}
+// PACKED:      {{^}}exit status: 1{{$}}
+// PACKED-NEXT: {{^}}{{.*}}packed.swift:6:9: error: cannot interpret program: a bit cast from $Packed to $(Int8, Int32) that the interpreter cannot do field by field: `%{{[0-9]+}} = unchecked_trivial_bit_cast %{{[0-9]+}} : $Packed to $(Int8, Int32)`{{$}}
+
+// PLAIN-NOT:  {{.}}
+// PLAIN:      {{^}}exit status: 1{{$}}
+// PLAIN-NEXT: {{^}}{{.*}}plain.swift:6:9: error: cannot interpret program: a bit cast from $Plain to $(Int32, Int32) that the interpreter cannot do field by field: `%{{[0-9]+}} = unchecked_trivial_bit_cast %{{[0-9]+}} : $Plain to $(Int32, Int32)`{{$}}
+
+//--- module.modulemap
+module CStructs { header "c_structs.h" }
+
+//--- c_structs.h
+// b is at offset 1; the struct is 8 bytes, aligned to 4.
+struct __attribute__((packed, aligned(4))) Packed { char a; int b; };
+struct Plain { int a; int b; };
+
+//--- packed.swift
+import CStructs
+
+@_silgen_name("putchar")
+func putchar(_ c: Int32) -> Int32
+
+let t = unsafeBitCast(Packed(a: 1, b: 0x41424344), to: (Int8, Int32).self)
+_ = putchar(Int32(t.0) + 48)
+_ = putchar(10)
+_ = putchar(t.1 == 0x41424344 ? 89 : 78)
+_ = putchar(10)
+
+//--- plain.swift
+import CStructs
+
+@_silgen_name("putchar")
+func putchar(_ c: Int32) -> Int32
+
+let t = unsafeBitCast(Plain(a: 1, b: 2), to: (Int32, Int32).self)
+_ = putchar(t.0 + 48)
+_ = putchar(t.1 + 48)
+_ = putchar(10)

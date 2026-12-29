@@ -983,15 +983,20 @@ struct Decoder {
     if result.isTuple {
       types += i.type.tupleElements.map { $0.canonicalType }
     }
-    for type in types {
-      let intWidth = type.builtinIntegerWidth
-      if intWidth > 64 {
-        return "\(intWidth)-bit integers"
-      }
-      let floatWidth = type.builtinFloatWidth
-      if floatWidth != 0 && floatWidth != 32 && floatWidth != 64 {
-        return "\(floatWidth)-bit floating point"
-      }
+    return types.lazy.compactMap(unmodeledWidth(of:)).first
+  }
+
+  /// Why the engine cannot model a value of `type`, a builtin integer or
+  /// floating-point type, or nil: integers are modeled up to 64 bits and
+  /// floating point at 32 and 64 bits.
+  static func unmodeledWidth(of type: CanonicalType) -> String? {
+    let intWidth = type.builtinIntegerWidth
+    if intWidth > 64 {
+      return "\(intWidth)-bit integers"
+    }
+    let floatWidth = type.builtinFloatWidth
+    if floatWidth != 0 && floatWidth != 32 && floatWidth != 64 {
+      return "\(floatWidth)-bit floating point"
     }
     return nil
   }
@@ -1125,16 +1130,10 @@ struct Decoder {
   }
 
   /// Whether `value` is a `drop_deinit` result, through the ownership
-  /// instructions that pass one on (`begin_borrow`, `copy_value`,
-  /// `move_value`), as the verifier and the deinit devirtualizer find it
-  /// (`lookThroughOwnershipInsts`, `lookThoughOwnershipInstructions`).
+  /// instructions that pass one on, as the verifier and the deinit
+  /// devirtualizer find it (`lookThoughOwnershipInstructions`).
   private static func isDropDeinitResult(_ value: any Value) -> Bool {
-    switch value {
-    case let i as BeginBorrowInst: isDropDeinitResult(i.borrowedValue)
-    case let i as CopyValueInst: isDropDeinitResult(i.fromValue)
-    case let i as MoveValueInst: isDropDeinitResult(i.fromValue)
-    default: value is DropDeinitInst
-    }
+    value.lookThoughOwnershipInstructions is DropDeinitInst
   }
 
   /// The value whose bits are all zero, as zeroInitializer makes it: an
@@ -1155,12 +1154,14 @@ struct Decoder {
       return .aggregate(fields)
     }
     let leaf = type.canonicalType
-    let (intWidth, floatWidth) = (leaf.builtinIntegerWidth, leaf.builtinFloatWidth)
-    if intWidth > 0 && intWidth <= 64 {
-      return .int(IntValue(bits: 0, width: intWidth))
+    guard unmodeledWidth(of: leaf) == nil else {
+      return nil
     }
-    if floatWidth == 32 || floatWidth == 64 {
-      return .float(FloatValue(bits: 0, width: floatWidth))
+    if leaf.builtinIntegerWidth > 0 {
+      return .int(IntValue(bits: 0, width: leaf.builtinIntegerWidth))
+    }
+    if leaf.builtinFloatWidth > 0 {
+      return .float(FloatValue(bits: 0, width: leaf.builtinFloatWidth))
     }
     return nil
   }
@@ -1339,10 +1340,9 @@ indirect enum BitCast {
   }
 
   private static func shape(of type: SIL.`Type`, path: [Int], in function: Function) -> Shape? {
-    guard type.isStruct || type.isTuple else {
+    guard takesApart(type) else {
       let leaf = type.canonicalType
-      let (intWidth, floatWidth) = (leaf.builtinIntegerWidth, leaf.builtinFloatWidth)
-      if intWidth > 64 || (floatWidth != 0 && floatWidth != 32 && floatWidth != 64) {
+      if Decoder.unmodeledWidth(of: leaf) != nil {
         return nil
       }
       return .leaf(leaf, path: path)
@@ -1424,10 +1424,18 @@ indirect enum BitCast {
     return nil
   }
 
+  /// Whether a layout is matched part by part: a tuple's, or a Swift
+  /// struct's. An imported C struct keeps Clang's layout, which a packed or
+  /// over-aligned one does not lay out as Swift lays out a tuple, so it is a
+  /// leaf, which only the same type matches.
+  private static func takesApart(_ type: SIL.`Type`) -> Bool {
+    type.isTuple || (type.isStruct && type.nominal?.hasClangNode != true)
+  }
+
   /// The result's tree, as its type has it, its leaves read from `reads`.
   private static func build(_ type: SIL.`Type`, path: [Int], from reads: [[Int]: ([Int], Read)],
                             in function: Function) -> BitCast? {
-    guard type.isStruct || type.isTuple else {
+    guard takesApart(type) else {
       return reads[path].map { .leaf(path: $0.0, read: $0.1, type: type.canonicalType) }
     }
     guard let partTypes = type.partTypes(in: function) else {
