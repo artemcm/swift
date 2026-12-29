@@ -36,10 +36,44 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Signals.h"
 
 using namespace swift;
+
+/// Whether the file at `path` is a record an earlier run wrote: one JSON
+/// object of the record's fields and no others, the kind first, and a
+/// newline (StopRecord in SILInterpreterPass.swift). A file that only starts
+/// as one does is not: a file list or a response file whose first name does,
+/// or another tool's JSON whose first field is a kind.
+static bool isEarlierRecord(StringRef path) {
+  StringRef recordStart = "{\"kind\": \"";
+  auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
+  if (!start || (*start)->getBuffer() != recordStart)
+    return false;
+  auto file = llvm::MemoryBuffer::getFile(path, /*IsText=*/false,
+                                          /*RequiresNullTerminator=*/false);
+  if (!file)
+    return false;
+  StringRef text = (*file)->getBuffer();
+  if (!text.consume_back("\n"))
+    return false;
+  llvm::Expected<llvm::json::Value> value = llvm::json::parse(text);
+  if (!value) {
+    llvm::consumeError(value.takeError());
+    return false;
+  }
+  static const StringRef fields[] = {"kind",     "category", "instruction",
+                                     "builtin",  "function", "location",
+                                     "message",  "status",   "steps"};
+  const llvm::json::Object *object = value->getAsObject();
+  return object && object->size() == sizeof(fields) / sizeof(fields[0]) &&
+         llvm::all_of(fields, [&](StringRef field) {
+           return object->get(field) != nullptr;
+         });
+}
 
 bool swift::prepareInterpreterStopRecord(StringRef path,
                                          ArrayRef<StringRef> files) {
@@ -56,14 +90,9 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
   llvm::sys::fs::file_status pathStatus;
   bool pathExists =
       !llvm::sys::fs::status(path, pathStatus, /*Follow=*/false);
-  if (pathExists) {
-    if (!llvm::sys::fs::is_regular_file(pathStatus))
-      return false;
-    StringRef recordStart = "{\"kind\": \"";
-    auto start = llvm::MemoryBuffer::getFileSlice(path, recordStart.size(), 0);
-    if (!start || (*start)->getBuffer() != recordStart)
-      return false;
-  }
+  if (pathExists && (!llvm::sys::fs::is_regular_file(pathStatus) ||
+                     !isEarlierRecord(path)))
+    return false;
   // A file the run writes need not exist yet, and the record must not
   // replace it: it names the record's file if the two names are the same
   // once made absolute against the working directory, or if the file system
@@ -87,8 +116,10 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
         path, llvm::sys::fs::CD_CreateNew, llvm::sys::fs::OF_None);
     if (file) {
       // The status of the file made, which no other process can take away
-      // from under the question first.
+      // from under the question first. A signal that ends the compiler
+      // before the file goes takes it away.
       made = true;
+      llvm::sys::RemoveFileOnSignal(path);
       known = !llvm::sys::fs::status(*file, pathStatus);
       llvm::sys::fs::closeFile(*file);
     } else {
@@ -122,9 +153,13 @@ bool swift::prepareInterpreterStopRecord(StringRef path,
       break;
     }
   }
-  if (made && !(known ? removeIfStill(pathStatus)
-                      : !llvm::sys::fs::remove(path)))
-    return false;
+  if (made) {
+    bool removed =
+        known ? removeIfStill(pathStatus) : !llvm::sys::fs::remove(path);
+    llvm::sys::DontRemoveFileOnSignal(path);
+    if (!removed)
+      return false;
+  }
   if (named)
     return false;
   // What is there is an earlier record. If it cannot go, it would pass for

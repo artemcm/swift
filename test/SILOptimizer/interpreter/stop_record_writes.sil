@@ -8,6 +8,16 @@
 // RUN: test ! -e %t/full.json
 // RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/twice.json 2>&1 | %FileCheck %s --check-prefix=TWICE
 // RUN: test ! -e %t/twice.json
+// RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/none.json
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/none.json 2>&1 | %FileCheck %s --check-prefix=NONE
+// RUN: test ! -e %t/none.json
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt -O -sil-interpreter %t/main.sil -o /dev/null -interpret-sil-stop-json=%t/group.json 2>&1 | %FileCheck %s --check-prefix=GROUP
+// RUN: test ! -e %t/group.json
+// RUN: echo '{"kind": "x"}' > %t/kind.rsp
+// RUN: %{python} %S/Inputs/exit_status.py %target-sil-opt @%t/kind.rsp -interpret-sil-stop-json=%t/kind.rsp 2>&1 | %FileCheck %s --check-prefix=RSP
+// RUN: %FileCheck %s --check-prefix=RSP-KEPT < %t/kind.rsp
+// RUN: cd %t && %{python} %S/Inputs/exit_status.py %target-sil-opt -sil-interpreter -emit-sib -module-name M %t/main.sil -interpret-sil-stop-json=M.sib 2>&1 | %FileCheck %s --check-prefix=SIB
+// RUN: test ! -e %t/M.sib
 // REQUIRES: OS=macosx
 
 // How the stop record's file is made and taken away, with sil-opt. Only an
@@ -21,7 +31,13 @@
 //   EFBIG) leaves no file behind, which a later run would refuse; sil-opt
 //   runs without xcrun, which cannot write its cache at that limit;
 // - two runs of the pass in one invocation are refused, since the second
-//   would find the first's record.
+//   would find the first's record, and so are none: a run with no
+//   -sil-interpreter, or with a pass group (-O), which runs its own passes,
+//   would remove an earlier record and write none;
+// - a response file whose text starts as a record's does is no record, and
+//   stays;
+// - the file -emit-sib names after the module when no -o names one is a
+//   file the run writes, which the record must not be.
 // The first chflags undoes the flag a stopped run of this test can leave.
 
 // RECORD: {"kind": "exit", "category": "returned"
@@ -34,6 +50,19 @@
 
 // TWICE: error: -interpret-sil-stop-json takes one -sil-interpreter
 // TWICE-NEXT: {{^}}exit status: 255{{$}}
+
+// NONE: error: -interpret-sil-stop-json takes one -sil-interpreter{{$}}
+// NONE-NEXT: {{^}}exit status: 255{{$}}
+
+// GROUP: error: -interpret-sil-stop-json takes one -sil-interpreter, which a pass group does not run
+// GROUP-NEXT: {{^}}exit status: 255{{$}}
+
+// RSP: error: invalid value '{{.*}}kind.rsp' for -interpret-sil-stop-json
+// RSP-NEXT: {{^}}exit status: 255{{$}}
+// RSP-KEPT: {{^}}{"kind": "x"}{{$}}
+
+// SIB: error: invalid value 'M.sib' for -interpret-sil-stop-json
+// SIB-NEXT: {{^}}exit status: 255{{$}}
 
 //--- main.sil
 sil_stage canonical

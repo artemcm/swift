@@ -45,6 +45,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Process.h"
+#include "llvm/Support/Signals.h"
 #include "llvm/Support/raw_ostream.h"
 #include <limits>
 
@@ -374,6 +375,9 @@ BridgedPassContext::writeNewFile(BridgedStringRef path,
     return BridgedOwnedString(error.message());
   llvm::sys::fs::file_status made;
   bool knowsMade = !llvm::sys::fs::status(fd, made);
+  // A part of a record would stay if a signal ended the compiler before the
+  // write is done.
+  llvm::sys::RemoveFileOnSignal(path.unbridged());
   {
     // The stream leaves the descriptor open, as it leaves one of 0 to 2
     // even when asked to close it: the file gets one of those when the
@@ -388,6 +392,7 @@ BridgedPassContext::writeNewFile(BridgedStringRef path,
     }
   }
   std::error_code closed = llvm::sys::Process::SafelyCloseFileDescriptor(fd);
+  llvm::sys::DontRemoveFileOnSignal(path.unbridged());
   if (!error)
     error = closed;
   // A part of a record would stay, and a later run would refuse the path,

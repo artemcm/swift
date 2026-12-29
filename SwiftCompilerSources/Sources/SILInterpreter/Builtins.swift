@@ -12,10 +12,11 @@
 
 /// Undefined behaviour in a builtin: a result that LLVM leaves undefined,
 /// such as division by zero, a shift by the width or more, or a count of
-/// zeros of zero with the zero-is-poison flag. Native arm64 code traps at
-/// none of them (it keeps whatever the hardware gives), and only SIL, or
-/// Swift built with `-parse-stdlib`, reaches them, so the run stops with
-/// kind `undefined` rather than choose a value (`Roadmap.md` decision 10).
+/// zeros of zero with the zero-is-poison flag. Native code differs by
+/// target (arm64 keeps whatever its instructions give; x86_64's division
+/// faults), and only SIL, or Swift built with `-parse-stdlib`, reaches
+/// them, so the run stops with kind `undefined` on every target rather than
+/// choose a value or a trap (`Roadmap.md` decision 10).
 struct BuiltinError: StopReason {
   let message: String
   var kind: StopKind { .undefined }

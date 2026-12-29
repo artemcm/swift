@@ -162,20 +162,26 @@ def interprets(tool, args):
 
 
 def trace_arguments(args):
+    """ARGS without the options that would make the trace run write or
+    replace the files of the run it repeats (its record, its SIL, its
+    output) or trace twice, in each spelling the tools take: swift-frontend's
+    `-opt=value` and llvm::cl's `-opt value`, `-opt=value`, `--opt value`,
+    and `--opt=value` in sil-opt."""
     out = []
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg.startswith(("-interpret-sil-trace=", "-interpret-sil-trace-function=",
-                           "-interpret-sil-stop-json=")):
-            i += 1
-        elif arg in ("-interpret-sil-trace", "-interpret-sil-trace-function", "-sil-output-path"):
-            i += 2
+        name, joined, _ = arg.partition("=")
+        if name.startswith("--"):
+            name = name[1:]
+        if name in ("-interpret-sil-trace", "-interpret-sil-trace-function",
+                    "-interpret-sil-stop-json", "-sil-output-path"):
+            i += 1 if joined else 2
         elif arg == "-Xllvm" and i + 1 < len(args) and args[i + 1].startswith("-save-sil="):
             i += 2
-        elif arg == "-o" and i + 1 < len(args):
+        elif name == "-o":
             out += ["-o", os.devnull]
-            i += 2
+            i += 1 if joined else 2
         else:
             out.append(arg)
             i += 1
@@ -202,7 +208,10 @@ def keep_trace(directory, test, tool, args, max_lines, max_seconds):
     process.stderr.close()
     status = process.wait()
     timer.cancel()
-    truncated = truncated or (status == -signal.SIGKILL)
+    # A killed run's trace stops where it was killed. (Windows has no
+    # SIGKILL: its kill ends a process with status 1.)
+    killed = getattr(signal, "SIGKILL", None)
+    truncated = truncated or (killed is not None and status == -killed)
     os.makedirs(directory, exist_ok=True)
     name = "%s-%d-%d.json" % (os.path.basename(test), os.getpid(), time.monotonic_ns())
     with open(os.path.join(directory, name), "w") as f:
@@ -225,8 +234,14 @@ def main():
     status = subprocess.run(command).returncode
     if interprets(command[0], command[1:]):
         sys.stdout.flush()
-        keep_trace(options.directory, options.test, command[0], command[1:],
-                   options.max_lines, options.max_seconds)
+        # The wrapped run's status stands whatever happens to its trace: a
+        # directory that cannot take the trace (unwritable, full, or at a
+        # file size limit the run inherits) is reported, and the trace lost.
+        try:
+            keep_trace(options.directory, options.test, command[0], command[1:],
+                       options.max_lines, options.max_seconds)
+        except OSError as error:
+            sys.stderr.write("inst_trace.py: no trace kept: %s\n" % error)
     if status < 0:
         try:
             signal.signal(-status, signal.SIG_DFL)

@@ -69,6 +69,23 @@
 // RUN: %FileCheck %s --check-prefix=NOTES < %t/notes.txt
 // NOTES-REFUSED: error: invalid value '{{.*}}notes.txt' in '-interpret-sil-stop-json={{.*}}notes.txt'
 // NOTES: notes, not a record
+// A file that only starts as a record does is no record either: a file list
+// or a response file whose first name does, or another tool's JSON whose
+// first field is a kind. An earlier record is a whole record.
+// RUN: echo '{"kind": "x"}' > %t/kind_list.txt
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm -filelist %t/kind_list.txt -module-name M -interpret-sil-stop-json=%t/kind_list.txt 2>&1 | %FileCheck %s --check-prefix=KIND-LIST
+// RUN: %FileCheck %s --check-prefix=KIND-KEPT < %t/kind_list.txt
+// RUN: echo '{"kind": "x"} -module-name M' > %t/kind.rsp
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm @%t/kind.rsp %t/exit.swift -interpret-sil-stop-json=%t/kind.rsp 2>&1 | %FileCheck %s --check-prefix=KIND-RSP
+// RUN: %FileCheck %s --check-prefix=KIND-KEPT < %t/kind.rsp
+// RUN: echo '{"kind": "Pod", "apiVersion": "v1"}' > %t/kind.json
+// RUN: not %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M -interpret-sil-stop-json=%t/kind.json 2>&1 | %FileCheck %s --check-prefix=KIND-JSON
+// RUN: %FileCheck %s --check-prefix=KIND-JSON-KEPT < %t/kind.json
+// KIND-LIST: error: invalid value '{{.*}}kind_list.txt' in '-interpret-sil-stop-json={{.*}}kind_list.txt'
+// KIND-RSP: error: invalid value '{{.*}}kind.rsp' in '-interpret-sil-stop-json={{.*}}kind.rsp'
+// KIND-KEPT: {{^}}{"kind": "x"}
+// KIND-JSON: error: invalid value '{{.*}}kind.json' in '-interpret-sil-stop-json={{.*}}kind.json'
+// KIND-JSON-KEPT: {{^}}{"kind": "Pod", "apiVersion": "v1"}{{$}}
 // RUN: cp %t/exit.swift %t/real_main.swift
 // RUN: sed -e 's|VIRTUAL|%/t/virtual_main.swift|' -e 's|REAL|%/t/real_main.swift|' %t/overlay.template > %t/overlay.yaml
 // RUN: %target-swift-frontend -interpret-sil -diagnostic-style llvm -vfsoverlay %t/overlay.yaml %t/virtual_main.swift -module-name M | %FileCheck %s --check-prefix=OVERLAY-RUNS
@@ -130,7 +147,7 @@
 // RUN: test -s %t/reused.json
 // ACTION: error: option '-interpret-sil-stop-json={{.*}}reused.json' is missing a required argument (-interpret-sil)
 // An earlier record is replaced whole, though it is longer than this run's.
-// RUN: echo '{"kind": "exit", "message": "an earlier record, longer than the record this run writes, which a write that did not truncate the file would leave behind it"}' > %t/stale.json
+// RUN: echo '{"kind": "exit", "category": "returned", "instruction": null, "builtin": null, "function": null, "location": null, "message": "an earlier record, longer than the record this run writes, which a write that did not truncate the file would leave behind it", "status": 0, "steps": 1}' > %t/stale.json
 // RUN: %{python} %S/Inputs/stop_record.py %t/stale.json %target-swift-frontend -interpret-sil -diagnostic-style llvm %t/exit.swift -module-name M 2>&1 | %FileCheck %s --check-prefix=EXIT
 // The record is written, and the program's output once, when the compiler's
 // stdin is closed, so that the record's file takes descriptor 0.

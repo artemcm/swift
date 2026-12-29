@@ -39,11 +39,12 @@ func putchar(_ c: Int32) -> Int32
 
 _ = putchar(65)
 _ = putchar(10)
-// AVAILABLE: available.swift:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: OS version query of 14.0.0, above the deployment target, which the OS the program runs on answers
+// The program's output comes first, flushed at its newline.
+// AVAILABLE: {{^}}A{{$}}
+// AVAILABLE-NEXT: available.swift:[[@LINE+1]]:{{[0-9]+}}: error: cannot interpret program: OS version query of 14.0.0, above the deployment target, which the OS the program runs on answers
 if #available(macOS 14, *) {
   _ = putchar(89)
 }
-// AVAILABLE: A
 // AVAILABLE: {{^}}exit status: 1{{$}}
 
 //--- unavailable.swift

@@ -719,13 +719,34 @@ int sil_opt_main(ArrayRef<const char *> argv, void *MainAddr) {
         StringRef(options.ExplicitSwiftModuleMapPath)};
     for (const std::string &overlay : options.VFSOverlays)
       files.push_back(overlay);
+    // -emit-sib and -serialize name their file after the module when no -o
+    // names one: the -module-name, "main", or the input's own name.
+    SmallString<64> sibNames[3];
+    if ((options.EmitSIB || options.Serialize) &&
+        options.OutputFilename.empty()) {
+      StringRef stems[] = {StringRef(options.ModuleName), "main",
+                           llvm::sys::path::stem(options.InputFilename)};
+      for (unsigned i = 0; i < 3; ++i) {
+        sibNames[i] = stems[i];
+        llvm::sys::path::replace_extension(
+            sibNames[i], file_types::getExtension(file_types::TY_SIB));
+        files.push_back(sibNames[i]);
+      }
+    }
     if (!prepareInterpreterStopRecord(path, files))
       refuseOptionValue(path, "-interpret-sil-stop-json");
-    // Each run of the pass writes a record, by exclusive create, so a second
-    // run's would find the first's there.
-    if (llvm::count(options.Passes, PassKind::SILInterpreter) > 1) {
+    // The interpreter's pass writes the record, by exclusive create, so the
+    // run must run that pass once: a second run's would find the first's
+    // there, and a pass group runs its own passes, not the ones named.
+    if (optionsParsed &&
+        (options.OptimizationGroup != OptGroup::Unknown ||
+         llvm::count(options.Passes, PassKind::SILInterpreter) != 1)) {
       llvm::errs() << "error: -interpret-sil-stop-json takes one "
-                      "-sil-interpreter\n";
+                      "-sil-interpreter"
+                   << (options.OptimizationGroup != OptGroup::Unknown
+                           ? ", which a pass group does not run"
+                           : "")
+                   << "\n";
       exit(-1);
     }
   }
