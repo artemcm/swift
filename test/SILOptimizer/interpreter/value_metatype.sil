@@ -1,0 +1,212 @@
+// RUN: %empty-directory(%t)
+// RUN: split-file --leading-lines %s %t
+// RUN: %target-sil-opt -sil-interpreter %t/main.sil -o /dev/null | %FileCheck %s
+// RUN: not %target-sil-opt -sil-interpreter %t/class.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=CLASS %s
+// RUN: not %target-sil-opt -sil-interpreter -sil-verify-none %t/generic_class.sil -o /dev/null 2>&1 | %FileCheck --check-prefix=GENERIC-CLASS %s
+
+// value_metatype "obtains a reference to the dynamic metatype of the value
+// %0" (docs/SIL/Instructions.md). A value type's dynamic type is its static
+// type: concretely, of a value and of an address, and in generic code once
+// substituted, a struct, an enum, a tuple, a function, and a metatype.
+// Expected output for main.sil from the same file compiled by native
+// `swiftc -Onone`, which exits 0.
+//
+// A class instance's dynamic type is its dynamic class, which the
+// interpreter cannot know before it has class instances (T5.1). No program
+// can make one yet, so class.sil and generic_class.sil give value_metatype
+// a value that is undef and memory that holds nothing, which native code
+// would read; the run stops before it reads them. generic_class.sil passes
+// the memory as an @in_guaranteed argument, so it runs with -sil-verify-none.
+
+// CHECK:      {{^}}YYYNYYNYNYN{{$}}
+// CHECK-NEXT: {{^}}sil-interpreter: main returned 0{{$}}
+// CHECK-NOT: {{.}}
+
+// CLASS:     class.sil:184:{{[0-9]+}}: error: cannot interpret program: value_metatype of a value of type C, whose dynamic type the interpreter does not know yet{{$}}
+// GENERIC-CLASS: generic_class.sil:199:{{[0-9]+}}: error: cannot interpret program: value_metatype of a value of type C, whose dynamic type the interpreter does not know yet{{$}}
+
+//--- main.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+struct S { var x: Builtin.Int64 }
+enum E { case a, b }
+
+sil @putchar : $@convention(c) (Int32) -> Int32
+
+// Prints Y for true and N for false.
+sil [ossa] @say : $@convention(thin) (Builtin.Int1) -> () {
+bb0(%0 : $Builtin.Int1):
+  %y = integer_literal $Builtin.Int32, 89
+  %n = integer_literal $Builtin.Int32, 78
+  cond_br %0, bb1, bb2
+bb1:
+  br bb3(%y)
+bb2:
+  br bb3(%n)
+bb3(%c : $Builtin.Int32):
+  %1 = struct $Int32 (%c)
+  %2 = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %3 = apply %2(%1) : $@convention(c) (Int32) -> Int32
+  %4 = tuple ()
+  return %4
+}
+
+sil [ossa] @typeOf : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type {
+bb0(%0 : $*T):
+  %1 = value_metatype $@thick T.Type, %0
+  return %1
+}
+
+// Whether a T and a U are of the same dynamic type.
+sil [ossa] @same : $@convention(thin) <T, U> (@in_guaranteed T, @in_guaranteed U) -> Builtin.Int1 {
+bb0(%0 : $*T, %1 : $*U):
+  %2 = value_metatype $@thick T.Type, %0
+  %3 = value_metatype $@thick U.Type, %1
+  %4 = init_existential_metatype %2, $@thick any Any.Type
+  %5 = init_existential_metatype %3, $@thick any Any.Type
+  %6 = builtin "is_same_metatype"(%4, %5) : $Builtin.Int1
+  return %6
+}
+
+sil [ossa] @inc : $@convention(thin) (Builtin.Int64) -> Builtin.Int64 {
+bb0(%0 : $Builtin.Int64):
+  return %0
+}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %say = function_ref @say : $@convention(thin) (Builtin.Int1) -> ()
+  %typeOf = function_ref @typeOf : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type
+  %same = function_ref @same : $@convention(thin) <T, U> (@in_guaranteed T, @in_guaranteed U) -> Builtin.Int1
+  %one = integer_literal $Builtin.Int64, 1
+  %s = struct $S (%one)
+  %sMeta = metatype $@thick S.Type
+  %sAny = init_existential_metatype %sMeta, $@thick any Any.Type
+
+  // Concretely, of a value and of an address: S.
+  %m1 = value_metatype $@thick S.Type, %s
+  %a1 = init_existential_metatype %m1, $@thick any Any.Type
+  %r1 = builtin "is_same_metatype"(%a1, %sAny) : $Builtin.Int1
+  %p1 = apply %say(%r1) : $@convention(thin) (Builtin.Int1) -> ()
+  %sBox = alloc_stack $S
+  store %s to [trivial] %sBox
+  %m2 = value_metatype $@thick S.Type, %sBox
+  %a2 = init_existential_metatype %m2, $@thick any Any.Type
+  %r2 = builtin "is_same_metatype"(%a2, %sAny) : $Builtin.Int1
+  %p2 = apply %say(%r2) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // Generically: S, then E, which is not S.
+  %m3 = apply %typeOf<S>(%sBox) : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type
+  %a3 = init_existential_metatype %m3, $@thick any Any.Type
+  %r3 = builtin "is_same_metatype"(%a3, %sAny) : $Builtin.Int1
+  %eBox = alloc_stack $E
+  %ea = enum $E, #E.a!enumelt
+  store %ea to [trivial] %eBox
+  %m4 = apply %typeOf<E>(%eBox) : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type
+  %a4 = init_existential_metatype %m4, $@thick any Any.Type
+  %r4 = builtin "is_same_metatype"(%a4, %sAny) : $Builtin.Int1
+  %p3 = apply %say(%r3) : $@convention(thin) (Builtin.Int1) -> ()
+  %p4 = apply %say(%r4) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // E and E; a tuple and a tuple of the same element types.
+  %eBox2 = alloc_stack $E
+  %eb = enum $E, #E.b!enumelt
+  store %eb to [trivial] %eBox2
+  %r5 = apply %same<E, E>(%eBox, %eBox2) : $@convention(thin) <T, U> (@in_guaranteed T, @in_guaranteed U) -> Builtin.Int1
+  %p5 = apply %say(%r5) : $@convention(thin) (Builtin.Int1) -> ()
+  %tBox = alloc_stack $(Builtin.Int64, S)
+  %t = tuple (%one, %s)
+  store %t to [trivial] %tBox
+  %r6 = apply %same<(Builtin.Int64, S), (Builtin.Int64, S)>(%tBox, %tBox) : $@convention(thin) <T, U> (@in_guaranteed T, @in_guaranteed U) -> Builtin.Int1
+  %p6 = apply %say(%r6) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // A tuple and a struct.
+  %r7 = apply %same<(Builtin.Int64, S), S>(%tBox, %sBox) : $@convention(thin) <T, U> (@in_guaranteed T, @in_guaranteed U) -> Builtin.Int1
+  %p7 = apply %say(%r7) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // A metatype: S.Type, of S.self in memory, and E.Type, which is not.
+  %mBox = alloc_stack $@thick S.Type
+  store %sMeta to [trivial] %mBox
+  %m9 = apply %typeOf<S.Type>(%mBox) : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type
+  %sMetaMeta = metatype $@thick S.Type.Type
+  %a9 = init_existential_metatype %m9, $@thick any Any.Type
+  %smm = init_existential_metatype %sMetaMeta, $@thick any Any.Type
+  %r9 = builtin "is_same_metatype"(%a9, %smm) : $Builtin.Int1
+  %p9 = apply %say(%r9) : $@convention(thin) (Builtin.Int1) -> ()
+  %eMeta = metatype $@thick E.Type
+  %eMetaBox = alloc_stack $@thick E.Type
+  store %eMeta to [trivial] %eMetaBox
+  %r10 = apply %same<S.Type, E.Type>(%mBox, %eMetaBox) : $@convention(thin) <T, U> (@in_guaranteed T, @in_guaranteed U) -> Builtin.Int1
+  %p10 = apply %say(%r10) : $@convention(thin) (Builtin.Int1) -> ()
+
+  // Concretely, of a function and of an Optional: their types. (A function
+  // in generic code is reabstracted; value_metatype.swift passes one.)
+  %inc = function_ref @inc : $@convention(thin) (Builtin.Int64) -> Builtin.Int64
+  %f = thin_to_thick_function %inc to $@callee_guaranteed (Builtin.Int64) -> Builtin.Int64
+  %m11 = value_metatype $@thick ((Builtin.Int64) -> Builtin.Int64).Type, %f
+  %fMeta = metatype $@thick ((Builtin.Int64) -> Builtin.Int64).Type
+  %a11 = init_existential_metatype %m11, $@thick any Any.Type
+  %fm = init_existential_metatype %fMeta, $@thick any Any.Type
+  %r11 = builtin "is_same_metatype"(%a11, %fm) : $Builtin.Int1
+  %p11 = apply %say(%r11) : $@convention(thin) (Builtin.Int1) -> ()
+  %none = enum $Optional<S>, #Optional.none!enumelt
+  %m12 = value_metatype $@thick Optional<S>.Type, %none
+  %a12 = init_existential_metatype %m12, $@thick any Any.Type
+  %r12 = builtin "is_same_metatype"(%a12, %sAny) : $Builtin.Int1
+  %p12 = apply %say(%r12) : $@convention(thin) (Builtin.Int1) -> ()
+
+  %nl = integer_literal $Builtin.Int32, 10
+  %nl32 = struct $Int32 (%nl)
+  %putchar = function_ref @putchar : $@convention(c) (Int32) -> Int32
+  %pn = apply %putchar(%nl32) : $@convention(c) (Int32) -> Int32
+  dealloc_stack %eMetaBox
+  dealloc_stack %mBox
+  dealloc_stack %tBox
+  dealloc_stack %eBox2
+  dealloc_stack %eBox
+  dealloc_stack %sBox
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
+
+//--- class.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+class C {}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %0 = value_metatype $@thick C.Type, undef : $C
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}
+
+//--- generic_class.sil
+sil_stage canonical
+import Builtin
+import Swift
+
+class C {}
+
+sil [ossa] @typeOf : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type {
+bb0(%0 : $*T):
+  %1 = value_metatype $@thick T.Type, %0
+  return %1
+}
+
+sil [ossa] @main : $@convention(c) (Int32, UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>) -> Int32 {
+bb0(%argc : $Int32, %argv : $UnsafeMutablePointer<Optional<UnsafeMutablePointer<Int8>>>):
+  %box = alloc_stack $C
+  %typeOf = function_ref @typeOf : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type
+  %m = apply %typeOf<C>(%box) : $@convention(thin) <T> (@in_guaranteed T) -> @thick T.Type
+  dealloc_stack %box
+  %zero = integer_literal $Builtin.Int32, 0
+  %status = struct $Int32 (%zero)
+  return %status
+}

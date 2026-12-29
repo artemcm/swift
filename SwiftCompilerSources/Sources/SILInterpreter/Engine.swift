@@ -388,6 +388,14 @@ public struct Engine<Host: InterpreterHost> {
         // Values in the frame's generic context
         case .metatype(let dst, let type):
           frame.slots[dst] = .metatype(substitute(type, in: frame))
+        case .valueMetatype(let dst, let type):
+          let metatype = substitute(type, in: frame)
+          let instance = metatype.instanceTypeOfMetatype
+          guard Decoder.isDynamicTypeStatic(instance) else {
+            throw limitation("value_metatype of a value of type \(instance.printedName), "
+                             + "whose dynamic type the interpreter does not know yet")
+          }
+          frame.slots[dst] = .metatype(metatype)
         case .witnessMethod(let dst, let conformance, let member):
           frame.slots[dst] = try witness(of: member, in: conformance, frame)
         case .enumTag(let dst, let source, let type):

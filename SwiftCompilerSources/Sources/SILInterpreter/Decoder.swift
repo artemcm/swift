@@ -52,6 +52,10 @@ enum Op {
   case selectEnum(dst: Slot, source: Slot, cases: [Int: Slot], defaultResult: Slot?)
   /// A metatype in the frame's generic context; substituted when executed.
   case metatype(dst: Slot, type: CanonicalType)
+  /// `value_metatype` in generic code, or of a type whose dynamic type can
+  /// differ from its static one: `metatype`'s, once the engine has checked
+  /// that the substituted type's dynamic type is its static one.
+  case valueMetatype(dst: Slot, type: CanonicalType)
   case witnessMethod(dst: Slot, conformance: Conformance, member: DeclRef)
   case builtin(dst: Slot, op: BuiltinOp, arguments: [Slot])
   case floatBuiltin(dst: Slot, op: FloatBuiltinOp, arguments: [Slot])
@@ -620,6 +624,15 @@ struct Decoder {
       return .selectEnumAddr(dst: dst, address: address, cases: results.cases, defaultResult: results.defaultResult)
     case let i as MetatypeInst:
       return .metatype(dst: try slot(i), type: i.type.canonicalType)
+    case let i as ValueMetatypeInst:
+      // type(of:): the metatype of the operand's dynamic type. A value type's
+      // is its static type, so the operand is not read, as natively
+      // (swift_getDynamicType reads only a class instance or a metatype).
+      let type = i.type.canonicalType
+      if !type.hasArchetype && Decoder.isDynamicTypeStatic(type.instanceTypeOfMetatype) {
+        return .metatype(dst: try slot(i), type: type)
+      }
+      return .valueMetatype(dst: try slot(i), type: type)
     case let i as WitnessMethodInst:
       return .witnessMethod(dst: try slot(i), conformance: i.conformance, member: i.member)
     case let i as BuiltinInst:
@@ -1052,6 +1065,19 @@ struct Decoder {
       return operand.endsLifetime
     }
     return i.captureConvention(of: operand).isConsumed
+  }
+
+  /// Whether a value of `type`, a formal type, has `type` as its dynamic
+  /// type, as swift_getDynamicType gives it: a struct, enum, tuple, or
+  /// function, or the metatype of such a type (a metatype's dynamic type is
+  /// the metatype of the type it holds). A class instance's is its dynamic
+  /// class, which the interpreter has no instances to know yet (T5.1); an
+  /// existential, a builtin type, or an archetype also answers false.
+  static func isDynamicTypeStatic(_ type: CanonicalType) -> Bool {
+    if type.isMetatype {
+      return isDynamicTypeStatic(type.instanceTypeOfMetatype)
+    }
+    return type.isStruct || type.isEnum || type.isTuple || type.isFunction
   }
 
   /// The type an allocation of `type` checks for C++ values: a generic
