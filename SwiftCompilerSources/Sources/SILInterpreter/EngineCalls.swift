@@ -13,6 +13,26 @@
 import AST
 import SIL
 
+/// Limits that stop a run which would not end, with a backtrace.
+struct Limits {
+  /// Terminators plus calls, as rustc counts terminators.
+  var steps = 100_000_000
+  /// Interpreted frames live on the engine's own stack, not the host's, so
+  /// this only has to be deeper than recursion compiled code finishes on a
+  /// default 8 MB stack: about 150,000 calls of a small function at -Onone.
+  var frames = 500_000
+  /// A closure that captures a closure is a chain of values; releasing one
+  /// recurses on the compiler's own stack once per link, so a chain must stay
+  /// well within it.
+  var closureDepth = 10_000
+  /// The values of all unfinished frames, on the stack or in suspended
+  /// coroutines. A frame has a slot for each value of its function, about 32
+  /// bytes, so the frame limit alone would let deep recursion in a function
+  /// with many values take gigabytes; this keeps it to about 256 MB. (A
+  /// compiled frame grows with its function as well.)
+  var frameValues = 8_000_000
+}
+
 extension Engine {
   /// Continues `frame` at `block`, whose single argument, if it has one,
   /// receives `argument` (the result of a `try_apply`, or its error, or a
