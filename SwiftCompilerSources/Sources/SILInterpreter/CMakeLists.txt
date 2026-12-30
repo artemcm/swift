@@ -20,9 +20,18 @@ add_swift_compiler_module(SILInterpreter
     Builtins.swift
     Decoder.swift
     Engine.swift
+    EngineCalls.swift
+    EngineDestroys.swift
+    EngineDispatch.swift
+    EngineMemory.swift
+    EngineProgram.swift
+    EngineTracing.swift
+    EngineTypes.swift
     Floats.swift
+    Frame.swift
     Host.swift
     Shims.swift
+    Stops.swift
     Tracer.swift
     Values.swift
   SWIFT_FLAGS
