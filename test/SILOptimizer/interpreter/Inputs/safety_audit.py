@@ -34,6 +34,11 @@
 #      A `-Werror <group>` may instead be in CMake's
 #      WARNING_GROUPS_AS_ERRORS_IF_KNOWN, passed only to a compiler that
 #      defines the group, and is then left out of Package.swift.
+#   4. Every source file of the module is in its CMakeLists.txt's SOURCES:
+#      SwiftPM, this audit, and the coverage tools read every file in the
+#      directory, so a file CMake leaves out would be checked, and built by
+#      SwiftPM, but not compiled into the compiler CMake builds. (A SOURCES
+#      entry with no file stops the CMake build by itself.)
 #
 # Usage: safety_audit.py SWIFT_SOURCE_ROOT
 # Prints "safety audit: clean", or each violation, and exits 1.
@@ -350,6 +355,12 @@ for flag in sorted(set(package) - set(cmake)):
 for flag in REQUIRED_FLAGS:
     if flag not in cmake and flag not in if_known:
         violations.append(f"not passed by CMake: {' '.join(flag)}")
+
+# 4: CMake's sources.
+listed = set(arguments.get("SOURCES", []))
+for path in sorted(module.glob("*.swift")):
+    if path.name not in listed:
+        violations.append(f"CMakeLists.txt: {path.name} is not in SOURCES, so the CMake build leaves it out")
 
 if violations:
     for v in violations:

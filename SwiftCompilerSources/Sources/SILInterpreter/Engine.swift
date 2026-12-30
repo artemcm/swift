@@ -88,10 +88,10 @@ public struct Engine<Host: InterpreterHost> {
   /// yet. The host gets them at each newline, and whenever `outputChunk` of
   /// them wait, as C writes a line-buffered stream, so the output appears
   /// while the program runs and the compiler holds little of it.
-  var pendingOutput: [UInt8] = []
-  static var outputChunk: Int { 4096 }
+  private var pendingOutput: [UInt8] = []
+  private static var outputChunk: Int { 4096 }
   /// Whether the program's output is empty or ends with a newline.
-  public internal(set) var outputEndsLine = true
+  public private(set) var outputEndsLine = true
   /// The slots of the unfinished frames (`Limits.frameValues`).
   var frameValues = 0
   /// Last, so the fields before it keep fixed offsets in unspecialized code.
@@ -731,5 +731,28 @@ public struct Engine<Host: InterpreterHost> {
       throw limitation("expected an address, found \(value)")
     }
     return a
+  }
+
+  mutating func write(byte: UInt8) throws {
+    pendingOutput.append(byte)
+    outputEndsLine = byte == UInt8(ascii: "\n")
+    if outputEndsLine || pendingOutput.count >= Engine.outputChunk {
+      try flushOutput()
+    }
+    if tracer.level >= .calls {
+      emit("out \(Tracer.quoted([byte]))", depth: frames.count - 1)
+    }
+  }
+
+  /// Gives the host the output it does not have yet. Output it cannot write
+  /// stops the run: what the program would do then depends on its
+  /// buffering and on how it treats a failed write.
+  private mutating func flushOutput() throws {
+    if pendingOutput.isEmpty { return }
+    let failure = host.write(output: pendingOutput)
+    pendingOutput.removeAll(keepingCapacity: true)
+    if let failure {
+      throw limitation("the program's output cannot be written: \(failure)")
+    }
   }
 }

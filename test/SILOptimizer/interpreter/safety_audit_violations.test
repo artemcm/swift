@@ -2,29 +2,41 @@
 // that bind a symbol to a signature the compiler cannot check, and force
 // unwraps. The audit runs on a copy of the module's build files with one
 // source file that uses them.
+//
+// It also reports a source file that CMake's SOURCES leaves out, which
+// SwiftPM builds and the audits read, though the CMake build does not
+// compile it. Each copy of CMakeLists.txt above lists its one file.
+
+// SOURCES:     safety audit: CMakeLists.txt: Unlisted.swift is not in SOURCES, so the CMake build leaves it out
+// SOURCES-NOT: safety audit
 
 // RUN: %empty-directory(%t/files)
 // RUN: split-file %s %t/files
 // RUN: %empty-directory(%t/escape/SwiftCompilerSources/Sources/SILInterpreter)
 // RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/escape/SwiftCompilerSources/
-// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/escape/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: sed -e 's/^  SOURCES$/  SOURCES Escape.swift/' %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt > %t/escape/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt
 // RUN: cp %t/files/Escape.swift %t/escape/SwiftCompilerSources/Sources/SILInterpreter/
 // RUN: not %{python} %S/Inputs/safety_audit.py %t/escape | %FileCheck %s
 // RUN: %empty-directory(%t/unwrap/SwiftCompilerSources/Sources/SILInterpreter)
 // RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/unwrap/SwiftCompilerSources/
-// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/unwrap/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: sed -e 's/^  SOURCES$/  SOURCES Unwrap.swift/' %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt > %t/unwrap/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt
 // RUN: cp %t/files/Unwrap.swift %t/unwrap/SwiftCompilerSources/Sources/SILInterpreter/
 // RUN: not %{python} %S/Inputs/safety_audit.py %t/unwrap | %FileCheck %s --check-prefix=UNWRAP
 // RUN: %empty-directory(%t/regex/SwiftCompilerSources/Sources/SILInterpreter)
 // RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/regex/SwiftCompilerSources/
-// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/regex/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: sed -e 's/^  SOURCES$/  SOURCES Regex.swift/' %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt > %t/regex/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt
 // RUN: cp %t/files/Regex.swift %t/regex/SwiftCompilerSources/Sources/SILInterpreter/
 // RUN: not %{python} %S/Inputs/safety_audit.py %t/regex | %FileCheck %s --check-prefix=REGEX
 // RUN: %empty-directory(%t/imports/SwiftCompilerSources/Sources/SILInterpreter)
 // RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/imports/SwiftCompilerSources/
-// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/imports/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: sed -e 's/^  SOURCES$/  SOURCES Imports.swift/' %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt > %t/imports/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt
 // RUN: cp %t/files/Imports.swift %t/imports/SwiftCompilerSources/Sources/SILInterpreter/
 // RUN: not %{python} %S/Inputs/safety_audit.py %t/imports | %FileCheck %s --check-prefix=IMPORTS
+// RUN: %empty-directory(%t/sources/SwiftCompilerSources/Sources/SILInterpreter)
+// RUN: cp %swift_src_root/SwiftCompilerSources/Package.swift %t/sources/SwiftCompilerSources/
+// RUN: cp %swift_src_root/SwiftCompilerSources/Sources/SILInterpreter/CMakeLists.txt %t/sources/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: cp %t/files/Unlisted.swift %t/sources/SwiftCompilerSources/Sources/SILInterpreter/
+// RUN: not %{python} %S/Inputs/safety_audit.py %t/sources | %FileCheck %s --check-prefix=SOURCES
 
 // An import is reported wherever it is: after a `;`, split across lines,
 // after an attribute with arguments, or after an attribute on the line before.
@@ -146,3 +158,6 @@ import
 @_spi(X) import Glibc
 @preconcurrency
 import Dispatch
+
+//--- Unlisted.swift
+struct Unlisted {}

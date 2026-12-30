@@ -68,29 +68,6 @@ extension Engine {
   private func isLibraryCode(_ function: Function) -> Bool {
     function.wasDeserializedCanonical || function.thunkKind == .backDeployedThunk
   }
-
-  mutating func write(byte: UInt8) throws {
-    pendingOutput.append(byte)
-    outputEndsLine = byte == UInt8(ascii: "\n")
-    if outputEndsLine || pendingOutput.count >= Engine.outputChunk {
-      try flushOutput()
-    }
-    if tracer.level >= .calls {
-      emit("out \(Tracer.quoted([byte]))", depth: frames.count - 1)
-    }
-  }
-
-  /// Gives the host the output it does not have yet. Output it cannot write
-  /// stops the run: what the program would do then depends on its
-  /// buffering and on how it treats a failed write.
-  mutating func flushOutput() throws {
-    if pendingOutput.isEmpty { return }
-    let failure = host.write(output: pendingOutput)
-    pendingOutput.removeAll(keepingCapacity: true)
-    if let failure {
-      throw limitation("the program's output cannot be written: \(failure)")
-    }
-  }
 }
 
 struct OSVersionKey: Hashable {
